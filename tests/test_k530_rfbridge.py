@@ -16,12 +16,13 @@ serves the whole module. Row/col are smk matrix indices (stock row - 1).
 import unittest
 
 from sim import Sim, find_board_firmware, read_intel_hex
-from devices import K530Sim, P5, P7
+from devices import K530Sim, P0, P4, P5, P7
 
 FIRMWARE = find_board_firmware("redragon-k530-pro", "rfbridge")
 
 # SH68F90 SFRs (src/sino51lib/sh68f90/sh68f90.h)
 P0CR, P4CR, P7CR = 0xE1, 0xE5, 0xD1
+P0PCR, P4PCR, P7PCR = 0xE9, 0xED, 0xD9
 DPL = 0x82   # SDCC passes a function's first uint8_t argument in DPL
 
 # The 61 switches (as test_k530_early_isp.py): every position but these KC_NO ones.
@@ -309,6 +310,178 @@ class TestK530RfbChannel(unittest.TestCase):
         self.assertEqual(KB.get_xram(KB._a("rfb_req"), 7), [3, OP_PING, 0, 0, 0, 0, 0])
         self.assertEqual(KB.get_xram(KB._a("rfb_pending"))[0], 1)
         self.assertEqual(KB.rfb_response()[1:5], [3, ST_BUSY, OP_PING, 0])
+
+
+# --- Link lines: PINS, PULLUP, DRIVE, CONFIG --------------------------------
+OP_PINS, OP_PULLUP, OP_DRIVE, OP_CONFIG = 0x01, 0x02, 0x07, 0x09
+LINE_MOT, LINE_CS, LINE_SCK, LINE_MOSI = 0, 1, 2, 3
+PULL_MISO, PULL_ACK = 0, 1
+CFG_READ = 0xFF
+CFG_DEFAULTS = [0, 0, 3, 0, 100, 0, 200, 0, 0]
+# Direction / pull-up registers of the link ports (PINS data[2:8] order)
+LINK_REGS = (P0CR, P0PCR, P4CR, P4PCR, P7CR, P7PCR)
+
+
+def pins_regs(data):
+    """{reg: value} from a PINS response's data[2:8]."""
+    return dict(zip(LINK_REGS, data[2:8]))
+
+
+class TestK530RfbLink(unittest.TestCase):
+    def setUp(self):
+        KB.matrix.clear()
+        KB.set_pin(P0, 0xFF)
+        KB.set_pin(P4, 0xFF)
+        KB.boot()
+
+    def tearDown(self):
+        # test_miso_ack_never_outputs: whatever op a test ran, MISO P0.6 and
+        # ACK P4.2 are still inputs.
+        try:
+            p0cr, p4cr = KB.get_sfr(P0CR), KB.get_sfr(P4CR)
+            self.assertEqual(p0cr & 0x40, 0, f"P0CR 0x{p0cr:02x}: MISO is an output")
+            self.assertEqual(p4cr & 0x04, 0, f"P4CR 0x{p4cr:02x}: ACK is an output")
+        finally:
+            KB.set_pin(P0, 0xFF)
+            KB.set_pin(P4, 0xFF)
+
+    def regs(self):
+        return {r: KB.get_sfr(r) for r in LINK_REGS}
+
+    def test_pins_reads_staged_miso_and_ack(self):
+        for p0, p4, miso, ack in ((0xBF, 0xFF, 0, 1), (0xFF, 0xFB, 1, 0)):
+            with self.subTest(miso=miso, ack=ack):
+                KB.set_pin(P0, p0)
+                KB.set_pin(P4, p4)
+                status, n, data = KB.rfb_exec(1, OP_PINS)
+                self.assertEqual((status, n), (ST_OK, 8))
+                self.assertEqual(data[0] >> 4 & 1, miso, f"lvl 0x{data[0]:02x}")
+                self.assertEqual(data[0] >> 5 & 1, ack, f"lvl 0x{data[0]:02x}")
+                self.assertEqual(pins_regs(data), self.regs())
+
+    def test_pins_idle_levels(self):
+        # Boot idle (pullup): MOT, CS, SCK, MOSI inputs with pull-ups, read high.
+        status, n, data = KB.rfb_exec(1, OP_PINS)
+        self.assertEqual((status, n), (ST_OK, 8))
+        self.assertEqual(data[0] & 0x0F, 0x0F, f"lvl 0x{data[0]:02x}")
+        regs = pins_regs(data)
+        self.assertEqual(regs[P0PCR] & 0xA0, 0xA0)
+        self.assertEqual(regs[P4PCR] & 0x80, 0x80)
+        self.assertEqual(regs[P7PCR] & 0x10, 0x10)
+
+    def test_pullup_toggles_only_pcr(self):
+        for line, pcr, cr, bit, lvl2_bit in ((PULL_MISO, P0PCR, P0CR, 6, 2),
+                                             (PULL_ACK, P4PCR, P4CR, 2, 3)):
+            for on in (1, 0):
+                with self.subTest(line=line, on=on):
+                    before = self.regs()
+                    status, n, data = KB.rfb_exec(2, OP_PULLUP, line, on)
+                    self.assertEqual((status, n), (ST_OK, 8))
+                    after = self.regs()
+                    self.assertEqual(after[pcr] >> bit & 1, on)
+                    self.assertEqual(after[cr] >> bit & 1, 0)
+                    expect = dict(before)
+                    expect[pcr] = (before[pcr] & ~(1 << bit)) | (on << bit)
+                    self.assertEqual(after, expect, "another register changed")
+                    self.assertEqual(data[1] >> lvl2_bit & 1, on, f"lvl2 0x{data[1]:02x}")
+                    self.assertEqual(pins_regs(data), after)
+
+    def test_drive_opendrain(self):
+        status, n, data = KB.rfb_exec(3, OP_DRIVE, LINE_CS, 0)
+        self.assertEqual((status, n), (ST_OK, 8))
+        self.assertEqual(KB.get_sfr(P7CR) & 0x10, 0x10, "CS low: not an output")
+        self.assertEqual(KB.get_sfr(P7) & 0x10, 0, "CS low: latch high")
+        self.assertEqual(data[0] & 0x02, 0, f"lvl 0x{data[0]:02x}: CS reads high")
+        status, n, data = KB.rfb_exec(4, OP_DRIVE, LINE_CS, 1)
+        self.assertEqual((status, n), (ST_OK, 8))
+        self.assertEqual(KB.get_sfr(P7CR) & 0x10, 0, "CS high: still an output")
+        self.assertEqual(KB.get_sfr(P7PCR) & 0x10, 0x10, "CS high: no pull-up")
+        self.assertEqual(data[0] & 0x02, 0x02, f"lvl 0x{data[0]:02x}: CS reads low")
+
+    def test_drive_opendrain_each_line(self):
+        # (line, CR, PCR, latch port, bit, lvl bit)
+        for line, cr, pcr, port, bit, lvl in ((LINE_MOT, P0CR, P0PCR, P0, 5, 0),
+                                              (LINE_SCK, P4CR, P4PCR, P4, 7, 2),
+                                              (LINE_MOSI, P0CR, P0PCR, P0, 7, 3)):
+            with self.subTest(line=line):
+                status, _, data = KB.rfb_exec(5, OP_DRIVE, line, 0)
+                self.assertEqual(status, ST_OK)
+                self.assertEqual(KB.get_sfr(cr) >> bit & 1, 1)
+                self.assertEqual(KB.get_sfr(port) >> bit & 1, 0)
+                self.assertEqual(data[0] >> lvl & 1, 0)
+                status, _, data = KB.rfb_exec(6, OP_DRIVE, line, 1)
+                self.assertEqual(status, ST_OK)
+                self.assertEqual(KB.get_sfr(cr) >> bit & 1, 0)
+                self.assertEqual(KB.get_sfr(pcr) >> bit & 1, 1)
+                self.assertEqual(data[0] >> lvl & 1, 1)
+
+    def test_drive_pushpull(self):
+        status, n, data = KB.rfb_exec(7, OP_CONFIG, 0, 1, 0)
+        self.assertEqual((status, n), (ST_OK, 9))
+        self.assertEqual(data[0], 1)
+        for level in (1, 0, 1):
+            with self.subTest(level=level):
+                status, n, data = KB.rfb_exec(8, OP_DRIVE, LINE_MOSI, level)
+                self.assertEqual((status, n), (ST_OK, 8))
+                self.assertEqual(KB.get_sfr(P0CR) & 0x80, 0x80, "MOSI not an output")
+                self.assertEqual(KB.get_sfr(P0) >> 7 & 1, level, "MOSI latch")
+                self.assertEqual(data[0] >> 3 & 1, level, f"lvl 0x{data[0]:02x}")
+
+    def test_config_defaults_and_set(self):
+        status, n, data = KB.rfb_exec(9, OP_CONFIG, CFG_READ)
+        self.assertEqual((status, n), (ST_OK, 9))
+        self.assertEqual(data, CFG_DEFAULTS)
+        status, n, data = KB.rfb_exec(10, OP_CONFIG, 3, 53, 0)
+        self.assertEqual((status, n), (ST_OK, 9))
+        self.assertEqual(data[4:6], [53, 0])
+        _, _, data = KB.rfb_exec(11, OP_CONFIG, CFG_READ)
+        self.assertEqual(data, [0, 0, 3, 0, 53, 0, 200, 0, 0])
+
+    def test_config_set_each_key(self):
+        # key, value, response byte offset, width
+        for key, value, off, width in ((0, 1, 0, 1), (1, 2, 1, 1), (2, 1000, 2, 2),
+                                       (3, 0, 4, 2), (4, 777, 6, 2), (5, 255, 8, 1)):
+            with self.subTest(key=key):
+                status, n, data = KB.rfb_exec(12, OP_CONFIG, key, value & 0xFF, value >> 8)
+                self.assertEqual((status, n), (ST_OK, 9))
+                self.assertEqual(int.from_bytes(bytes(data[off:off + width]), "little"), value)
+
+    def test_bad_args_change_nothing(self):
+        cases = [("PULLUP line 2", OP_PULLUP, (2, 1)),
+                 ("PULLUP on 2", OP_PULLUP, (PULL_MISO, 2)),
+                 ("DRIVE line 4", OP_DRIVE, (4, 0)),
+                 ("DRIVE level 2", OP_DRIVE, (LINE_CS, 2)),
+                 ("CONFIG key 6", OP_CONFIG, (6, 0, 0)),
+                 ("CONFIG key 2 = 1001", OP_CONFIG, (2, 1001 & 0xFF, 1001 >> 8)),
+                 ("CONFIG key 0 = 2", OP_CONFIG, (0, 2, 0)),
+                 ("CONFIG key 1 = 3", OP_CONFIG, (1, 3, 0)),
+                 ("CONFIG key 5 = 256", OP_CONFIG, (5, 0, 1))]
+        for name, op, params in cases:
+            with self.subTest(name):
+                before = self.regs()
+                # Link-line latch bits only: the main loop drives P7.6
+                # (LDO_CTRL) from the cable input.
+                link = lambda: (KB.get_sfr(P0) & 0xE0, KB.get_sfr(P4) & 0x84, KB.get_sfr(P7) & 0x10)
+                latches = link()
+                status, n, _ = KB.rfb_exec(13, op, *params)
+                self.assertEqual((status, n), (ST_BAD_ARG, 0))
+                self.assertEqual(self.regs(), before)
+                self.assertEqual(link(), latches)
+        _, _, data = KB.rfb_exec(14, OP_CONFIG, CFG_READ)
+        self.assertEqual(data, CFG_DEFAULTS, "a bad CONFIG changed the settings")
+
+    def test_miso_ack_never_outputs(self):
+        """Every pin op in both drive modes; tearDown checks MISO/ACK after
+        every test of this class, this one checks after each op too."""
+        ops = [(OP_PULLUP, (l, on)) for l in (PULL_MISO, PULL_ACK) for on in (1, 0)]
+        ops += [(OP_DRIVE, (l, lv)) for l in (LINE_MOT, LINE_CS, LINE_SCK, LINE_MOSI) for lv in (0, 1)]
+        for mode in (0, 1):
+            KB.rfb_exec(15, OP_CONFIG, 0, mode, 0)
+            for op, params in ops + [(OP_PINS, ())]:
+                with self.subTest(mode=mode, op=op, params=params):
+                    self.assertEqual(KB.rfb_exec(16, op, *params)[0], ST_OK)
+                    self.assertEqual(KB.get_sfr(P0CR) & 0x40, 0)
+                    self.assertEqual(KB.get_sfr(P4CR) & 0x04, 0)
 
 
 if __name__ == "__main__":

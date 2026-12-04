@@ -1,6 +1,8 @@
 #include "rfbridge.h"
+#include "rfb_link.h"
 #include "report.h"
 #include "debug.h"
+#include "delay.h"
 #include <string.h>
 
 #define RFB_DATA_LEN (RFB_RESP_LEN - 4)
@@ -45,8 +47,59 @@ static uint8_t op_ping(uint8_t *n)
     return RFB_ST_OK;
 }
 
+// Request parameters p0..p4
+#define P(i) rfb_req[2 + (i)]
+
+// Every op checks all its arguments before it touches a pin or a setting.
+
+static uint8_t op_pins(uint8_t *n)
+{
+    *n = rfb_pins(rfb_data);
+    return RFB_ST_OK;
+}
+
+static uint8_t op_pullup(uint8_t *n)
+{
+    if (P(0) > RFB_PULL_ACK || P(1) > 1) {
+        return RFB_ST_BAD_ARG;
+    }
+    rfb_pullup(P(0), P(1));
+    delay_us(50); // let the line settle before the sample
+    *n = rfb_pins(rfb_data);
+    return RFB_ST_OK;
+}
+
+static uint8_t op_drive(uint8_t *n)
+{
+    if (P(0) > RFB_LINE_MOSI || P(1) > 1) {
+        return RFB_ST_BAD_ARG;
+    }
+    rfb_drive(P(0), P(1));
+    *n = rfb_pins(rfb_data);
+    return RFB_ST_OK;
+}
+
+static uint8_t op_config(uint8_t *n)
+{
+    if (P(0) != RFB_CFG_READ) {
+        uint8_t st = rfb_config_set(P(0), (uint16_t)P(1) | ((uint16_t)P(2) << 8));
+        if (st != RFB_ST_OK) {
+            return st;
+        }
+    }
+    rfb_config_get(rfb_data);
+    *n = RFB_CONFIG_LEN;
+    return RFB_ST_OK;
+}
+
 void rfbridge_task(void)
 {
+    static bool link_ready = false;
+
+    if (!link_ready) {
+        rfb_link_init(); // idle state only: nothing goes to the BK3632
+        link_ready = true;
+    }
     if (!rfb_pending) {
         return;
     }
@@ -58,6 +111,18 @@ void rfbridge_task(void)
     switch (op) {
         case RFB_OP_PING:
             st = op_ping(&n);
+            break;
+        case RFB_OP_PINS:
+            st = op_pins(&n);
+            break;
+        case RFB_OP_PULLUP:
+            st = op_pullup(&n);
+            break;
+        case RFB_OP_DRIVE:
+            st = op_drive(&n);
+            break;
+        case RFB_OP_CONFIG:
+            st = op_config(&n);
             break;
         default:
             st = RFB_ST_BAD_OP;

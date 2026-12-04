@@ -30,3 +30,34 @@
 #define RFB_ST_BUSY    1
 #define RFB_ST_BAD_OP  2
 #define RFB_ST_BAD_ARG 3
+
+// Link lines (DRIVE p0) and pull-up lines (PULLUP p0)
+#define RFB_LINE_MOT  0
+#define RFB_LINE_CS   1
+#define RFB_LINE_SCK  2
+#define RFB_LINE_MOSI 3
+
+#define RFB_PULL_MISO 0
+#define RFB_PULL_ACK  1
+
+// CONFIG keys (p0; RFB_CFG_READ = read only), values u16 LE in p1..p2
+#define RFB_CFG_DRIVE_MODE    0
+#define RFB_CFG_IDLE_MODE     1
+#define RFB_CFG_MOT_CS_US     2
+#define RFB_CFG_CS_FIRST_US   3
+#define RFB_CFG_QUERY_READ_US 4
+#define RFB_CFG_SCK_PAD       5
+#define RFB_CFG_READ          0xFF
+
+#define RFB_CFG_US_MAX 1000
+
+#define RFB_DRIVE_OPENDRAIN 0
+#define RFB_DRIVE_PUSHPULL  1
+
+#define RFB_IDLE_PULLUP     0
+#define RFB_IDLE_FLOAT      1
+#define RFB_IDLE_DRIVE_HIGH 2
+
+// PINS data: [lvl, lvl2, P0CR, P0PCR, P4CR, P4PCR, P7CR, P7PCR]
+#define RFB_PINS_LEN   8
+#define RFB_CONFIG_LEN 9

@@ -28,6 +28,7 @@ from pathlib import Path
 # --- Air60 matrix wiring (src/keyboards/nuphy-air60/kbdef.h) ----------------
 # P-register SFR addresses (src/sino51lib/sh68f90/sh68f90.h).
 P1, P2, P3, P5, P7 = 0x90, 0x98, 0xa0, 0x88, 0xf8
+P0, P4 = 0x80, 0xb0
 
 # Columns are driven low one at a time; each pressed key shorts its column to
 # its row, so the row reads low while that column is driven.
@@ -263,13 +264,13 @@ class UcsimSession:
     def set_sfr(self, addr, val):
         self.cmd("set mem sfr 0x%02x 0x%02x" % (addr, val))
 
-    # Staging cells the SH68F90 model reads as the external pin level of P5 / P7
-    # (see sh68f90.cc). Writing here drives the pins the board would drive.
-    PIN_STAGE = {P5: 0x1F15, P7: 0x1F17}
+    # Staging cells the SH68F90 model reads as the external pin level of P0 / P4 /
+    # P5 / P7 (see sh68f90.cc). Writing here drives the pins the board would drive.
+    PIN_STAGE = {P0: 0x1F10, P4: 0x1F14, P5: 0x1F15, P7: 0x1F17}
 
     def set_pin(self, port, level):
         """Set the external level the board presents on `port`'s pins (input bits
-        read this; idle high == pull-ups). `port` is the SFR address (P5/P7)."""
+        read this; idle high == pull-ups). `port` is the SFR address (P0/P4/P5/P7)."""
         self.cmd("set mem xram 0x%x 0x%02x" % (self.PIN_STAGE[port], level))
 
     def get_xram(self, addr, n=1):
