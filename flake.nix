@@ -34,8 +34,12 @@
           # parser/lexer.
           nativeBuildInputs = with pkgs; [ bison flex ];
 
-          # Register the SH68F90 as a uCsim CPU variant (-t sh68f90).
-          patches = [ ./tools/ucsim/sh68f90-register.patch ];
+          # Register the SH68F90 as a uCsim CPU variant (-t sh68f90), and wake
+          # on console input instead of a fixed 100 ms sleep when stopped.
+          patches = [
+            ./tools/ucsim/sh68f90-register.patch
+            ./tools/ucsim/console-select-wait.patch
+          ];
 
           postPatch = ''
             cp ${./tools/ucsim/sh68f90.cc}  sim/ucsim/src/sims/s51.src/sh68f90.cc

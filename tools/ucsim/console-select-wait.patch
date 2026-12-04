@@ -1,0 +1,122 @@
+--- a/sim/ucsim/src/core/utils.src/fiocl.h
++++ b/sim/ucsim/src/core/utils.src/fiocl.h
+@@ -226,6 +226,7 @@
+ 
+ extern void msleep(int msec);
+ extern void loop_delay();
++extern void wait_inputs(class cl_list *active);
+ extern unsigned int cperiod_value();
+ extern int set_console_mode();
+ extern double dnow(void);
+--- a/sim/ucsim/src/core/utils.src/fuio.cc
++++ b/sim/ucsim/src/core/utils.src/fuio.cc
+@@ -28,6 +28,7 @@
+ #include "ddconfig.h"
+ 
+ #include <stdio.h>
++#include <errno.h>
+ 
+ #if defined HAVE_SYS_SOCKET_H
+ # include <sys/socket.h>
+@@ -466,6 +467,48 @@
+   msleep(100);
+ }
+ 
++/* Wait like loop_delay() but return as soon as one of the active
++   inputs becomes readable. Fall back to loop_delay() if an input can
++   not be waited for by select(). */
++
++void
++wait_inputs(class cl_list *active)
++{
++  fd_set s;
++  struct timeval tv;
++  int i, max_fd= -1;
++
++  FD_ZERO(&s);
++  for (i= 0; active && i < active->count; i++)
++    {
++      class cl_f *fio= (class cl_f *)active->at(i);
++      if (fio->file_id < 0)
++	continue;
++      if (((fio->type != F_CHAR) &&
++	   (fio->type != F_SOCKET) &&
++	   (fio->type != F_LISTENER) &&
++	   (fio->type != F_PIPE)) ||
++	  (fio->file_id >= FD_SETSIZE))
++	{
++	  loop_delay();
++	  return;
++	}
++      FD_SET(fio->file_id, &s);
++      if (fio->file_id > max_fd)
++	max_fd= fio->file_id;
++    }
++  if (max_fd < 0)
++    {
++      loop_delay();
++      return;
++    }
++  tv.tv_sec= 0;
++  tv.tv_usec= 100000;
++  if (select(max_fd+1, &s, NULL, NULL, &tv) < 0 &&
++      errno != EINTR)
++    loop_delay();
++}
++
+ 
+ void
+ sigpipe_off()
+--- a/sim/ucsim/src/core/utils.src/fwio.cc
++++ b/sim/ucsim/src/core/utils.src/fwio.cc
+@@ -676,6 +676,12 @@
+   msleep(100);
+ }
+ 
++void
++wait_inputs(class cl_list *active)
++{
++  loop_delay();
++}
++
+ 
+ void
+ sigpipe_off()
+--- a/sim/ucsim/src/core/utils.src/app.cc
++++ b/sim/ucsim/src/core/utils.src/app.cc
+@@ -295,7 +295,7 @@
+   if (commander->input_avail())
+     done = commander->proc_input();
+   else if (dnow() - app_start_at > 2.0)
+-    loop_delay();
++    commander->wait_input();
+   if (sim->uc)
+     sim->uc->touch();
+   return done;
+--- a/sim/ucsim/src/core/cmd.src/newcmdcl.h
++++ b/sim/ucsim/src/core/cmd.src/newcmdcl.h
+@@ -316,6 +316,7 @@
+   virtual void update_active(void) = 0;
+   virtual int proc_input(void) = 0;
+   virtual int input_avail(void) = 0;
++  virtual void wait_input(void);
+   virtual void check(void) { return; }
+ };
+ 
+--- a/sim/ucsim/src/core/cmd.src/newcmd.cc
++++ b/sim/ucsim/src/core/cmd.src/newcmd.cc
+@@ -1141,6 +1141,14 @@
+   return(frozen_console->input_avail());
+ }
+ 
++/* Wait (at most loop_delay() long) for input on any active console */
++
++void
++cl_commander_base::wait_input(void)
++{
++  wait_inputs(active_inputs);
++}
++
+ class cl_console_base *
+ cl_commander_base::exec_on(class cl_console_base *cons, char *file_name)
+ {
