@@ -25,7 +25,7 @@ import re
 import unittest
 from pathlib import Path
 
-from sim import Sim, find_board_firmware
+from sim import Sim, find_board_firmware, read_intel_hex
 from devices import K530Sim, P5, P7, power_on
 
 LEDWALK = find_board_firmware("redragon-k530-pro", "ledwalk")
@@ -421,7 +421,10 @@ def flash_log(kb):
     """Breakpoint commands that dump IB_CON1..IB_OFFSET (op, XPAGE, offset) at
     every flash erase/program commit: right after flash.c's ssp_run() writes
     the last key (`mov IB_CON5,#0x06`, 75 F6 06). (uCsim does not run the
-    commands of a `break sfr w` event breakpoint, so a fetch breakpoint.)"""
+    commands of a `break sfr w` event breakpoint, so a fetch breakpoint.)
+    A debug .map has ssp_run's static start/end labels; a release .map has
+    none, so then the whole image is searched: the instruction must occur
+    exactly once, so every flash commit is still logged."""
     pat = re.compile(r"^C:\s+([0-9A-Fa-f]+)\s+(X?)Fflash\$ssp_run\$")
     ends = {}
     with open(Path(kb.firmware).with_suffix(".map")) as f:
@@ -429,8 +432,12 @@ def flash_log(kb):
             m = pat.match(line)
             if m:
                 ends[m.group(2)] = int(m.group(1), 16)
-    lo, hi = ends[""], ends["X"]
-    code = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (lo, hi)))
+    if ends:
+        lo, hi = ends[""], ends["X"]
+        code = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (lo, hi)))
+    else:
+        code = read_intel_hex(kb.firmware)
+        lo, hi = 0, max(code) + 1
     commits = [a for a in range(lo, hi) if [code.get(a + i) for i in range(3)] == [0x75, IB_CON5, 0x06]]
     assert len(commits) == 1, "ssp_run commit not found: %r" % commits
     return ["break 0x%x" % (commits[0] + 3), "commands dump sfr 0x%x 0x%x;go" % (IB_CON1, IB_OFFSET)]
