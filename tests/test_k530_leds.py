@@ -405,6 +405,8 @@ class TestLedWalk(unittest.TestCase):
         try:
             self.assertEqual(result, "isp")
             self.assertEqual(sess.firmware, LEDWALK)
+            self.assertEqual(power_on([ENTER], sess=sess)[0], "isp")
+            self.assertEqual(power_on([SPACE], sess=sess)[0], "app")
         finally:
             sess.close()
 
@@ -752,9 +754,11 @@ class TestRgb(unittest.TestCase):
         self.assertIn(0x08, [r[0] for r in typed([LGUI])], "LGui works again")
 
     def test_early_isp_still_works(self):
-        result, sess = power_on([(0, 0)], firmware=DEFAULT)
+        result, sess = power_on([ESC], firmware=DEFAULT)
         try:
             self.assertEqual(result, "isp")
+            self.assertEqual(power_on([ENTER], sess=sess)[0], "isp")
+            self.assertEqual(power_on([SPACE], sess=sess)[0], "app")
         finally:
             sess.close()
 

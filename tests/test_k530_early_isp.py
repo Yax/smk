@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro: the power-on ISP escape (src/keyboards/redragon-k530-pro/
-early_isp.c). A key held at power-on must reach the stock bootloader's ISP
-entry (0xFF00) with A = 0x5A, B = 0xA5, the regulator on and the PLL running;
-otherwise the application starts with every column pin back to input.
+early_isp.c). Esc or Enter held at power-on (alone or with other keys) must
+reach the stock bootloader's ISP entry (0xFF00) with A = 0x5A, B = 0xA5, the
+regulator on and the PLL running; with any other key, or none, the application
+starts with every column pin back to input.
 
 Run from the repo root (inside `nix develop`, after building firmware):
 
@@ -38,13 +39,16 @@ ROW_PULLUPS = {P7PCR: 0x0E, P5PCR: 0x18}
 # The 61 switches of the default layout: every position but these KC_NO ones.
 NO_SWITCH = {(12, 2), (11, 3), (12, 3), (3, 4), (4, 4), (6, 4), (7, 4), (10, 4), (11, 4)}
 KEYS = [(c, r) for r in range(5) for c in range(14) if (c, r) not in NO_SWITCH]
-ESC, SPACE = (0, 0), (5, 4)
+ESC, ENTER, SPACE, BSPC, LCTL = (0, 0), (13, 2), (5, 4), (13, 0), (0, 4)
+TAB, ONE, BSLS, CAPS = (0, 1), (1, 0), (13, 1), (0, 2)  # share Esc's column / row, Enter's column / row
+ESCAPE_KEYS = (ESC, ENTER)
 
 # The stock bootloader hands the app CLKCON = 0x0C (24 MHz RC, PLL off) after a
 # cold boot (redragon re/NOTES.md "Cold boot").
 STOCK_ENTRY_SFRS = {CLKCON: HFON | FS}
 
-SAMPLES = 8
+SAMPLES = 8                         # row samples per escape key
+READS = SAMPLES * len(ESCAPE_KEYS)  # the hook checks Esc, then Enter
 
 KB = None
 
@@ -105,15 +109,38 @@ class TestK530EarlyIsp(unittest.TestCase):
 
     def test_no_key_boots_app(self):
         self.assertEqual(self.power_on(), "app")
-        self.assertEqual(KB.early_reads, SAMPLES)
+        self.assertEqual(KB.early_reads, READS)
 
-    def test_every_key_enters_isp(self):
-        for key in KEYS:
+    def test_escape_keys_enter_isp(self):
+        for key in ESCAPE_KEYS:
             with self.subTest(key=key):
                 self.assertEqual(self.power_on([key]), "isp")
 
-    def test_two_keys_enter_isp(self):
-        self.assertEqual(self.power_on([ESC, SPACE]), "isp")
+    def test_named_other_keys_boot_app(self):
+        """Space, Backspace (Esc's row, Enter's column), Left Ctrl and Tab
+        (Esc's column), 1 (Esc's row), Backslash (Enter's column), Caps
+        (Enter's row)."""
+        for key in (SPACE, BSPC, LCTL, TAB, ONE, BSLS, CAPS):
+            with self.subTest(key=key):
+                self.assertEqual(self.power_on([key]), "app")
+                self.assertEqual(KB.early_reads, READS)
+
+    def test_every_other_key_boots_app(self):
+        for key in KEYS:
+            if key in ESCAPE_KEYS:
+                continue
+            with self.subTest(key=key):
+                self.assertEqual(self.power_on([key]), "app")
+
+    def test_escape_key_with_others_enters_isp(self):
+        for keys in ([ESC, SPACE], [ENTER, SPACE], [ESC, ENTER], [ESC, BSPC], [ENTER, BSPC],
+                     [ESC, LCTL], [ESC, ONE], [ENTER, CAPS], [ENTER, BSLS], [ESC, ENTER, SPACE, BSPC]):
+            with self.subTest(keys=keys):
+                self.assertEqual(self.power_on(keys), "isp")
+
+    def test_other_keys_together_boot_app(self):
+        """Several non-escape keys, on Esc's and Enter's rows and columns."""
+        self.assertEqual(self.power_on([SPACE, BSPC, LCTL, TAB, ONE, BSLS, CAPS]), "app")
 
     def test_isp_entry_state(self):
         self.assertEqual(self.power_on([ESC]), "isp")
@@ -127,12 +154,16 @@ class TestK530EarlyIsp(unittest.TestCase):
         self.assertEqual(self.power_on(stage_sfr=STOCK_ENTRY_SFRS), "app")
 
     def test_release_mid_check_boots_app(self):
+        self.assertEqual(self.power_on([ENTER], release_after=SAMPLES + 3), "app")
         self.assertEqual(self.power_on([ESC], release_after=3), "app")
         self.assert_pins_released("at main after a release", latches=False)
         self.assertEqual(self.power_on([ESC], release_after=3, stop_at_return=True), "returned")
         self.assert_pins_released("after the hook, key released mid-check")
 
     def test_late_press_boots_app(self):
+        # Esc pressed only once the Enter check runs: neither check sees it in every sample.
+        self.assertEqual(self.power_on([ESC], press_after=SAMPLES), "app")
+        self.assertEqual(self.power_on([ENTER], press_after=SAMPLES + 1), "app")
         self.assertEqual(self.power_on([ESC], press_after=1), "app")
         self.assertEqual(self.power_on([ESC], press_after=1, stop_at_return=True), "returned")
         self.assert_pins_released("after the hook, key pressed mid-check")
@@ -142,7 +173,7 @@ class TestK530EarlyIsp(unittest.TestCase):
         self.assert_pins_released("after the hook")
         self.assertEqual(self.power_on(), "app")
         self.assert_pins_released("at main", latches=False)
-        self.assertEqual(self.power_on([SPACE]), "isp")
+        self.assertEqual(self.power_on([ENTER]), "isp")
         self.assert_pins_released("at 0xFF00")
 
     def test_hook_runs_before_data_init(self):
@@ -185,8 +216,11 @@ class TestK530EarlyIsp(unittest.TestCase):
                         f"the row read at 0x{top - 3:04x} is not called from startup_early_hook")
 
     def test_sample_count(self):
-        self.assertEqual(self.power_on([ESC]), "isp")
-        self.assertEqual(KB.early_reads, SAMPLES)
+        """Both checks always run: the same number of samples whatever is held."""
+        for keys in ([ESC], [ENTER], [SPACE]):
+            with self.subTest(keys=keys):
+                self.power_on(keys)
+                self.assertEqual(KB.early_reads, READS)
 
 
 if __name__ == "__main__":

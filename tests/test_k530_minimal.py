@@ -15,7 +15,7 @@ without the Fn2 LED keys (layouts/minimal/layout.c). It must never write flash:
 Both ways back to ISP are tested on this image too, so the standard
 `meson test` run covers the first image flashed:
 
-- TestMinimalEscape: a key held at power-on reaches the stock ISP entry 0xFF00
+- TestMinimalEscape: Esc or Enter held at power-on reaches the stock ISP entry 0xFF00
   with the entry state test_k530_early_isp.py checks; no key starts the app.
   HID feature report 5 [05 75] jumps to 0xFF00; a wrong payload does not.
 - TestMinimalStockBoot: test_k530_stock_boot.py's tests (cold boot to main,
@@ -181,17 +181,22 @@ class TestMinimalEscape(unittest.TestCase):
 
     def test_no_key_boots_app(self):
         self.assertEqual(self.power_on(), "app")
-        self.assertEqual(self.kb.early_reads, early_isp.SAMPLES)
+        self.assertEqual(self.kb.early_reads, early_isp.READS)
 
     def test_no_key_from_stock_boot_clock_boots_app(self):
         self.assertEqual(self.power_on(stage_sfr=early_isp.STOCK_ENTRY_SFRS), "app")
 
     def test_key_held_enters_isp(self):
-        """Esc, Enter and Space: three rows and three column ports."""
-        for key in (ESC, ENTER, SPACE):
+        """Esc and Enter, the two escape keys."""
+        for key in (ESC, ENTER):
             with self.subTest(key=key):
                 self.assertEqual(self.power_on([key]), "isp")
                 early_isp.check_isp_entry_state(self, self.kb)
+
+    def test_other_key_held_boots_app(self):
+        """Space (on hardware it escaped with the "any key" image) now starts the app."""
+        self.assertEqual(self.power_on([SPACE]), "app")
+        self.assertEqual(self.power_on([ESC, SPACE]), "isp")
 
     def test_key_held_from_stock_boot_clock(self):
         """From the clock the stock bootloader hands over (24 MHz RC, PLL off)."""

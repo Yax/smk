@@ -11,8 +11,11 @@
 #define MATRIX_ROWS 5
 #define MATRIX_COLS 14
 
-// Hold any key at power-on to enter the stock ISP bootloader.
-#define EARLY_ISP_ANY_KEY 1
+// Power-on ISP escape (early_isp.c): hold Esc or Enter at power-on to enter the
+// stock ISP bootloader. Matrix positions from layouts/default/layout.c:
+// Esc = column 0, row 0; Enter = column 13, row 2.
+#define EARLY_ISP_KEY_COLS {0, 13}
+#define EARLY_ISP_KEY_ROWS {0, 2}
 
 // Row Pin Bits
 #define KB_R0_P7_1 _P7_1

@@ -18,7 +18,7 @@ The PCB follows the same reference design as the NuPhy Air60 v1: same key rows a
 
 - [x] Key scan, base layer, Fn1 layer, Menu/Fn2 key, Win-lock
 - [x] RGB matrix (layout `default`; colours not yet checked on hardware)
-- [x] Two ways back to the stock ISP bootloader (key held at power-on, HID report 5)
+- [x] Two ways back to the stock ISP bootloader (Esc or Enter held at power-on, HID report 5)
 - [ ] Wireless (BK3632), K1 mode switch, battery, sleep
 - [ ] Caps Lock LED (needs the BK3632, see below)
 
@@ -115,15 +115,15 @@ The escape runs only after a real power-on reset. With K2 on and the battery con
 
 1. Set K2 to off (and disconnect the battery if it is connected).
 2. Unplug the USB cable and wait until the board is dark (at least 5 s).
-3. Hold **any key** and plug the keyboard in.
+3. Hold **Esc** or **Enter** and plug the keyboard in.
 
 The board then starts the stock ISP bootloader and enumerates as `0603:1020`. Then write with sinowisp as above. This depends on K2 really cutting the MCU supply when the battery is connected; that is not yet confirmed on hardware.
 
-How it works (`early_isp.c`): the stock bootloader hands over at the reset vector. The very first code of the application (`startup_early_hook`, called before crt0 initialises RAM and before USB, matrix or LED setup) drives all 14 columns low, waits, takes 8 row samples and puts the pins it touched back to their reset state (0: inputs, no pull-up, latch low). That equals "as before" because the stock bootloader's cold path does not touch these ports. If a key is seen in all 8 samples it turns on the regulator and the PLL (the stock ISP entry does neither) and jumps to the stock ISP entry `0xFF00` with `A = 0x5A`, `B = 0xA5`. Otherwise the normal firmware starts.
+How it works (`early_isp.c`): the stock bootloader hands over at the reset vector. The very first code of the application (`startup_early_hook`, called before crt0 initialises RAM and before USB, matrix or LED setup) checks the escape keys one at a time: it drives only that key's column low, waits, takes 8 row samples of that key's row, and puts the column back to input. Then it puts the pins it touched back to their reset state (0: inputs, no pull-up, latch low). That equals "as before" because the stock bootloader's cold path does not touch these ports. If Esc or Enter is seen in all 8 of its samples (other keys held at the same time do not matter) it turns on the regulator and the PLL (the stock ISP entry does neither) and jumps to the stock ISP entry `0xFF00` with `A = 0x5A`, `B = 0xA5`. With any other key, or none, the normal firmware starts.
 
 - The settle delays before the samples are chosen, not measured on hardware. The first hardware session checks that a held key is detected.
 - In ISP the stock bootloader sets every port register to 0, so all pins float, P7.6 and the LED pins included (the stock firmware does the same).
-- `EARLY_ISP_ANY_KEY` in `kbdef.h` selects "any key" (1) or "Esc only" (0).
+- The escape keys are `EARLY_ISP_KEY_COLS` / `EARLY_ISP_KEY_ROWS` in `kbdef.h` (Esc = c0 r0, Enter = c13 r2). Up to firmware `ec57f73` any held key entered ISP; Esc, Enter and Space were confirmed on hardware with that image.
 
 ## Simulator tests
 
@@ -147,7 +147,7 @@ It runs each image with the modules that apply to it (`default`: boot, early ISP
 | Module | Covers |
 | --- | --- |
 | `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, Win-lock, report-5 ISP jump (and no jump on a wrong payload), stack headroom, P7.6 |
-| `test_k530_early_isp.py` | power-on escape: every key, release and late press, pins restored, clock state at the jump |
+| `test_k530_early_isp.py` | power-on escape: Esc and Enter enter ISP (alone or with other keys), every other key starts the app, release and late press, pins restored, clock state at the jump |
 | `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths; skips without `SMK_STOCK_BOOTLOADER`, fails if it is set and the image is missing |
 | `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED map, LED keys, settings sector; `ledwalk` never writes flash) |
 | `test_k530_minimal.py` | `minimal`, the first image to flash: no RGB code linked, no flash erase or program on any Fn1/Fn2 key, the power-on escape and report 5, and the stock-bootloader tests on this image |
