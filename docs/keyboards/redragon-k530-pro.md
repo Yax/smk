@@ -49,6 +49,7 @@ r4      LCtl  LGui LAlt --  --  Spc  --  --  RAlt  Fn1  --   --   Fn2  RCtl
 
 - **Fn1** (hold): Esc → `` ` ``; 1…0, -, = → F1…F12; W/A/S/D → arrows; P → PrtSc; `[` → Home; `]` → End; `;` → PgUp; `'` → PgDn; `.` → Ins; `/` → Del; LGui → Win-lock toggle (both GUI keys send nothing, P7.7 goes low).
 - **Fn2** (Menu/Fn2): hold for the Fn2 layer. Release without pressing another key: one Menu (`KC_APP`) tap. Fn2 layer in `default`: 8/9 previous/next effect, 0 LEDs off/on, `-`/`=` brightness, `[`/`]` speed. These are `KC_NO` in `minimal`.
+  - This differs from stock. Stock sends Menu on release unless an Fn2 *function* fired, so Fn2 + a key without an Fn2 function (for example Fn2 + Q) types nothing and still sends Menu on release. SMK sends Menu only if no other key was pressed during the hold.
 - On both layers a key without a mapping sends nothing. Only the modifiers pass through.
 
 ## Pins
@@ -66,7 +67,7 @@ Columns (driven low one at a time, input when not selected; also the LED PWM col
 | Pin | P5.0 | P5.1 | P5.2 | P3.5 | P3.4 | P3.3 | P3.2 | P3.1 | P3.0 | P2.5 | P2.4 | P2.3 | P2.2 | P2.1 |
 | PWM | 40 | 41 | 42 | 05 | 04 | 03 | 02 | 01 | 00 | 15 | 14 | 13 | 12 | 11 |
 
-LED row sinks (high = on). The LED under key (c, r) is LED row r, column c. R/G/B per plane is a strong guess from the stock firmware, not yet seen on the board.
+LED row sinks (high = on). The LED under key (c, r) is LED row r, column c. R/G/B per plane is a strong guess from the stock firmware, not yet seen on the board. If it is wrong, correct it in one place: the plane-to-sink table (`PLANE0_SINK` … `PLANE2_SINK`) at the top of `layouts/default/indicators.c`.
 
 | LED row | R | G | B |
 | --- | --- | --- | --- |
@@ -84,7 +85,7 @@ Other pins:
 | Pin | Use in SMK |
 | --- | --- |
 | P7.5 | Input, no pull-up: cable power present |
-| P7.6 | Output = !P7.5, as stock (probably a battery-only supply enable) |
+| P7.6 | Output = !P7.5, as stock (probably a battery-only supply enable): high when no cable is present |
 | P7.7 | Output, active low: Win-lock indicator |
 | P7.4, P4.7, P0.7, P0.5 | BK3632 CS, SCK, MOSI, MOT: latch high, pull-up, never outputs |
 | P0.6, P4.2 | BK3632 MISO / ACK on the reference design (never read by stock): untouched |
@@ -95,7 +96,7 @@ Other pins:
 
 ## Bootloader and flashing
 
-The board keeps its **stock Sinowealth bootloader** (0xF000–0xFFFF). SMK's own bootloader is not built for this board (no `boot_src`), and there is no ICP target. SMK images are written over USB with [sinowisp](https://github.com/karstx/sinowisp), device spec `redragon-k530-draconic-pro` (the same `258a:0049` ID):
+The board keeps its **stock Sinowealth bootloader** (0xF000–0xFFFF). SMK's own bootloader is not built for this board (no `boot_src`), and there is no ICP target. SMK images are written over USB with [sinowisp](https://github.com/karstx/sinowisp), device spec `redragon-k530-draconic-pro` (the same `258a:0049` ID). The commands and the behaviour below were checked against the sinowisp v2.1.0 source (not yet on hardware):
 
 ```
 sudo sinowisp write -d redragon-k530-draconic-pro --force build-release/redragon-k530-pro_minimal_smk.hex
@@ -106,39 +107,56 @@ sudo sinowisp write -d redragon-k530-draconic-pro --force build-release/redragon
 - The stock bootloader relocates the reset vector. In flash, 0x0000 holds `LJMP 0xF000` (the bootloader) and 0xEFFB holds `LJMP <app reset target>`. A `sinowisp read` shows the app's own vector at 0x0000 and zeros at 0xEFFB–0xEFFD. `sinowisp convert --direction to_jtag` shows the real flash layout.
 - Settings (`default` only) live in the sector 0xEC00–0xEDFF. A `sinowisp write` erases the whole application area, so the settings go back to the defaults after each write.
 - Keep a dump of the stock firmware (`sinowisp read`) before the first write. Writing it back restores the stock keyboard.
+- Never run `sinowisp read` on a board whose last write did not finish: `read` first sends "enable firmware" (cmd 0x55), which marks the half-written application as bootable. Run the same write again instead. (From the sinowisp v2.1.0 source; not tested.)
 
 ### Power-on ISP escape
 
-Hold **any key** while plugging the keyboard in: the board starts the stock ISP bootloader and enumerates as `0603:1020`. Then write with sinowisp as above.
+The escape runs only after a real power-on reset. With K2 on and the battery connected, the MCU stays powered when the cable is pulled (SMK even drives P7.6 high without cable, as stock does), so the escape does not run. Procedure:
 
-How it works (`early_isp.c`): the stock bootloader hands over at the reset vector. The very first code of the application (`startup_early_hook`, called before crt0 initialises RAM and before USB, matrix or LED setup) drives all 14 columns low, waits, takes 8 row samples and puts every pin back as it was. If a key is seen in all 8 samples it turns on the regulator and the PLL (the stock ISP entry does neither) and jumps to the stock ISP entry `0xFF00` with `A = 0x5A`, `B = 0xA5`. Otherwise the normal firmware starts.
+1. Set K2 to off (and disconnect the battery if it is connected).
+2. Unplug the USB cable and wait until the board is dark (at least 5 s).
+3. Hold **any key** and plug the keyboard in.
+
+The board then starts the stock ISP bootloader and enumerates as `0603:1020`. Then write with sinowisp as above. This depends on K2 really cutting the MCU supply when the battery is connected; that is not yet confirmed on hardware.
+
+How it works (`early_isp.c`): the stock bootloader hands over at the reset vector. The very first code of the application (`startup_early_hook`, called before crt0 initialises RAM and before USB, matrix or LED setup) drives all 14 columns low, waits, takes 8 row samples and puts the pins it touched back to their reset state (0: inputs, no pull-up, latch low). That equals "as before" because the stock bootloader's cold path does not touch these ports. If a key is seen in all 8 samples it turns on the regulator and the PLL (the stock ISP entry does neither) and jumps to the stock ISP entry `0xFF00` with `A = 0x5A`, `B = 0xA5`. Otherwise the normal firmware starts.
 
 - The settle delays before the samples are chosen, not measured on hardware. The first hardware session checks that a held key is detected.
-- In ISP the stock bootloader sets every port register to 0, so all pins float (the stock firmware does the same).
+- In ISP the stock bootloader sets every port register to 0, so all pins float, P7.6 and the LED pins included (the stock firmware does the same).
 - `EARLY_ISP_ANY_KEY` in `kbdef.h` selects "any key" (1) or "Esc only" (0).
 
 ## Simulator tests
 
-The K530 tests run the images in the patched uCsim (`nix develop`):
+The K530 tests run the images in the patched uCsim (`nix develop`). The standard suite (each test module is its own meson test, selected with `--suite`):
 
 ```
 meson compile -C build redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_minimal_smk.hex
 SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex meson test -C build --suite sim-tests -j 2
 ```
 
+The per-image matrix, for the images you are about to flash (here the release build; it works on `build` too):
+
+```
+meson setup build-release -Dbuildtype=release
+ninja -C build-release redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_minimal_smk.hex
+SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex tests/run_k530_images.sh build-release
+```
+
+It runs each image with the modules that apply to it (`default`: boot, early ISP, stock boot, `TestRgb`; `ledwalk`: `TestLedWalk`, early ISP, stock boot and the identity, ISP, stack and P7.6 tests; `minimal`: boot, early ISP, stock boot, minimal), prints one `PASS`/`FAIL` line per image and exits non-zero on any failure. Only flash an image whose line is `PASS` with `SMK_STOCK_BOOTLOADER` set.
+
 | Module | Covers |
 | --- | --- |
-| `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, Win-lock, report-5 ISP jump, stack headroom, P7.6 |
+| `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, Win-lock, report-5 ISP jump (and no jump on a wrong payload), stack headroom, P7.6 |
 | `test_k530_early_isp.py` | power-on escape: every key, release and late press, pins restored, clock state at the jump |
-| `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths |
-| `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED keys, settings sector) |
-| `test_k530_minimal.py` | `minimal`: no RGB code linked, no flash erase or program on any Fn1/Fn2 key |
+| `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths; skips without `SMK_STOCK_BOOTLOADER`, fails if it is set and the image is missing |
+| `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED map, LED keys, settings sector; `ledwalk` never writes flash) |
+| `test_k530_minimal.py` | `minimal`, the first image to flash: no RGB code linked, no flash erase or program on any Fn1/Fn2 key, the power-on escape and report 5, and the stock-bootloader tests on this image |
 
-Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_MINIMAL_FIRMWARE`. A release image has no `.cdb` and no debug console: the banner test then skips with that reason, everything else runs.
+Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_MINIMAL_FIRMWARE`. A release image has no `.cdb`, no debug console and no static symbols in its `.map`: the banner test and the LED map test then skip with that reason, everything else runs.
 
 ## Not supported yet
 
 - BK3632 wireless (2.4G and Bluetooth), K1 mode switch, pairing (stock Fn2 + Esc).
 - Caps Lock LED: on the stock firmware the BK3632 drives CAP, told by the MCU over the bit-banged link. SMK sends nothing to the BK3632 yet.
-- Battery, charge status, sleep (`USER_SLEEP_NONE`).
+- Battery, charge status, sleep (`USER_SLEEP_NONE`). **Keep K2 off: this firmware does not support battery use.** With K2 on and no cable it keeps running on the battery (no sleep), and the `default` image keeps the LEDs on.
 - Stock extras: factory reset, EMI test, fixed-colour and per-key record modes.

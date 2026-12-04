@@ -30,9 +30,13 @@
 #define LED_BRIGHTNESS_DEFAULT 255
 #define LED_BRIGHTNESS_STEP    32
 
-// 8-bit framebuffer value -> column PWM DUTY2. DUTY1 = 0 pulls the column low at
-// the start of the period and DUTY2 releases it; the LED conducts while low, so
-// fb = 0 is off and fb = 255 is ~99.6 % on (period 0x0100, user_init.c).
+// 8-bit framebuffer value -> column PWM DUTY2. The column PWMs run with MOD = 0
+// (idle level low) and DUTY1 = 0 (user_init.c). Per the SH68F90 datasheet
+// (8.2, notes 4 and 6) the pin then goes high at the start of each period and
+// low again after DUTY2 counts; DUTY2 = 0 = DUTY1 gives no edge, so the pin
+// stays low. The LED is lit while its column is high (stock does the same,
+// redragon re/NOTES.md "Duty encoding"), so fb = 0 is off and fb = 255 is
+// ~99.6 % on (period 0x0100, user_init.c).
 #define LED_DUTY(v) (uint16_t)(v)
 
 #include LED_GEOMETRY_HEADER

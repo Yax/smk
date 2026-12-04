@@ -21,8 +21,9 @@
 #define WALK_COLORS 3
 #define WALK_COLS   MATRIX_COLS
 
-// 25 % of the PWM period (0x0100, user_init.c). DUTY1 = 0 pulls the column low
-// at the start of the period and DUTY2 releases it; the LED conducts while low.
+// 25 % of the PWM period (0x0100, user_init.c). With MOD = 0 and DUTY1 = 0 the
+// column goes high at the start of each period and low after DUTY2 counts
+// (SH68F90 datasheet 8.2, note 6); the LED is lit while its column is high.
 #define WALK_DUTY (uint16_t)0x0040
 
 uint8_t walk_row;   // 0 = row X, 1-5 = smk LED rows 0-4
