@@ -9,10 +9,12 @@ Run from the repo root (inside `nix develop`, after building firmware):
     meson compile -C build redragon-k530-pro_default_smk.hex
     python3 -m unittest discover -s tests -p test_k530_early_isp.py
 
-One simulator session serves the whole module: power_on() resets it each time.
+One simulator session serves the module: power_on() resets it each time, and
+opens a new one in its place once it is older than SESSION_MAX_AGE.
 Row/col are smk matrix indices (stock row - 1).
 """
 
+import time
 import unittest
 
 from sim import Sim, find_board_firmware, read_intel_hex
@@ -46,17 +48,32 @@ STOCK_ENTRY_SFRS = {CLKCON: HFON | FS}
 SAMPLES = 8
 
 KB = None
+KB_OPENED = 0.0
+
+# uCsim answers each console command at once only during its first 2 s; after
+# that it sleeps 100 ms between console polls (see UcsimSession.batch), and
+# power_on() takes several round trips per row sample. A power-on resets the
+# simulator anyway, so a new session in place of an old one changes nothing
+# for the test; it keeps the module fast on a loaded machine.
+SESSION_MAX_AGE = 1.0
+
+
+def open_session():
+    global KB, KB_OPENED
+    if KB is not None:
+        KB.close()
+    KB = K530Sim(firmware=FIRMWARE)
+    KB_OPENED = time.monotonic()
 
 
 def setUpModule():
-    global KB
     if FIRMWARE is None:
         raise unittest.SkipTest("no redragon-k530-pro firmware .hex "
                                 "(build it: meson compile -C build redragon-k530-pro_default_smk.hex)")
     reason = Sim(firmware=FIRMWARE).available()
     if reason:
         raise unittest.SkipTest(reason)
-    KB = K530Sim(firmware=FIRMWARE)
+    open_session()
 
 
 def tearDownModule():
@@ -66,6 +83,8 @@ def tearDownModule():
 
 class TestK530EarlyIsp(unittest.TestCase):
     def power_on(self, pressed=(), **kw):
+        if time.monotonic() - KB_OPENED > SESSION_MAX_AGE:
+            open_session()
         result, _ = power_on(pressed, sess=KB, **kw)
         return result
 

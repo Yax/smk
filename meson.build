@@ -547,19 +547,52 @@ endforeach
 alias_target('examples', example_hexes)
 
 # Simulator-based firmware tests, run in the patched uCsim simulator (flake
-# package ucsim-sh68f90). Discovers every tests/test_*.py so new test files are
-# picked up automatically. Only registered when both the simulator and python3
-# are available; the suite itself skips if no firmware .hex has been built yet.
+# package ucsim-sh68f90). One meson test per tests/test_*.py module, all in the
+# suite `sim-tests`, so modules run side by side: each simulator session has its
+# own OS-assigned TCP port and nothing writes to a shared file. The module list
+# is read at configure time: after adding a test file, run
+# `meson setup --reconfigure build`. Only registered when both the simulator and
+# python3 are available; a module skips if its firmware .hex is not built yet.
+#
+#   meson test -C build --suite sim-tests -j 2 --print-errorlogs
+#
+# (-j 2 suits a 2-core machine; meson's default is one test per CPU thread.)
 sim = find_program('ucsim-sh68f90', required : false)
 py = find_program('python3', required : false)
 if sim.found() and py.found()
-    test(
-        'sim-tests',
+    sim_test_modules = run_command(
         py,
-        args : ['-m', 'unittest', 'discover', '-s', join_paths(dir_base, 'tests'), '-t', join_paths(dir_base, 'tests')],
-        env : {'SMK_UCSIM' : sim.full_path()},
-        # most tests boot through real init and the suite runs several minutes
-        # on a slow machine; keep well above the meson 30s default.
-        timeout : 600,
-    )
+        '-c',
+        'import pathlib, sys; print("\\n".join(sorted(p.stem for p in pathlib.Path(sys.argv[1]).glob("test_*.py"))))',
+        join_paths(dir_base, 'tests'),
+        check : true,
+    ).stdout().strip().split('\n')
+    # Timeouts in seconds, with margin for a slow machine running two modules at
+    # once.
+    sim_test_slow = {'test_k530_leds' : 600, 'test_source_breakpoints' : 300}
+    foreach mod : sim_test_modules
+        test(
+            mod,
+            py,
+            args : [
+                '-m',
+                'unittest',
+                'discover',
+                '-s',
+                join_paths(dir_base, 'tests'),
+                '-t',
+                join_paths(dir_base, 'tests'),
+                '-p',
+                mod + '.py',
+            ],
+            env : {'SMK_UCSIM' : sim.full_path()},
+            suite : 'sim-tests',
+            timeout : sim_test_slow.get(mod, 180),
+            # test_source_breakpoints runs one long simulation under a 30 s
+            # limit of its own: it runs alone, first; then test_k530_leds, the
+            # longest module, starts before the rest.
+            is_parallel : mod != 'test_source_breakpoints',
+            priority : {'test_source_breakpoints' : 20, 'test_k530_leds' : 10}.get(mod, 0),
+        )
+    endforeach
 endif

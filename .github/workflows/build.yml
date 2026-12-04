@@ -54,7 +54,7 @@ jobs:
     - name: Build firmware (nuphy-air60)
       run: nix develop --command meson compile -C build nuphy-air60_default_smk.hex
     - name: Run simulator tests
-      run: nix develop --command meson test -C build sim-tests --print-errorlogs
+      run: nix develop --command meson test -C build --suite sim-tests --print-errorlogs
     - name: Upload meson testlog on failure
       if: failure()
       uses: actions/upload-artifact@v7
