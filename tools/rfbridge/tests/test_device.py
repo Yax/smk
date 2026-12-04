@@ -351,7 +351,7 @@ def test_load_rejects_bad_status_and_size():
 
 
 def test_watch_timeout_rule():
-    assert d.watch_timeout(2000) == pytest.approx(5.0)
+    assert d.watch_timeout(2000) == pytest.approx(11.0)
     assert d.timeout_for(Op.WATCH, 0xD0, 0x07, 3) == pytest.approx(d.watch_timeout(2000))
     assert d.timeout_for(Op.PING) == d.DEFAULT_TIMEOUT
 

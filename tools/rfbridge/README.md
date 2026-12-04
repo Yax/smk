@@ -87,7 +87,7 @@ The firmware answers BAD_ARG and changes no pin for: a LOAD offset over 28, XFER
 - `first levels` covers only the watched lines.
 - Edge counts and time stamps saturate at 0xFFFF. A saturated count prints as `≥ 65535`. A time stamp of 0xFFFF (10 µs units) prints as `≥ 655.35 ms`.
 - At most 6 edges are listed with their time.
-- Interrupts stay on during a watch, so on hardware it takes longer than its MS. The tool waits MS × 2 + 1 s.
+- Interrupts stay on during a watch, so on hardware it takes longer than its MS. The tool waits MS × 5 + 1 s (measured on the K530 Pro: a 400 ms watch takes about 1.6 s).
 
 ### misotest
 

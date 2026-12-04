@@ -6,7 +6,7 @@ with no device and no root.
 
 Timeouts: ``Bridge.transact`` takes ``timeout`` in seconds. Use
 ``timeout_for(op, *params)`` to pick it: ``DEFAULT_TIMEOUT`` for every op,
-except WATCH, which gets ``watch_timeout(ms)`` = ms x 2 + 1 s (the firmware
+except WATCH, which gets ``watch_timeout(ms)`` = ms x 5 + 1 s (the firmware
 keeps interrupts on during WATCH, so it runs longer than ``ms``).
 """
 
@@ -69,8 +69,9 @@ _READ_SIZE = 4096  # HID_MAX_BUFFER_SIZE: hidraw returns one report per read
 
 
 def watch_timeout(ms: int) -> float:
-    """Host timeout for a WATCH of ``ms`` milliseconds: ms x 2 + 1 s."""
-    return ms * 2 / 1000 + 1.0
+    """Host timeout for a WATCH of ``ms`` milliseconds: ms x 5 + 1 s.
+    Measured on the K530 Pro: a 400 ms watch takes about 1.6 s."""
+    return ms * 5 / 1000 + 1.0
 
 
 def timeout_for(op: Op | int, *params: int) -> float:
