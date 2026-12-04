@@ -50,11 +50,12 @@ SAMPLES = 8
 KB = None
 KB_OPENED = 0.0
 
-# uCsim answers each console command at once only during its first 2 s; after
-# that it sleeps 100 ms between console polls (see UcsimSession.batch), and
-# power_on() takes several round trips per row sample. A power-on resets the
-# simulator anyway, so a new session in place of an old one changes nothing
-# for the test; it keeps the module fast on a loaded machine.
+# Speed only, no effect on what is checked: an unpatched uCsim answers each
+# console command at once only during its first 2 s, then sleeps 100 ms
+# between console polls (the flake's patched uCsim does not), and power_on()
+# takes several round trips per row sample. A power-on resets the simulator
+# anyway, so a new session in place of an old one changes nothing for the
+# test; it only keeps the module fast on an unpatched simulator.
 SESSION_MAX_AGE = 1.0
 
 

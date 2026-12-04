@@ -541,11 +541,13 @@ class K530Sim(Air60Sim):
         """Boot from reset to the main loop, skipping only the real-time delays
         (see Air60Sim.boot). One batch: the breakpoint deletes itself (and any
         left from before) when it stops."""
-        self.batch(["delete", "reset",
+        out = self.batch(["delete", "reset",
                     "set mem rom 0x%x 0x22" % self._a("delay_us"),    # RET
                     "set mem rom 0x%x 0x22" % self._a("delay_ms"),    # RET
                     "break 0x%x" % self._a("kb_update_switches"), "commands delete",
-                    "run"])
+                    "run"])[-1]
+        if self.stopped_at(out) != self._a("kb_update_switches"):
+            raise AssertionError("boot did not reach the main loop (stopped at %r)" % (self.stopped_at(out),))
 
     def set_cable(self, present):
         """Present (or remove) USB cable power on P7.5, now and on every later

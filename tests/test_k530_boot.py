@@ -51,9 +51,16 @@ class K530Case(unittest.TestCase):
     SIE log cleared), so every test starts from a fresh boot, as with a new
     simulator, and no test depends on another or on their order.
 
-    The key helpers run the scans in one batch each (K530Sim.drive) instead
-    of one console round trip per row read: uCsim answers a lone command only
-    every 100 ms once a session is older than 2 s."""
+    `reset` does not restore the simulated flash: a test in these classes
+    that saves the settings (an Fn2 LED key) changes the settings sector for
+    every later test, so it must restore the sector itself or live elsewhere.
+
+    The key helpers stop at every user_matrix_read_rows call and drive the
+    rows with the strict KeyMatrix model (scan_for_report): a row reads low
+    only while the firmware really drives the key's column pin as an output
+    with its latch low, so a wrong or undriven column pin fails the tests.
+    That is one console round trip per row read; it is fast on the flake's
+    patched uCsim and only slow (never wrong) on an unpatched one."""
 
     @classmethod
     def setUpClass(cls):
@@ -73,31 +80,29 @@ class K530Case(unittest.TestCase):
         kb.clear_log()
 
     def press(self, *keys):
-        """Press `keys` and run 3 full scans (the main loop sends the report
-        within them); returns all EP1 reports so far."""
+        """Press `keys` and scan until the first new EP1 report (at most 200
+        row reads); returns all EP1 reports so far."""
         for k in keys:
             self.kb.matrix.press(*k)
-        self.kb.drive(scans=3)
-        return self.kb.ep1_reports()
+        return self.kb.scan_for_report()
 
     def release(self, *keys):
         for k in keys:
             self.kb.matrix.release(*k)
-        self.kb.drive(scans=3)
-        return self.kb.ep1_reports()
+        return self.kb.scan_for_report()
 
     def scan(self, *, press=(), release=()):
-        """Change the matrix and run SCAN row reads (3 full scans), and 3 more
-        if a report came out; returns all EP1 reports so far."""
+        """Change the matrix and run a few full scans whether or not a report
+        comes out; returns all EP1 reports so far."""
         for k in press:
             self.kb.matrix.press(*k)
         for k in release:
             self.kb.matrix.release(*k)
         before = len(self.kb.ep1_reports())
-        self.kb.drive(scans=3)
-        if len(self.kb.ep1_reports()) > before:    # a report came out: finish the scans
-            self.kb.drive(scans=3)
-        return self.kb.ep1_reports()
+        reports = self.kb.scan_for_report(max_hits=SCAN)
+        if len(reports) > before:     # stopped early on a report: finish the scans
+            reports = self.kb.scan_for_report(max_hits=SCAN)
+        return reports
 
     def p7_latch(self):
         return self.kb.get_sfr(P7)
@@ -142,8 +147,7 @@ class TestK530BaseLayer(K530Case):
         before = len(self.kb.ep1_reports())
         self.kb.matrix.press(12, 2)
         self.kb.matrix.press(10, 4)
-        self.kb.drive(scans=8)          # >= 200 row reads (8 x 14 x 2)
-        self.assertEqual(len(self.kb.ep1_reports()), before,
+        self.assertEqual(len(self.kb.scan_for_report(max_hits=200)), before,
                          "KC_NO positions must not send a report")
 
 
@@ -237,20 +241,18 @@ class TestK530Stack(unittest.TestCase):
             kb.boot()
             kb.paint_stack()
             kb.mark_usb_configured()
-            # 3 full scans per step (= SCAN row reads), each in one batch
             kb.matrix.press(*KEY_A)
-            kb.drive(scans=3)
-            reps = kb.ep1_reports()
+            reps = kb.scan_for_report()
             kb.matrix.release(*KEY_A)
-            kb.drive(scans=3)
+            kb.scan_for_report()
             # Fn2 + 9: FX_NEXT, then settings_task() writes the flash
             kb.matrix.press(*FN2)
-            kb.drive(scans=3)
+            kb.scan_for_report(max_hits=SCAN)
             kb.matrix.press(9, 0)
-            kb.drive(scans=3)
+            kb.scan_for_report(max_hits=SCAN)
             kb.matrix.release(9, 0)
             kb.matrix.release(*FN2)
-            kb.drive(scans=3)
+            kb.scan_for_report(max_hits=SCAN)
             kb.nest_usb_descriptor()
             peak = kb.stack_highwater()
             effect = kb.get_xram(kb._a("user_settings"), 1)[0]
