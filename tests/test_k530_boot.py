@@ -31,7 +31,7 @@ KEY_Q = (1, 1)
 
 # Row reads per full matrix scan: 14 columns x 2 samples. A few scans are
 # enough for a press or release to reach matrix_task().
-SCAN = 3 * 14 * 2
+SCAN = K530Sim.SETTLE_SCANS * K530Sim.SCAN_READS   # row reads of a few full scans, past the debounce
 
 
 def setUpModule():

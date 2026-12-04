@@ -213,10 +213,10 @@ def snapshots_after_stale_sinks(kb, n):
     return snapshots_after(kb, "led_enable_sink", n, before=force)
 
 
-def drive(kb, scans=3, before=()):
-    """Run `scans` full key scans with the keys in kb.matrix.pressed held
-    (K530Sim.drive: one batch, no round trip per row read). Returns the run's
-    output."""
+def drive(kb, scans=None, before=()):
+    """Run `scans` full key scans (default K530Sim.SETTLE_SCANS, past the key
+    debounce) with the keys in kb.matrix.pressed held (K530Sim.drive: one
+    batch, no round trip per row read). Returns the run's output."""
     return kb.drive(scans, before)
 
 
@@ -552,7 +552,7 @@ class TestRgb(unittest.TestCase):
         outside_before = rom_out(FLASH_CFG_ADDR + FLASH_SECTOR, 0xFFFF)
         press(kb, FN2)
         kb.matrix.press(*KEY_9)
-        out = drive(kb, scans=6, before=flash_log(kb))
+        out = drive(kb, scans=kb.SETTLE_SCANS + 3, before=flash_log(kb))
         release(kb, KEY_9, FN2)
         ops = flash_ops(out)
         self.assertIn(SSP_ERASE, [op for op, _ in ops], f"Fn2+9 must save the settings; flash ops {ops}")

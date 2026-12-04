@@ -16,7 +16,7 @@ The PCB follows the same reference design as the NuPhy Air60 v1: same key rows a
 
 ## SMK Supported Features
 
-- [x] Key scan, base layer, Fn1 layer, Menu/Fn2 key, Win-lock
+- [x] Key scan with 5 ms debounce, base layer, Fn1 layer, Menu/Fn2 key, Win-lock
 - [x] RGB matrix (layout `default`; colours not yet checked on hardware)
 - [x] Two ways back to the stock ISP bootloader (Esc or Enter held at power-on, HID report 5)
 - [ ] Wireless (BK3632), K1 mode switch, battery, sleep
@@ -125,6 +125,12 @@ How it works (`early_isp.c`): the stock bootloader hands over at the reset vecto
 - In ISP the stock bootloader sets every port register to 0, so all pins float, P7.6 and the LED pins included (the stock firmware does the same).
 - The escape keys are `EARLY_ISP_KEY_COLS` / `EARLY_ISP_KEY_ROWS` in `kbdef.h` (Esc = c0 r0, Enter = c13 r2). Up to firmware `ec57f73` any held key entered ISP; Esc, Enter and Space were confirmed on hardware with that image.
 
+### Key debounce
+
+The hardware showed 1 ms bounces (Z and Right Ctrl: press, release, press, then the real release). `MATRIX_DEBOUNCE_MS 5` in `kbdef.h` turns on the debounce in `smk/matrix.c`, the same algorithm as QMK's default `sym_defer_g`: a change reaches the keymap only after the whole matrix has been stable for 5 ms, and any change restarts the one board-wide timer. It runs in the key scan (Timer2 interrupt).
+
+The time is counted in scans. A scan comes once per Timer2 cycle: the key scan (469 us in `minimal`, 478 us in `ledwalk` and `default`, at 24 MHz) and one 400 us LED subframe, so at least 870 us (`MATRIX_SCAN_PERIOD_US`). 6 scans = at least 5.2 ms, about 5.3 ms in practice. If the scan or the subframe timing changes, measure the scan again and update `MATRIX_SCAN_PERIOD_US`.
+
 ## Simulator tests
 
 The K530 tests run the images in the patched uCsim (`nix develop`). The standard suite (each test module is its own meson test, selected with `--suite`):
@@ -142,11 +148,12 @@ ninja -C build-release redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwa
 SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex tests/run_k530_images.sh build-release
 ```
 
-It runs each image with the modules that apply to it (`default`: boot, early ISP, stock boot, `TestRgb`; `ledwalk`: `TestLedWalk`, early ISP, stock boot and the identity, ISP, stack and P7.6 tests; `minimal`: boot, early ISP, stock boot, minimal), prints one `PASS`/`FAIL` line per image and exits non-zero on any failure. Only flash an image whose line is `PASS` with `SMK_STOCK_BOOTLOADER` set.
+It runs each image with the modules that apply to it (`default`: boot, early ISP, stock boot, debounce, `TestRgb`; `ledwalk`: `TestLedWalk`, early ISP, stock boot, debounce and the identity, ISP, stack and P7.6 tests; `minimal`: boot, early ISP, stock boot, debounce, minimal), prints one `PASS`/`FAIL` line per image and exits non-zero on any failure. Only flash an image whose line is `PASS` with `SMK_STOCK_BOOTLOADER` set.
 
 | Module | Covers |
 | --- | --- |
 | `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, Win-lock, report-5 ISP jump (and no jump on a wrong payload), stack headroom, P7.6 |
+| `test_k530_debounce.py` | key debounce: bouncing press and release give one report, a pulse under 5 ms gives none, press timing, two keys in one scan or 2 ms apart |
 | `test_k530_early_isp.py` | power-on escape: Esc and Enter enter ISP (alone or with other keys), every other key starts the app, release and late press, pins restored, clock state at the jump |
 | `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths; skips without `SMK_STOCK_BOOTLOADER`, fails if it is set and the image is missing |
 | `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED map, LED keys, settings sector; `ledwalk` never writes flash) |

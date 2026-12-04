@@ -133,7 +133,7 @@ class TestMinimalNoFlashWrite(unittest.TestCase):
         cls.kb.close()
 
     def drive(self, ops):
-        ops += flash_ops(self.kb.drive(3, before=self.log))
+        ops += flash_ops(self.kb.drive(before=self.log))
 
     def test_every_layer_position_writes_no_flash(self):
         kb, ops = self.kb, []

@@ -17,6 +17,16 @@
 #define EARLY_ISP_KEY_COLS {0, 13}
 #define EARLY_ISP_KEY_ROWS {0, 2}
 
+// Key debounce (smk/matrix.c): a change must be stable for 5 ms before the
+// keymap sees it (QMK sym_defer_g); hardware showed 1 ms bounces on Z and
+// Right Ctrl. The debounce counts scans, so it needs the shortest scan period:
+// one 400 us LED subframe (sh68f90/systick.c, LED_SUBFRAMES_PER_SCAN = 1)
+// plus the key scan, 469 us in `minimal` and 478 us in `ledwalk`/`default`
+// (matrix_scan_full at 24 MHz, counted with redragon re/scripts/cycles.py).
+// 6 scans of at least 870 us = at least 5.2 ms.
+#define MATRIX_DEBOUNCE_MS    5
+#define MATRIX_SCAN_PERIOD_US 870
+
 // Row Pin Bits
 #define KB_R0_P7_1 _P7_1
 #define KB_R1_P7_2 _P7_2

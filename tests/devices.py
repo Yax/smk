@@ -560,6 +560,14 @@ class K530Sim(Air60Sim):
     P5 alone. `firmware` defaults to the built redragon-k530-pro default
     layout; any K530 hex works."""
 
+    # Key debounce (kbdef.h MATRIX_DEBOUNCE_MS 5, MATRIX_SCAN_PERIOD_US 870):
+    # a change reaches matrix_task() DEBOUNCE_SCANS scans after the first scan
+    # that reads it, if it stays put. The key helpers run SETTLE_SCANS scans by
+    # default, so a press or release is through before they return.
+    DEBOUNCE_SCANS = 6
+    SETTLE_SCANS = DEBOUNCE_SCANS + 2
+    SCAN_READS = 14 * 2   # row reads per scan: two samples per column
+
     def __init__(self, firmware=None, sim=None):
         firmware = firmware or find_board_firmware("redragon-k530-pro")
         if firmware is None:
@@ -659,8 +667,12 @@ class K530Sim(Air60Sim):
 
     DPL = 0x82   # SDCC passes a function's first uint8_t argument in DPL
 
-    def drive(self, scans=3, before=()):
-        """Run `scans` full key scans with the keys in self.matrix.pressed held:
+    def scan_for_report(self, max_hits=None):
+        """Air60Sim.scan_for_report; by default at most SETTLE_SCANS scans."""
+        return super().scan_for_report(self.SETTLE_SCANS * self.SCAN_READS if max_hits is None else max_hits)
+
+    def drive(self, scans=None, before=()):
+        """Run `scans` (default SETTLE_SCANS) full key scans with the keys in self.matrix.pressed held:
         uCsim pulls a pressed key's row low whenever the firmware selects its
         column. The main loop handles a scan's changes long before the next
         scan ends. `before`: extra breakpoint commands for the run. Returns the
@@ -673,6 +685,8 @@ class K530Sim(Air60Sim):
         user_matrix_col_select computes the row levels of the selected column
         (its argument, in DPL) and writes them to the pin staging cells;
         user_matrix_col_deselect writes the idle levels back."""
+        if scans is None:
+            scans = self.SETTLE_SCANS
         idle7, idle5 = self.matrix.levels(None)
         e7, e5 = "%d" % idle7, "%d" % idle5
         for col in sorted({c for c, _ in self.matrix.pressed}):

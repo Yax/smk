@@ -9,12 +9,12 @@
 #
 # Images and modules:
 #   default : test_k530_boot, test_k530_early_isp, test_k530_stock_boot,
-#             test_k530_leds.TestRgb
+#             test_k530_debounce, test_k530_leds.TestRgb
 #   ledwalk : test_k530_leds.TestLedWalk, test_k530_early_isp,
-#             test_k530_stock_boot, and the identity, ISP report, stack and
-#             P7.6 classes of test_k530_boot
+#             test_k530_stock_boot, test_k530_debounce, and the identity, ISP
+#             report, stack and P7.6 classes of test_k530_boot
 #   minimal : test_k530_boot, test_k530_early_isp, test_k530_stock_boot,
-#             test_k530_minimal
+#             test_k530_debounce, test_k530_minimal
 #
 # SMK_K530_FIRMWARE, SMK_K530_LEDWALK_FIRMWARE and SMK_K530_MINIMAL_FIRMWARE
 # are set from the build directory; SMK_STOCK_BOOTLOADER is passed through.
@@ -177,10 +177,10 @@ run_image() {
     fi
 }
 
-run_image default test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_leds.TestRgb
-run_image ledwalk test_k530_leds.TestLedWalk test_k530_early_isp test_k530_stock_boot \
+run_image default test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_debounce test_k530_leds.TestRgb
+run_image ledwalk test_k530_leds.TestLedWalk test_k530_early_isp test_k530_stock_boot test_k530_debounce \
     test_k530_boot.TestK530Identity test_k530_boot.TestK530Isp test_k530_boot.TestK530Stack test_k530_boot.TestK530Power
-run_image minimal test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_minimal
+run_image minimal test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_debounce test_k530_minimal
 
 if [ "$failed" -ne 0 ]; then
     exit 1
