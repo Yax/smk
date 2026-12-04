@@ -1,6 +1,12 @@
 import re
 
-from rfbridge.commands import COMMANDS, carries_keys, dangerous_reason, lookup
+from rfbridge.commands import (
+    COMMANDS,
+    carries_keys,
+    dangerous_reason,
+    dangerous_staged,
+    lookup,
+)
 from rfbridge.protocol import build_frame
 
 SOURCE_RE = re.compile(
@@ -59,7 +65,30 @@ def test_raw_bytes_with_dangerous_frame_are_flagged():
     assert dangerous_reason(build_frame(0x0A, b"\x00\x00")) is None
     assert dangerous_reason(build_frame(0x01, b"\x00\x02")) is None
     assert dangerous_reason(b"") is None
-    # Implausible length byte: n = 0 or n = 1 (no payload) or n > 29.
-    assert dangerous_reason(bytes.fromhex("AA000302")) is None
-    assert dangerous_reason(bytes.fromhex("AA010302")) is None
-    assert dangerous_reason(bytes.fromhex("AAF00302")) is None
+    # Any length byte counts: nobody knows how the BK3632 parses n.
+    assert dangerous_reason(bytes.fromhex("AA000302")) is not None
+    assert dangerous_reason(bytes.fromhex("AA010302")) is not None
+    assert dangerous_reason(bytes.fromhex("AAF00303")) is not None
+
+
+def test_trailing_partial_prefix_is_flagged():
+    # A frame split across two xfer calls: the first part ends in a prefix.
+    assert dangerous_reason(bytes.fromhex("0000AA")) is not None
+    assert dangerous_reason(bytes.fromhex("0000AA03")) is not None
+    assert dangerous_reason(bytes.fromhex("0000AA0303")) is not None
+    # A prefix that cannot lead to cmd 0x03 is fine.
+    assert dangerous_reason(bytes.fromhex("0000AA0302")) is None
+    # Not at the end: a complete, harmless 4-byte window.
+    assert dangerous_reason(bytes.fromhex("AA030300")) is None
+
+
+def test_staged_form_is_flagged():
+    # The FRAME op stages txbuf = [cmd, payload...] without AA.
+    assert dangerous_staged(0x03, b"\x02\x00") is not None
+    assert dangerous_staged(0x03, b"\x03\x00") is not None
+    assert dangerous_staged(0x03, b"\x02" + bytes(27)) is not None
+    assert dangerous_staged(0x03, b"\x00\x00") is None
+    assert dangerous_staged(0x03, b"") is None
+    assert dangerous_staged(0x0A, b"\x00\x00") is None
+    # A dangerous frame hidden inside another command's payload.
+    assert dangerous_staged(0x02, bytes(4) + bytes.fromhex("AA030302") + bytes(4)) is not None

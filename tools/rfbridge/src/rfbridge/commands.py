@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .protocol import FRAME_MAGIC, FRAME_N_MAX
+from .protocol import FRAME_MAGIC, frame_checksum
 
 NOTES_SEEN = 're/NOTES.md "BK3632 commands seen"'
 NOTES_LINK = 're/NOTES.md "BK3632 link"'
@@ -136,19 +136,41 @@ def carries_keys(cmd: int) -> bool:
 def dangerous_reason(frame_or_raw: bytes) -> str | None:
     """Return why these bytes are dangerous, or None.
 
-    Scans for ``AA n 03 02|03`` anywhere: a whole frame, raw XFER bytes or a
-    staged buffer. ``n`` must be plausible (2..29: a cmd plus at least one
-    payload byte). The checksum is not checked, and a truncated frame still
-    counts: when in doubt, refuse."""
+    Callers must pass ``AA``-framed bytes: a whole frame or raw XFER bytes.
+    For the FRAME op's staged form (``[cmd, payload...]`` without ``AA``),
+    use ``dangerous_staged``.
+
+    Flags ``AA n 03 02|03`` at any offset, whatever ``n`` is (nobody knows how
+    the BK3632 parses it). The checksum is not checked. A trailing partial
+    prefix (``AA``, ``AA n`` or ``AA n 03`` at the very end) is also flagged:
+    the rest of the frame may follow in the next transfer. When in doubt,
+    refuse."""
     b = bytes(frame_or_raw)
-    for i in range(len(b) - 3):
-        if b[i] != FRAME_MAGIC or b[i + 2] != DANGEROUS_CMD:
+    for i, byte in enumerate(b):
+        if byte != FRAME_MAGIC:
             continue
-        n, param = b[i + 1], b[i + 3]
-        if 2 <= n <= FRAME_N_MAX and param in DANGEROUS_PARAMS:
-            name, meaning, _ = CMD03_PARAMS[param]
+        rest = b[i + 1 : i + 4]
+        if len(rest) == 3:
+            _, cmd, param = rest
+            if cmd == DANGEROUS_CMD and param in DANGEROUS_PARAMS:
+                name, meaning, _ = CMD03_PARAMS[param]
+                return (
+                    f"bytes at offset {i} form BK3632 cmd 0x03 mode {param:#04x} "
+                    f"({name}: {meaning}); use --force to send it"
+                )
+        elif len(rest) < 2 or rest[1] == DANGEROUS_CMD:
             return (
-                f"bytes at offset {i} form BK3632 cmd 0x03 mode {param:#04x} "
-                f"({name}: {meaning}); use --force to send it"
+                f"bytes end at offset {i} with a partial BK3632 frame "
+                f"({b[i:].hex(' ').upper()}) that may continue as cmd 0x03 "
+                f"clear-pairings or EMI test; use --force to send it"
             )
     return None
+
+
+def dangerous_staged(cmd: int, payload: bytes) -> str | None:
+    """``dangerous_reason`` for the FRAME op's staged ``txbuf = [cmd, payload...]``.
+
+    Checks the frame the firmware will build from it (``AA, n, cmd, payload,
+    chk``), so a dangerous frame hidden in the payload is caught too."""
+    prefix = bytes([FRAME_MAGIC, (1 + len(payload)) & 0xFF, cmd & 0xFF]) + bytes(payload)
+    return dangerous_reason(prefix + bytes([frame_checksum(prefix)]))
