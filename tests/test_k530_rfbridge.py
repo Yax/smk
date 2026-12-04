@@ -36,7 +36,7 @@ KEYS = [(c, r) for r in range(5) for c in range(14) if (c, r) not in NO_SWITCH]
 ESC = (0, 0)
 ENTER, SPACE = (13, 2), (5, 4)
 
-SCANS = 3   # full key scans per press and per release (as test_k530_leds.drive)
+SCANS = K530Sim.SETTLE_SCANS   # full key scans per press and per release (debounce included)
 
 KB = None
 
@@ -160,17 +160,21 @@ class TestRfbridgeEscape(unittest.TestCase):
 
     def test_no_key_boots_app(self):
         self.assertEqual(self.power_on(), "app")
-        self.assertEqual(KB.early_reads, early_isp.SAMPLES)
+        self.assertEqual(KB.early_reads, early_isp.READS)
 
     def test_no_key_from_stock_boot_clock_boots_app(self):
         self.assertEqual(self.power_on(stage_sfr=early_isp.STOCK_ENTRY_SFRS), "app")
 
     def test_key_held_enters_isp(self):
-        """Esc, Enter and Space: three rows and three column ports."""
-        for key in (ESC, ENTER, SPACE):
+        """Esc and Enter: the two escape keys (two rows, two column ports)."""
+        for key in early_isp.ESCAPE_KEYS:
             with self.subTest(key=key):
                 self.assertEqual(self.power_on([key]), "isp")
                 early_isp.check_isp_entry_state(self, KB)
+
+    def test_other_key_held_boots_app(self):
+        """Space is not an escape key: a normal start."""
+        self.assertEqual(self.power_on([SPACE]), "app")
 
     def test_key_held_from_stock_boot_clock(self):
         """From the clock the stock bootloader hands over (24 MHz RC, PLL off)."""
