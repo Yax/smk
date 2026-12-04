@@ -31,6 +31,8 @@ FIRMWARE = find_board_firmware("redragon-k530-pro", "rfbridge")
 # SH68F90 SFRs (src/sino51lib/sh68f90/sh68f90.h)
 P0CR, P4CR, P7CR = 0xE1, 0xE5, 0xD1
 P0PCR, P4PCR, P7PCR = 0xE9, 0xED, 0xD9
+T2CON, TR2_BIT = 0xC8, 0x04   # TR2 = T2CON.2
+IEN0, ET2_BIT = 0xA8, 0x01    # ET2 = IEN0.0 on the SH68F90
 DPL, DPH = 0x82, 0x83   # SDCC passes a function's first argument in DPL (uint16_t: DPL/DPH)
 
 # The 61 switches (as test_k530_early_isp.py): every position but these KC_NO ones.
@@ -78,18 +80,23 @@ class TestK530Rfbridge(unittest.TestCase):
         self.assertIn("rfbridge", KB.console_text())
 
     def test_no_key_scan(self):
-        """No code calls matrix_task(), and with Esc held the main loop comes
-        round 20 times without a column select or a keymap lookup."""
+        """No code calls matrix_task() or tick_init(); timer 2 (the tick that
+        runs the key sweep and the LED subframes in its interrupt) is stopped
+        and its interrupt off; with Esc held the main loop comes round 20 times
+        without a sweep, a column select, a keymap lookup or a timer 2 interrupt."""
         self.assertEqual(code_refs_to(FIRMWARE, "matrix_task"), [], "code calls matrix_task()")
+        self.assertEqual(code_refs_to(FIRMWARE, "tick_init"), [], "code calls tick_init()")
         KB.matrix.press(*ESC)
-        stops = [KB._a(n) for n in ("user_matrix_col_select", "layout_process_record")
+        stops = [KB._a(n) for n in ("matrix_scan_full", "user_matrix_col_select",
+                                    "layout_process_record", "systick_interrupt_handler")
                  if n in KB.sym]
         loop = KB._a("kb_update_switches")
         out = KB.batch(["delete"] + ["break 0x%x" % a for a in stops]
                        + ["break 0x%x 20" % loop, "run"])[-1]
         KB.cmd("delete")
         self.assertEqual(KB.stopped_at(out), loop)
-
+        self.assertEqual(KB.get_sfr(T2CON) & TR2_BIT, 0, "timer 2 runs")
+        self.assertEqual(KB.get_sfr(IEN0) & ET2_BIT, 0, "timer 2 interrupt enabled")
 
     def test_no_link_traffic_at_boot(self):
         # At the first kb_update_switches, and again after the main loop has

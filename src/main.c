@@ -8,6 +8,7 @@
 #include "debug.h"
 #include "console.h"
 #include "matrix.h"
+#include "user_matrix.h"
 #include "utils.h"
 #include "keyboard.h"
 #include "user_init.h"
@@ -43,7 +44,16 @@ void init(void)
     usb_init();
     indicators_init();
 
+#ifndef RFBRIDGE_ENABLE
     tick_init();
+#else
+    // The RF bridge test image starts no timer 2 tick: no key sweep and no
+    // LED subframe run in the interrupt, so the link lines and the bridge's
+    // timing loops see only the USB interrupt. The sweep is also what clears
+    // the LED sinks (user_init sets their latches low while the pins are
+    // still inputs), so clear them once here, now that they are outputs.
+    user_matrix_sinks_off();
+#endif
 
     EA = 1;
 }
@@ -101,8 +111,9 @@ void main(void)
         kb_update_switches();
         kb_update();
 #ifndef RFBRIDGE_ENABLE
-        // The RF bridge test image reads no keys: the main loop only serves
-        // USB and the bridge (the power-on escape runs before main()).
+        // The RF bridge test image reads no keys (no tick, so no sweep either):
+        // the main loop only serves USB and the bridge (the power-on escape
+        // runs before main()).
         matrix_task();
 #endif
 
