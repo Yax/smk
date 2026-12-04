@@ -15,7 +15,9 @@ exactly what the physical matrix would do -- then continue. No matrix knowledge
 lives in the simulator.
 """
 import unittest
+import os
 import re
+import select
 import socket
 import subprocess
 import threading
@@ -48,9 +50,13 @@ K530_CABLE_BIT = 5   # P7.5: 1 = USB cable power present
 class UcsimSession:
     """Interactive uCsim over its command socket, framed on the `-P` null prompt.
 
-    The SIE model logs endpoint traffic to the simulator's stderr; a background
-    thread drains it into `self.serr` so reports can be read back without ever
-    blocking the command channel.
+    The SIE model logs endpoint traffic to the simulator's stderr. cmd() and
+    batch() read that pipe together with the socket (select) and drain it
+    once the reply is complete, into `self.serr`. uCsim is single-threaded
+    and its stderr is unbuffered, so every line it logs during a command is
+    in the pipe before that command's reply: when cmd()/batch() return, the
+    log is complete up to that reply, and a "no report was sent" check cannot
+    pass because a reader was late.
     """
     def __init__(self, firmware=None, sim=None, cpu="sh68f90"):
         self.sim = sim or find_sim()
@@ -68,8 +74,8 @@ class UcsimSession:
                 stderr=subprocess.PIPE)
             self.serr = []
             self._serr_lock = threading.Lock()
-            self._serr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
-            self._serr_thread.start()
+            self._serr_fd = self.proc.stderr.fileno()
+            os.set_blocking(self._serr_fd, False)
 
             self.sock = None
             end = time.time() + 5
@@ -82,7 +88,8 @@ class UcsimSession:
             if self.sock is not None:
                 break
             self.proc.kill()                 # this port did not come up; try another
-            self._serr_thread.join(timeout=1)
+            self.proc.wait()
+            self.proc.stderr.close()
         if self.sock is None:
             raise RuntimeError("uCsim command socket never opened (last: %r)" % last_err)
         # Without this every tiny command/reply pays ~40 ms of Nagle +
@@ -106,10 +113,44 @@ class UcsimSession:
             s.bind(("127.0.0.1", 0))
             return s.getsockname()[1]
 
-    def _drain_stderr(self):
-        for line in iter(self.proc.stderr.readline, b""):
+    def _read_stderr(self):
+        """Append whatever the simulator's stderr pipe holds now to self.serr
+        (non-blocking)."""
+        if self._serr_fd is None:
+            return
+        while True:
+            try:
+                data = os.read(self._serr_fd, 65536)
+            except BlockingIOError:
+                return
+            if not data:                     # EOF: the simulator has exited
+                self._serr_fd = None
+                return
             with self._serr_lock:
-                self.serr.append(line.decode("latin1"))
+                self.serr.append(data.decode("latin1"))
+
+    def _recv_reply(self, prompts):
+        """Read the socket until `prompts` NUL prompts have come; drain stderr
+        meanwhile (so a full pipe never blocks uCsim) and once more at the
+        end (so the log holds every line written before the reply)."""
+        buf = bytearray()
+        timeout = self.sock.gettimeout()
+        while buf.count(b"\x00") < prompts:
+            fds = [self.sock] + ([self._serr_fd] if self._serr_fd is not None else [])
+            ready, _, _ = select.select(fds, [], [], timeout)
+            if not ready:
+                raise socket.timeout("no reply from uCsim within %s s" % timeout)
+            if self._serr_fd is not None and self._serr_fd in ready:
+                self._read_stderr()
+            if self.sock in ready:
+                chunk = self.sock.recv(65536)
+                if self._quickack is not None:
+                    self.sock.setsockopt(socket.IPPROTO_TCP, self._quickack, 1)
+                if not chunk:
+                    break
+                buf += chunk
+        self._read_stderr()
+        return buf
 
     def _drain_startup(self):
         """Consume the telnet handshake + banner (several NULs) until idle."""
@@ -125,14 +166,7 @@ class UcsimSession:
     def cmd(self, c):
         """Send one command; return its reply text up to the NUL prompt."""
         self.sock.sendall((c + "\n").encode())
-        buf = bytearray()
-        while b"\x00" not in buf:
-            chunk = self.sock.recv(4096)
-            if self._quickack is not None:
-                self.sock.setsockopt(socket.IPPROTO_TCP, self._quickack, 1)
-            if not chunk:
-                break
-            buf += chunk
+        buf = self._recv_reply(1)
         # strip the echoed command line and \r; drop everything past the NUL
         text = buf.split(b"\x00", 1)[0].decode("latin1").replace("\r", "")
         return text
@@ -148,14 +182,7 @@ class UcsimSession:
         if not cmds:
             return []
         self.sock.sendall("".join(c + "\n" for c in cmds).encode())
-        buf = bytearray()
-        while buf.count(b"\x00") < len(cmds):
-            chunk = self.sock.recv(65536)
-            if self._quickack is not None:
-                self.sock.setsockopt(socket.IPPROTO_TCP, self._quickack, 1)
-            if not chunk:
-                break
-            buf += chunk
+        buf = self._recv_reply(len(cmds))
         parts = buf.split(b"\x00")[:len(cmds)]
         return [b.decode("latin1").replace("\r", "") for b in parts]
 
@@ -178,6 +205,8 @@ class UcsimSession:
         return vals
 
     def stderr_text(self):
+        """The simulator's stderr so far: complete up to the last reply."""
+        self._read_stderr()
         with self._serr_lock:
             return "".join(self.serr)
 
@@ -206,12 +235,19 @@ class UcsimSession:
             self.sock.close()
         except OSError:
             pass
+        if self._serr_fd is not None and self.proc.poll() is not None:
+            os.set_blocking(self._serr_fd, True)
+            try:
+                rest = self.proc.stderr.read()   # the simulator has exited: read to EOF
+            except Exception:
+                rest = b""
+            with self._serr_lock:
+                self.serr.append((rest or b"").decode("latin1"))
+            self._serr_fd = None
         try:
             self.proc.stderr.close()
         except Exception:
             pass
-        if self._serr_thread.is_alive():
-            self._serr_thread.join(timeout=1)
 
     # --- typed accessors --------------------------------------------------
     def get_sfr(self, addr):
