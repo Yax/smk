@@ -181,9 +181,17 @@ class UcsimSession:
         with self._serr_lock:
             return "".join(self.serr)
 
+    def clear_log(self):
+        """Forget the SIE log read so far (a session shared by several tests
+        clears it before each one, so ep1_reports() starts empty)."""
+        with self._serr_lock:
+            self.serr.clear()
+
     def close(self):
         try:
-            self.cmd("quit")
+            # `kill` shuts uCsim down at once; `quit` only closes this console
+            # and the wait below then ran into its 3 s timeout on every close.
+            self.cmd("kill")
         except OSError:
             pass
         try:
@@ -531,13 +539,13 @@ class K530Sim(Air60Sim):
 
     def boot(self):
         """Boot from reset to the main loop, skipping only the real-time delays
-        (see Air60Sim.boot)."""
-        self.cmd("reset")
-        self.cmd("set mem rom 0x%x 0x22" % self._a("delay_us"))   # RET
-        self.cmd("set mem rom 0x%x 0x22" % self._a("delay_ms"))   # RET
-        self.brk(self._a("kb_update_switches"))
-        self.run()
-        self.cmd("delete")
+        (see Air60Sim.boot). One batch: the breakpoint deletes itself (and any
+        left from before) when it stops."""
+        self.batch(["delete", "reset",
+                    "set mem rom 0x%x 0x22" % self._a("delay_us"),    # RET
+                    "set mem rom 0x%x 0x22" % self._a("delay_ms"),    # RET
+                    "break 0x%x" % self._a("kb_update_switches"), "commands delete",
+                    "run"])
 
     def set_cable(self, present):
         """Present (or remove) USB cable power on P7.5, now and on every later
@@ -645,18 +653,19 @@ class K530Sim(Air60Sim):
             "set mem xram 0x%x 0x%02x" % (self.PIN_STAGE[P5], idle5),
             "break 0x%x 1 if %s" % (self._a("user_matrix_col_select"), stage(e7, e5)),
             "break 0x%x 1 if %s" % (self._a("user_matrix_col_deselect"), stage(idle7, idle5)),
-            "break 0x%x %d" % (post, scans), "run"])[-1]
-        self.cmd("delete")
+            # the stop deletes every breakpoint itself: no extra round trip
+            "break 0x%x %d" % (post, scans), "commands delete", "run"])[-1]
         if self.stopped_at(out) != post:
             raise AssertionError("stopped at %r, not after a key scan" % (self.stopped_at(out),))
         return out
 
     def run_main_loops(self, n):
-        """Run until the main loop has reached kb_update_switches() n times."""
-        self.brk(self._a("kb_update_switches"))
-        for _ in range(n):
-            self.run()
-        self.cmd("delete")
+        """Run until the main loop has reached kb_update_switches() n times
+        (one batch: a hit count, and the stop deletes the breakpoint)."""
+        a = self._a("kb_update_switches")
+        out = self.batch(["delete", "break 0x%x %d" % (a, n), "commands delete", "run"])[-1]
+        if self.stopped_at(out) != a:
+            raise AssertionError("main loop did not come round (stopped at %r)" % (self.stopped_at(out),))
 
 
 def power_on(pressed=(), release_after=None, firmware=None, sess=None, **kw):

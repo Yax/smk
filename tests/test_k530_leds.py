@@ -94,7 +94,9 @@ PWM_BANK2_CON = (0xFF8C, 6)
 # --- helpers shared with the RGB matrix tests -------------------------------
 # uCsim answers a lone command only every 100 ms once it has run for 2 s (see
 # UcsimSession.batch). So the helpers let uCsim do the work at each stop with
-# breakpoint `commands` that end in `go`, and stop it once, with a hit count.
+# breakpoint `commands` that end in `go`, and stop it once, with a hit count;
+# the stopping breakpoint's `commands delete` clears every breakpoint without
+# another round trip.
 class Regs:
     """SFR and PWM XDATA registers at one stop ({address: byte}; the SFR
     range 0x80-0xFF and the XDATA range 0xFF80-0xFFFF do not overlap)."""
@@ -140,8 +142,7 @@ def snapshots(kb, at, stop, stop_hits, before=()):
     `before`: extra breakpoint commands set up first (e.g. a stimulus that
     runs at another address and goes on)."""
     out = kb.batch(["delete"] + list(before) + ["break 0x%x" % at, "commands " + SNAPSHOT + ";go",
-                    "break 0x%x %d" % (stop, stop_hits), "run"])[-1]
-    kb.cmd("delete")
+                    "break 0x%x %d" % (stop, stop_hits), "commands delete", "run"])[-1]
     if kb.stopped_at(out) != stop:
         raise AssertionError("stopped at %r, not at 0x%x" % (kb.stopped_at(out), stop))
     # each snapshot starts with the P0 line of its SFR dump
@@ -151,12 +152,11 @@ def snapshots(kb, at, stop, stop_hits, before=()):
 
 def return_site(kb, func):
     """The return address of `func` (a function with a single call site)."""
-    out = kb.batch(["delete", "break 0x%x" % kb._a(func), "run"])[-1]
+    out = kb.batch(["delete", "break 0x%x" % kb._a(func), "commands delete", "run"])[-1]
     if kb.stopped_at(out) != kb._a(func):
         raise AssertionError("%s never ran" % func)
     sp = kb.get_sfr(SP)
     lo, hi = kb.get_iram(sp - 1, 2)
-    kb.cmd("delete")
     return hi << 8 | lo
 
 
@@ -199,8 +199,7 @@ def tap(kb, key):
     if kb.stopped_at(out) != lpr:
         raise AssertionError("key %r never reached layout_process_record" % (key,))
     kb.matrix.release(*key)
-    out = kb.batch(["delete"] + idle.split(";") + ["break 0x%x" % lpr, "run"])[-1]
-    kb.cmd("delete")
+    out = kb.batch(["delete"] + idle.split(";") + ["break 0x%x" % lpr, "commands delete", "run"])[-1]
     if kb.stopped_at(out) != lpr:
         raise AssertionError("release of %r never reached layout_process_record" % (key,))
 
@@ -243,8 +242,7 @@ def tap_held(kb, key, held=()):
 def main_loops(kb, n):
     """Run until the main loop has reached kb_update_switches() n times."""
     a = kb._a("kb_update_switches")
-    out = kb.batch(["delete", "break 0x%x %d" % (a, n), "run"])[-1]
-    kb.cmd("delete")
+    out = kb.batch(["delete", "break 0x%x %d" % (a, n), "commands delete", "run"])[-1]
     if kb.stopped_at(out) != a:
         raise AssertionError("main loop did not come round (stopped at %r)" % (kb.stopped_at(out),))
 

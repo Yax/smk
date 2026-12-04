@@ -14,7 +14,7 @@ Override the firmware with SMK_K530_FIRMWARE. Row/col are smk matrix indices
 import unittest
 
 from sim import Sim, find_board_firmware, get_descriptor, DESC_DEVICE
-from devices import K530Sim, P7
+from devices import K530Sim, KeyMatrix, K530_COL_PIN, P5, P7
 
 FIRMWARE = find_board_firmware("redragon-k530-pro")
 SIM = Sim(firmware=FIRMWARE) if FIRMWARE else None
@@ -46,48 +46,49 @@ def keycodes(report):
 
 
 class K530Case(unittest.TestCase):
+    """One simulator session per test class. Before each test the keyboard is
+    reset and booted again in that session (all keys up, external pins idle,
+    SIE log cleared), so every test starts from a fresh boot, as with a new
+    simulator, and no test depends on another or on their order.
+
+    The key helpers run the scans in one batch each (K530Sim.drive) instead
+    of one console round trip per row read: uCsim answers a lone command only
+    every 100 ms once a session is older than 2 s."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kb = K530Sim(firmware=FIRMWARE)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.kb.close()
+
     def setUp(self):
-        self.kb = K530Sim(firmware=FIRMWARE)
-        self.addCleanup(self.kb.close)
-        self.kb.boot()
-        self.kb.mark_usb_configured()
+        kb = self.kb
+        kb.matrix = KeyMatrix(strict=True, col_pin=K530_COL_PIN)   # all keys up, cable in
+        kb.batch(["set mem xram 0x%x 0xff" % kb.PIN_STAGE[P5],     # pins idle, as at start
+                  "set mem xram 0x%x 0xff" % kb.PIN_STAGE[P7]])
+        kb.boot()
+        kb.mark_usb_configured()
+        kb.clear_log()
 
     def press(self, *keys):
-        for k in keys:
-            self.kb.matrix.press(*k)
-        return self.kb.scan_for_report()
-
-    def release(self, *keys):
-        for k in keys:
-            self.kb.matrix.release(*k)
-        return self.kb.scan_for_report()
-
-    def scan(self, *, press=(), release=()):
-        """Change the matrix and run a few full scans whether or not a report
-        comes out; returns all EP1 reports so far."""
-        for k in press:
-            self.kb.matrix.press(*k)
-        for k in release:
-            self.kb.matrix.release(*k)
-        before = len(self.kb.ep1_reports())
-        reports = self.kb.scan_for_report(max_hits=SCAN)
-        if len(reports) > before:     # stopped early on a report: finish the scans
-            reports = self.kb.scan_for_report(max_hits=SCAN)
-        return reports
-
-    # Batched versions of press() and scan(): the whole run of scans goes to
-    # uCsim in one batch (K530Sim.drive) instead of one console round trip per
-    # row read, which costs up to 100 ms once a session is older than 2 s.
-    # SCAN row reads = 3 full scans.
-    def press_b(self, *keys):
+        """Press `keys` and run 3 full scans (the main loop sends the report
+        within them); returns all EP1 reports so far."""
         for k in keys:
             self.kb.matrix.press(*k)
         self.kb.drive(scans=3)
         return self.kb.ep1_reports()
 
-    def scan_b(self, *, press=(), release=()):
-        """As scan(): change the matrix, run 3 full scans, and 3 more if a
-        report came out; returns all EP1 reports so far."""
+    def release(self, *keys):
+        for k in keys:
+            self.kb.matrix.release(*k)
+        self.kb.drive(scans=3)
+        return self.kb.ep1_reports()
+
+    def scan(self, *, press=(), release=()):
+        """Change the matrix and run SCAN row reads (3 full scans), and 3 more
+        if a report came out; returns all EP1 reports so far."""
         for k in press:
             self.kb.matrix.press(*k)
         for k in release:
@@ -141,7 +142,8 @@ class TestK530BaseLayer(K530Case):
         before = len(self.kb.ep1_reports())
         self.kb.matrix.press(12, 2)
         self.kb.matrix.press(10, 4)
-        self.assertEqual(len(self.kb.scan_for_report(max_hits=200)), before,
+        self.kb.drive(scans=8)          # >= 200 row reads (8 x 14 x 2)
+        self.assertEqual(len(self.kb.ep1_reports()), before,
                          "KC_NO positions must not send a report")
 
 
@@ -169,25 +171,25 @@ class TestK530Fn1(K530Case):
         self.assertEqual(self.p7cr() & 0x80, 0x80, "P7.7 must be an output")
         self.assertEqual(self.p7_latch() & 0x80, 0x80, "Win-lock LED off at boot")
 
-        self.scan_b(press=[FN1])
-        self.scan_b(press=[LGUI])
+        self.scan(press=[FN1])
+        self.scan(press=[LGUI])
         self.assertEqual(self.p7_latch() & 0x80, 0, "Win-lock on drives P7.7 low")
-        self.scan_b(release=[LGUI, FN1])
+        self.scan(release=[LGUI, FN1])
 
         before = len(self.kb.ep1_reports())
-        reports = self.scan_b(press=[LGUI])
+        reports = self.scan(press=[LGUI])
         self.assertEqual([r for r in reports[before:] if r[0] & 0x08], [],
                          "LGui must be blocked while Win-lock is on")
-        report = self.press_b(KEY_A)[-1]
+        report = self.press(KEY_A)[-1]
         self.assertEqual((report[0], report[2]), (0x00, 0x04))
         self.assertEqual(self.p7_latch() & 0x80, 0)
-        self.scan_b(release=[LGUI, KEY_A])
+        self.scan(release=[LGUI, KEY_A])
 
-        self.scan_b(press=[FN1])
-        self.scan_b(press=[LGUI])
+        self.scan(press=[FN1])
+        self.scan(press=[LGUI])
         self.assertEqual(self.p7_latch() & 0x80, 0x80, "second toggle turns Win-lock off")
-        self.scan_b(release=[LGUI, FN1])
-        self.assertEqual(self.press_b(LGUI)[-1][0], 0x08)
+        self.scan(release=[LGUI, FN1])
+        self.assertEqual(self.press(LGUI)[-1][0], 0x08)
         self.assertEqual(self.p7cr() & 0x80, 0x80, "P7.7 stays an output")
 
 
