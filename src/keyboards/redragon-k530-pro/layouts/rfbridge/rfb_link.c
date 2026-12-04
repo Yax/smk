@@ -392,3 +392,124 @@ void rfb_recv(uint8_t count)
     }
     burst(rfb_rxbuf, count, RFB_XF_MOT | RFB_XF_CS | RFB_XF_RELEASE | RFB_XF_NOIRQ);
 }
+
+// --- WATCH ------------------------------------------------------------------
+// A counted loop, not a timer: each step is delay_us(WATCH_STEP_DELAY_US), the
+// WATCH_STEP_PAD NOPs and the sample itself; 100 steps make 1 ms.
+// Measured (redragon re/scripts/cycles.py on op_watch, 1 vs 10 ms, 24 MHz,
+// no interrupts): an idle step is 239.7 cycles = 9.99 us. A step that sees an
+// edge takes about 5.5 us more while events are still listed (2.8 us after
+// the 6th), so time runs a little behind t on busy lines.
+// Interrupts stay on (USB, the LED/key multiplex), so a step runs long by an
+// ISR's time: the time stamps and the total duration are approximate.
+// t = the sample index (sample 0 = first_lvls), in 10 us units; it stops at
+// 0xFFFF (655.35 ms), and so do the edge counters. The watchdog is kicked
+// once per 100 samples (1 ms).
+
+#define WATCH_SAMPLES_PER_MS 100
+#define WATCH_STEP_DELAY_US  4 // 10 us step minus the measured loop cost
+// The last 10 cycles of the step (delay_us counts whole microseconds). Retune
+// both with cycles.py after any change to the loop.
+#define WATCH_STEP_PAD() \
+    do {                 \
+        NOP();           \
+        NOP();           \
+        NOP();           \
+        NOP();           \
+        NOP();           \
+        NOP();           \
+        NOP();           \
+        NOP();           \
+        NOP();           \
+        NOP();           \
+    } while (0)
+
+uint8_t rfb_watch_sample(void)
+{
+    uint8_t lvls = 0;
+    if (RF_BB_SPI_MISO) lvls |= RFB_WATCH_MISO;
+    if (RF_BB_SPI_ACK) lvls |= RFB_WATCH_ACK;
+    if (RF_BB_SPI_MOT) lvls |= RFB_WATCH_MOT;
+    return lvls;
+}
+
+// Loop state in fast direct memory: --stack-auto locals cost several
+// instructions per access, too slow for a 10 us step.
+static __data uint16_t         w_t, w_edges0, w_edges1, w_edges2;
+static __data uint8_t          w_prev, w_mask, w_k, w_s;
+static __xdata uint8_t *__data w_ev; // next event slot in the WATCH data
+
+// One edge on `pin`: count it (stops at 0xFFFF) and list the first
+// RFB_WATCH_K_MAX.
+#define WATCH_EDGE(pin, count)             \
+    do {                                   \
+        if (++(count) == 0) {              \
+            (count) = 0xFFFF;              \
+        }                                  \
+        if (w_k < RFB_WATCH_K_MAX) {       \
+            w_ev[0] = (pin);               \
+            w_ev[1] = (uint8_t)w_t;        \
+            w_ev[2] = (uint8_t)(w_t >> 8); \
+            w_ev += 3;                     \
+            w_k++;                         \
+        }                                  \
+    } while (0)
+
+// The slow path: a sample saw edges (diff = changed bits), in pin order.
+static void watch_edges(uint8_t diff)
+{
+    w_prev ^= diff;
+    if (diff & RFB_WATCH_MISO) {
+        WATCH_EDGE(0, w_edges0);
+    }
+    if (diff & RFB_WATCH_ACK) {
+        WATCH_EDGE(1, w_edges1);
+    }
+    if (diff & RFB_WATCH_MOT) {
+        WATCH_EDGE(2, w_edges2);
+    }
+}
+
+// WATCH_SAMPLES_PER_MS samples, one per step.
+static void watch_ms(void)
+{
+    uint8_t diff;
+
+    w_s = WATCH_SAMPLES_PER_MS;
+    do {
+        delay_us(WATCH_STEP_DELAY_US);
+        WATCH_STEP_PAD();
+        if (++w_t == 0) {
+            w_t = 0xFFFF; // stays at 0xFFFF
+        }
+        diff = (rfb_watch_sample() & w_mask) ^ w_prev;
+        if (diff) {
+            watch_edges(diff);
+        }
+    } while (--w_s);
+}
+
+void rfb_watch(uint16_t ms, uint8_t mask, __xdata uint8_t *out28, uint8_t *n)
+{
+    w_edges0 = w_edges1 = w_edges2 = 0;
+    w_t                            = 0;
+    w_k                            = 0;
+    w_mask                         = mask;
+    w_ev                           = out28 + 8;
+    w_prev                         = rfb_watch_sample() & mask;
+    out28[0]                       = w_prev;
+
+    for (; ms; ms--) {
+        watchdog_kick();
+        watch_ms();
+    }
+
+    out28[1] = (uint8_t)w_edges0;
+    out28[2] = (uint8_t)(w_edges0 >> 8);
+    out28[3] = (uint8_t)w_edges1;
+    out28[4] = (uint8_t)(w_edges1 >> 8);
+    out28[5] = (uint8_t)w_edges2;
+    out28[6] = (uint8_t)(w_edges2 >> 8);
+    out28[7] = w_k;
+    *n       = 8 + 3 * w_k;
+}

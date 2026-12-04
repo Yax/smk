@@ -13,7 +13,9 @@ Override the image with SMK_K530_RFBRIDGE_FIRMWARE. One simulator session
 serves the whole module. Row/col are smk matrix indices (stock row - 1).
 """
 
+import re
 import unittest
+from pathlib import Path
 
 from sim import Sim, find_board_firmware, read_intel_hex
 from devices import K530Sim, P0, P4, P5, P7
@@ -23,7 +25,7 @@ FIRMWARE = find_board_firmware("redragon-k530-pro", "rfbridge")
 # SH68F90 SFRs (src/sino51lib/sh68f90/sh68f90.h)
 P0CR, P4CR, P7CR = 0xE1, 0xE5, 0xD1
 P0PCR, P4PCR, P7PCR = 0xE9, 0xED, 0xD9
-DPL = 0x82   # SDCC passes a function's first uint8_t argument in DPL
+DPL, DPH = 0x82, 0x83   # SDCC passes a function's first argument in DPL (uint16_t: DPL/DPH)
 
 # The 61 switches (as test_k530_early_isp.py): every position but these KC_NO ones.
 NO_SWITCH = {(12, 2), (11, 3), (12, 3), (3, 4), (4, 4), (6, 4), (7, 4), (10, 4), (11, 4)}
@@ -497,6 +499,25 @@ STATUS_QUERY = [0xAA, 0x03, 0x0A, 0x00, 0x00, 0x9E]
 IDLE_PULLUP, IDLE_FLOAT, IDLE_DRIVE_HIGH = 0, 1, 2
 
 
+SP = 0x81
+
+
+def map_module_code(kb, module):
+    """(lowest, highest + 1) code address of a module's functions: their
+    start/end labels (G$, XG$, F<module>$, XF<module>$) in the .map."""
+    pat = re.compile(r"^C:\s+([0-9A-Fa-f]+)\s+X?(?:G|F%s)\$(?!__xinit)\S+\s+%s\s*$"
+                     % (re.escape(module), re.escape(module)))
+    addrs = []
+    with open(Path(kb.firmware).with_suffix(".map")) as f:
+        for line in f:
+            m = pat.match(line)
+            if m:
+                addrs.append(int(m.group(1), 16))
+    if not addrs:
+        raise unittest.SkipTest(f"no {module} code in the .map")
+    return min(addrs), max(addrs) + 1
+
+
 class TestK530RfbXfer(RfbLinkCase):
     """Bit-banged transfers. The ops that clock the link run under
     capture_spi, which plays the BK3632 side. tearDown checks that MISO/ACK
@@ -694,6 +715,189 @@ class TestK530RfbXfer(RfbLinkCase):
                 self.assertEqual(mosi, [], "SCK pulsed")
                 self.assertEqual(self.regs(), before)
                 self.assertEqual(link(), latches)
+
+    def delay_log(self, seq, op, *params):
+        """Run one op with a breakpoint on delay_us (patched to RET: no time
+        passes). Returns (status, hits), one hit per delay_us call:
+        (us, MOT (P0CR.5, P0.5), CS (P7CR.4, P7.4)). SDCC passes the uint16_t
+        argument in DPL (low) / DPH (high)."""
+        KB.rfb_submit(seq, op, *params)
+        dl, loop = KB._a("delay_us"), KB._a("kb_update_switches")
+        ours = [map_module_code(KB, m) for m in ("rfb_link", "rfbridge")]
+        hits = []
+        out = KB.batch(["delete", "break 0x%x" % dl, "break 0x%x" % loop, "run"])[-1]
+        try:
+            while KB.stopped_at(out) == dl:
+                sp = KB.get_sfr(SP)
+                lo, hi = KB.get_iram(sp - 1, 2)
+                caller = lo | hi << 8                  # LCALL pushes the low byte first
+                r = KB.batch(["dump sfr 0x%02x 0x%02x" % (DPL, DPH), "dump sfr 0x%02x 0x%02x" % (P0, P0),
+                              "dump sfr 0x%02x 0x%02x" % (P0CR, P0CR), "dump sfr 0x%02x 0x%02x" % (P7, P7),
+                              "dump sfr 0x%02x 0x%02x" % (P7CR, P7CR), "run"])
+                dp = K530Sim.parse_dump(r[0])
+                p0, p0cr, p7, p7cr = (KB._sfr_value(x) for x in r[1:5])
+                if any(a <= caller < b for a, b in ours):   # not the LED/matrix code's delays
+                    hits.append((dp[DPL] | dp[DPH] << 8, (p0cr >> 5 & 1, p0 >> 5 & 1),
+                                 (p7cr >> 4 & 1, p7 >> 4 & 1)))
+                out = r[-1]
+            self.assertEqual(KB.stopped_at(out), loop)
+        finally:
+            KB.cmd("delete")
+        return KB.rfb_result()[0], hits
+
+    def test_delay_order_and_values(self):
+        """XFER/FRAME/RECV wait the CONFIG delays in the right order (delay_us
+        is patched out, so only its arguments can be checked): mot_cs_us with
+        MOT asserted and CS not yet, then cs_first_us with CS asserted; FRAME
+        then polls ACK 50 x 3 us with both released; RECV with query waits
+        query_read_us between the frame and the read."""
+        cfg = {2: 7, 3: 53, 4: 211}
+        try:
+            for key, val in cfg.items():
+                self.assertEqual(KB.rfb_exec(22, OP_CONFIG, key, val & 0xFF, val >> 8)[0], ST_OK)
+            asserted, released = (1, 0), (0, 1)        # opendrain: (driven, latch)
+            pair = [(7, asserted, released), (53, asserted, asserted)]
+            polls = [(3, released, released)] * 50
+            self.load([0x0A, 0, 0, 0])
+            status, hits = self.delay_log(23, OP_FRAME, 3)
+            self.assertEqual(status, ST_OK)
+            self.assertEqual(hits, pair + polls)
+            status, hits = self.delay_log(24, OP_RECV, 2, RECV_QUERY, 3)
+            self.assertEqual(status, ST_OK)
+            self.assertEqual(hits, pair + polls + [(211, released, released)] + pair)
+            status, hits = self.delay_log(25, OP_XFER, 1, XF_MOT | XF_CS | XF_RELEASE)
+            self.assertEqual(status, ST_OK)
+            self.assertEqual(hits, pair)
+        finally:
+            for key, val in ((2, 3), (3, 100), (4, 200)):
+                KB.rfb_exec(26, OP_CONFIG, key, val, 0)
+
+
+OP_WATCH = 0x08
+W_MISO, W_ACK, W_MOT = 0x01, 0x02, 0x04
+RSTSTAT = 0xB1
+
+
+def map_code_end(kb, name):
+    """End address of a global function (its XG$name$0$0 label in the .map)."""
+    pat = re.compile(r"^C:\s+([0-9A-Fa-f]+)\s+XG\$%s\$0\$0\b" % re.escape(name))
+    with open(Path(kb.firmware).with_suffix(".map")) as f:
+        for line in f:
+            m = pat.match(line)
+            if m:
+                return int(m.group(1), 16)
+    raise unittest.SkipTest(f"no XG${name} in the .map")
+
+
+class TestK530RfbWatch(RfbLinkCase):
+    """WATCH: edge counts on MISO P0.6 / ACK P4.2 / MOT P0.5 over a fixed
+    10 us sample step (100 samples per ms). rfb_watch_sample() reads the
+    levels once per sample: the tests break on it and stage pin levels."""
+
+    def watch(self, seq, ms, mask, changes=None):
+        """Run WATCH; `changes` = {sample index: (P0 stage, P4 stage)} applied
+        at that sample's rfb_watch_sample (sample 0 = first levels). Returns
+        (status, n, data, number of samples)."""
+        changes = changes or {}
+        KB.rfb_submit(seq, OP_WATCH, ms & 0xFF, ms >> 8, mask)
+        smp, loop = KB._a("rfb_watch_sample"), KB._a("kb_update_switches")
+        samples = 0
+        out = KB.batch(["delete", "break 0x%x" % smp, "break 0x%x" % loop, "run"])[-1]
+        try:
+            while KB.stopped_at(out) == smp:
+                cmds = []
+                if samples in changes:
+                    p0, p4 = changes[samples]
+                    cmds = ["set mem xram 0x%x 0x%02x" % (KB.PIN_STAGE[P0], p0),
+                            "set mem xram 0x%x 0x%02x" % (KB.PIN_STAGE[P4], p4)]
+                samples += 1
+                out = KB.batch(cmds + ["run"])[-1]
+            self.assertEqual(KB.stopped_at(out), loop)
+        finally:
+            KB.cmd("delete")
+        return KB.rfb_result() + (samples,)
+
+    def test_symbols_present(self):
+        for name in ("rfb_watch", "rfb_watch_sample"):
+            self.assertTrue(name in KB.sym, f"firmware has no {name}")
+
+    def test_watch_counts_edges(self):
+        hi = 0xFF
+        miso_lo, ack_lo, mot_lo = hi & ~0x40, hi & ~0x04, hi & ~0x20
+        changes = {10: (miso_lo, hi), 20: (hi, hi), 30: (miso_lo, hi), 40: (miso_lo, ack_lo),
+                   50: (miso_lo & mot_lo, ack_lo)}    # MOT is not in the mask
+        status, n, data, samples = self.watch(30, 1, W_MISO | W_ACK, changes)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(samples, 1 + 100, "first levels + 100 samples per ms")
+        self.assertEqual(data[0], W_MISO | W_ACK, "first levels (MOT not watched: 0)")
+        self.assertEqual(data[1:7], [3, 0, 1, 0, 0, 0], "edges miso / ack / mot")
+        self.assertEqual(data[7], 4, "k")
+        self.assertEqual(data[8:], [0, 10, 0, 0, 20, 0, 0, 30, 0, 1, 40, 0])
+        self.assertEqual(n, 8 + 3 * 4)
+
+    def test_watch_mot_and_first_six_edges(self):
+        hi = 0xFF
+        miso_lo, ack_lo, mot_lo = hi & ~0x40, hi & ~0x04, hi & ~0x20
+        # MOT starts low; 7 edges in all, only the first 6 are listed
+        changes = {0: (mot_lo, hi), 5: (hi, hi), 6: (miso_lo, hi), 7: (hi, ack_lo), 8: (hi, hi),
+                   150: (mot_lo, hi), 199: (hi, hi)}
+        status, n, data, samples = self.watch(31, 2, W_MISO | W_ACK | W_MOT, changes)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(samples, 1 + 200)
+        self.assertEqual(data[0], W_MISO | W_ACK, "first levels: MOT low")
+        self.assertEqual(data[1:7], [2, 0, 2, 0, 3, 0])
+        self.assertEqual(data[7], 6)
+        self.assertEqual(data[8:], [2, 5, 0, 0, 6, 0, 0, 7, 0, 1, 7, 0, 1, 8, 0, 2, 150, 0])
+        self.assertEqual(n, 8 + 3 * 6)
+
+    def test_watch_bad_args(self):
+        for name, ms, mask in (("0 ms", 0, W_MISO), ("2001 ms", 2001, W_MISO),
+                               ("mask 0", 1, 0), ("mask 0x08", 1, 0x08)):
+            with self.subTest(name):
+                before = self.regs()
+                status, n, data, samples = self.watch(32, ms, mask)
+                self.assertEqual((status, n, samples), (ST_BAD_ARG, 0, 0))
+                self.assertEqual(self.regs(), before)
+
+    def test_watch_max_ms_accepted(self):
+        """2000 ms passes the check and reaches rfb_watch unchanged (its uint16_t
+        ms in DPL/DPH). The test then cuts it to 1 ms: 200000 sim samples
+        would take seconds."""
+        KB.rfb_submit(33, OP_WATCH, 2000 & 0xFF, 2000 >> 8, W_ACK)
+        out = KB.batch(["delete", "break 0x%x" % KB._a("rfb_watch"), "run"])[-1]
+        KB.cmd("delete")
+        self.assertEqual(KB.stopped_at(out), KB._a("rfb_watch"))
+        self.assertEqual(KB.get_sfr(DPL) | KB.get_sfr(DPH) << 8, 2000)
+        KB.set_sfr(DPL, 1)
+        KB.set_sfr(DPH, 0)
+        KB.run_main_loops(1)
+        status, n, data = KB.rfb_result()
+        self.assertEqual((status, n), (ST_OK, 8))
+        self.assertEqual(data, [W_ACK, 0, 0, 0, 0, 0, 0, 0])
+
+    def test_watch_kicks_watchdog(self):
+        """WATCH 50 ms writes RSTSTAT (the watchdog kick) from rfb_watch at
+        least once per ms. uCsim stops after each RSTSTAT write (event
+        breakpoint); the stops whose PC is inside rfb_watch are counted."""
+        ms = 50
+        lo, hi = KB._a("rfb_watch"), map_code_end(KB, "rfb_watch")
+        loop = KB._a("kb_update_switches")
+        KB.rfb_submit(34, OP_WATCH, ms, 0, W_MISO)
+        kicks = 0
+        out = KB.batch(["delete", "break sfr w 0x%x" % RSTSTAT, "break 0x%x" % loop, "run"])[-1]
+        try:
+            for _ in range(10 * ms):
+                pc = KB.stopped_at(out)
+                if pc == loop:
+                    break
+                if pc is not None and lo <= pc < hi:
+                    kicks += 1
+                out = KB.cmd("run")
+            self.assertEqual(KB.stopped_at(out), loop)
+        finally:
+            KB.cmd("delete")
+        self.assertEqual(KB.rfb_result()[0], ST_OK)
+        self.assertGreaterEqual(kicks, ms)
 
 
 if __name__ == "__main__":

@@ -75,3 +75,15 @@ uint8_t rfb_frame(uint8_t n, __xdata uint8_t *out_info4);
 // (as rf_fetch_4 / bb_spi_recv); the MISO bytes go to rfb_rxbuf[0..count).
 // count 1..RFB_BUF_SIZE (the caller checks).
 void rfb_recv(uint8_t count);
+
+// --- WATCH (sampling loop in rfb_link.c) -----------------------------------
+
+// Reads the WATCH levels once: RFB_WATCH_MISO / _ACK / _MOT bits. Called once
+// per sample (the simulator tests break here). Not static, not inline.
+uint8_t rfb_watch_sample(void);
+
+// Samples the RFB_WATCH_* lines in mask every 10 us for ms milliseconds and
+// counts their edges. ms 1..RFB_WATCH_MS_MAX, mask 1..RFB_WATCH_ALL (the
+// caller checks). Writes the WATCH data to out28 and its length to *n. Drives
+// no pin.
+void rfb_watch(uint16_t ms, uint8_t mask, __xdata uint8_t *out28, uint8_t *n);

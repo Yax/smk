@@ -158,6 +158,17 @@ static uint8_t op_recv(uint8_t *n)
     return RFB_ST_OK;
 }
 
+static uint8_t op_watch(uint8_t *n)
+{
+    uint16_t ms   = (uint16_t)P(0) | ((uint16_t)P(1) << 8);
+    uint8_t  mask = P(2);
+    if (ms == 0 || ms > RFB_WATCH_MS_MAX || mask == 0 || (mask & ~RFB_WATCH_ALL)) {
+        return RFB_ST_BAD_ARG;
+    }
+    rfb_watch(ms, mask, rfb_data, n);
+    return RFB_ST_OK;
+}
+
 static uint8_t op_rxread(uint8_t *n)
 {
     uint8_t off = P(0);
@@ -218,6 +229,9 @@ void rfbridge_task(void)
             break;
         case RFB_OP_DRIVE:
             st = op_drive(&n);
+            break;
+        case RFB_OP_WATCH:
+            st = op_watch(&n);
             break;
         case RFB_OP_CONFIG:
             st = op_config(&n);

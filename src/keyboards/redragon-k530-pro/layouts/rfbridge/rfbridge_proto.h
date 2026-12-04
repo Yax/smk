@@ -61,3 +61,14 @@
 // PINS data: [lvl, lvl2, P0CR, P0PCR, P4CR, P4PCR, P7CR, P7PCR]
 #define RFB_PINS_LEN   8
 #define RFB_CONFIG_LEN 9
+
+// WATCH: p0..p1 ms (1..RFB_WATCH_MS_MAX), p2 mask. Data: [first_lvls, edges_miso
+// u16, edges_ack u16, edges_mot u16, k, k x (pin 0/1/2, t u16 in 10 us units)].
+// first_lvls has the mask's lines only (other bits 0); t and the edge counts
+// stop at 0xFFFF; k <= RFB_WATCH_K_MAX (the first edges, in time order).
+#define RFB_WATCH_MISO   0x01
+#define RFB_WATCH_ACK    0x02
+#define RFB_WATCH_MOT    0x04
+#define RFB_WATCH_ALL    0x07
+#define RFB_WATCH_MS_MAX 2000
+#define RFB_WATCH_K_MAX  6
