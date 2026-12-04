@@ -255,8 +255,14 @@ class UcsimSession:
         #   0xf8                  00 .                        <- bare (P7)
         # Skip the echo, then read the named "0x<HH>" after the binary field,
         # falling back to the bare hex byte after the address.
-        out = self.cmd("dump sfr 0x%02x 0x%02x" % (addr, addr))
-        data = out.split("\n", 1)[1] if "\n" in out else out
+        return UcsimSession._sfr_value(self.cmd("dump sfr 0x%02x 0x%02x" % (addr, addr)))
+
+    @staticmethod
+    def _sfr_value(out):
+        """The value in a one-SFR `dump sfr` reply (see get_sfr). Only the
+        dump lines count: a batch() puts every command's echo in the first
+        reply."""
+        data = "\n".join(l for l in out.splitlines() if l.lstrip().startswith("0x"))
         m = (re.search(r"0b[01]+\s+0x([0-9a-fA-F]{2})", data)
              or re.search(r"^\s*0x[0-9a-fA-F]+\s+([0-9a-fA-F]{2})\b", data, re.M))
         return int(m.group(1), 16) if m else None
@@ -725,15 +731,72 @@ class K530Sim(Air60Sim):
         run one main loop (rfbridge_task runs it) and return
         (status, n, data[:n]) from rfb_resp. Session must be booted (stopped at
         the main loop)."""
+        self.rfb_submit(seq, op, *params)
+        self.run_main_loops(1)
+        return self.rfb_result()
+
+    def rfb_submit(self, seq, op, *params):
+        """Place one request as the USB ISR does (rfb_req, rfb_pending = 1)
+        without running it."""
         assert len(params) <= self.RFB_REQ_LEN - 2, params
         req = [seq & 0xFF, op & 0xFF] + [p & 0xFF for p in params]
         req += [0] * (self.RFB_REQ_LEN - len(req))
         self.cmd("set mem xram 0x%x %s" % (self._a("rfb_req"), " ".join("0x%02x" % b for b in req)))
         self.cmd("set mem xram 0x%x 0x01" % self._a("rfb_pending"))
-        self.run_main_loops(1)
+
+    def rfb_result(self):
+        """(status, n, data[:n]) of the response in rfb_resp."""
         resp = self.rfb_response()
         status, n = resp[2], resp[4]
         return status, n, resp[5:5 + n]
+
+    RFB_MOSI_BIT, RFB_MISO_BIT, RFB_ACK_BIT = 7, 6, 2
+    P0CR = 0xE1
+
+    def capture_spi(self, miso_bytes=(), ack_toggle_at=None):
+        """Run the request placed with rfb_submit (one main loop) as the
+        BK3632 would see it. Breaks on rfb_sck_release (SCK goes high once
+        per bit, after the firmware has set MOSI and sampled MISO): each hit
+        reads the MOSI level (P0 bit 7, read through the port) and stages the
+        next MISO bit on P0 pin 6 (MSB first; 1 past the end of miso_bytes;
+        the first bit is staged before the run). `ack_toggle_at=k`: the
+        board pulls ACK (P4.2) low at the k-th SCK release (0-based).
+        Returns the MOSI bytes; self.spi_p0cr holds P0CR at each bit. Leaves
+        MISO and ACK staged high, and the session stopped at the main loop."""
+        bits = [(b >> (7 - i)) & 1 for b in miso_bytes for i in range(8)]
+        p0_stage, p4_stage = self.PIN_STAGE[P0], self.PIN_STAGE[P4]
+        p0_idle = self.get_xram(p0_stage)[0] | 1 << self.RFB_MISO_BIT
+        p4_idle = self.get_xram(p4_stage)[0] | 1 << self.RFB_ACK_BIT
+
+        def stage(k):
+            lvl = p0_idle if k >= len(bits) or bits[k] else p0_idle & ~(1 << self.RFB_MISO_BIT)
+            return "set mem xram 0x%x 0x%02x" % (p0_stage, lvl)
+
+        rel, loop = self._a("rfb_sck_release"), self._a("kb_update_switches")
+        mosi, self.spi_p0cr = [], []
+        out = self.batch(["delete", stage(0), "break 0x%x" % rel, "break 0x%x" % loop, "run"])[-1]
+        try:
+            while True:
+                pc = self.stopped_at(out)
+                if pc == loop:
+                    break
+                if pc != rel:
+                    raise AssertionError("SPI capture stopped at %r" % (pc,))
+                k = len(mosi)
+                cmds = ["dump sfr 0x%02x 0x%02x" % (P0, P0), "dump sfr 0x%02x 0x%02x" % (self.P0CR, self.P0CR),
+                        stage(k + 1)]
+                if ack_toggle_at == k:
+                    cmds.append("set mem xram 0x%x 0x%02x" % (p4_stage, p4_idle & ~(1 << self.RFB_ACK_BIT)))
+                replies = self.batch(cmds + ["run"])
+                mosi.append(self._sfr_value(replies[0]) >> self.RFB_MOSI_BIT & 1)
+                self.spi_p0cr.append(self._sfr_value(replies[1]))
+                out = replies[-1]
+        finally:
+            self.batch(["delete", "set mem xram 0x%x 0x%02x" % (p0_stage, p0_idle),
+                        "set mem xram 0x%x 0x%02x" % (p4_stage, p4_idle)])
+        if len(mosi) % 8:
+            raise AssertionError("%d SCK pulses: not whole bytes" % len(mosi))
+        return [int("".join(map(str, mosi[i:i + 8])), 2) for i in range(0, len(mosi), 8)]
 
     def rfb_response(self):
         """rfb_resp: the 33 bytes GET_REPORT(Feature, 9) returns ([0] = 9, then

@@ -327,7 +327,9 @@ def pins_regs(data):
     return dict(zip(LINK_REGS, data[2:8]))
 
 
-class TestK530RfbLink(unittest.TestCase):
+class RfbLinkCase(unittest.TestCase):
+    """Shared setUp/tearDown of the link-line test classes (no tests)."""
+
     def setUp(self):
         KB.matrix.clear()
         KB.set_pin(P0, 0xFF)
@@ -348,6 +350,8 @@ class TestK530RfbLink(unittest.TestCase):
     def regs(self):
         return {r: KB.get_sfr(r) for r in LINK_REGS}
 
+
+class TestK530RfbLink(RfbLinkCase):
     def test_pins_reads_staged_miso_and_ack(self):
         for p0, p4, miso, ack in ((0xBF, 0xFF, 0, 1), (0xFF, 0xFB, 1, 0)):
             with self.subTest(miso=miso, ack=ack):
@@ -482,6 +486,214 @@ class TestK530RfbLink(unittest.TestCase):
                     self.assertEqual(KB.rfb_exec(16, op, *params)[0], ST_OK)
                     self.assertEqual(KB.get_sfr(P0CR) & 0x40, 0)
                     self.assertEqual(KB.get_sfr(P4CR) & 0x04, 0)
+
+
+# --- Link transfers: LOAD, XFER, FRAME, RECV, RXREAD -------------------------
+OP_LOAD, OP_XFER, OP_FRAME, OP_RECV, OP_RXREAD = 0x03, 0x04, 0x05, 0x06, 0x0A
+XF_MOT, XF_CS, XF_RELEASE, XF_NOIRQ = 0x01, 0x02, 0x04, 0x08
+RECV_QUERY = 0x01
+CLEAR_PAIRINGS = [0xAA, 0x03, 0x03, 0x02, 0x00, 0xA3]
+STATUS_QUERY = [0xAA, 0x03, 0x0A, 0x00, 0x00, 0x9E]
+IDLE_PULLUP, IDLE_FLOAT, IDLE_DRIVE_HIGH = 0, 1, 2
+
+
+class TestK530RfbXfer(RfbLinkCase):
+    """Bit-banged transfers. The ops that clock the link run under
+    capture_spi, which plays the BK3632 side. tearDown checks that MISO/ACK
+    are still inputs."""
+
+    def load(self, data):
+        """LOAD data (padded to whole 4-byte chunks) at txbuf[0..]."""
+        data = list(data) + [0] * (-len(data) % 4)
+        for off in range(0, len(data), 4):
+            status, n, _ = KB.rfb_exec(1, OP_LOAD, off, *data[off:off + 4])
+            self.assertEqual((status, n), (ST_OK, 0), f"LOAD {off}")
+
+    def exec_spi(self, seq, op, *params, miso=(), ack_toggle_at=None):
+        """Run one op with capture_spi; (status, n, data, mosi bytes)."""
+        KB.rfb_submit(seq, op, *params)
+        mosi = KB.capture_spi(miso, ack_toggle_at=ack_toggle_at)
+        return KB.rfb_result() + (mosi,)
+
+    def test_symbols_present(self):
+        """The tests below would skip (K530Sim._a) without these."""
+        for name in ("rfb_sck_release", "rfb_txbuf", "rfb_rxbuf", "rfb_xfer", "rfb_frame", "rfb_recv"):
+            self.assertTrue(name in KB.sym, f"firmware has no {name}")
+
+    def test_load_fills_txbuf(self):
+        status, n, _ = KB.rfb_exec(1, OP_LOAD, 0, 1, 2, 3, 4)
+        self.assertEqual((status, n), (ST_OK, 0))
+        status, n, _ = KB.rfb_exec(2, OP_LOAD, 4, 5, 6, 7, 8)
+        self.assertEqual((status, n), (ST_OK, 0))
+        self.assertEqual(KB.get_xram(KB._a("rfb_txbuf"), 8), [1, 2, 3, 4, 5, 6, 7, 8])
+        status, n, _ = KB.rfb_exec(3, OP_LOAD, 28, 9, 10, 11, 12)
+        self.assertEqual((status, n), (ST_OK, 0))
+        self.assertEqual(KB.get_xram(KB._a("rfb_txbuf") + 28, 4), [9, 10, 11, 12])
+        status, n, _ = KB.rfb_exec(4, OP_LOAD, 29, 0xEE, 0xEE, 0xEE, 0xEE)
+        self.assertEqual((status, n), (ST_BAD_ARG, 0))
+        self.assertEqual(KB.get_xram(KB._a("rfb_txbuf") + 28, 4), [9, 10, 11, 12])
+
+    def test_frame_clear_pairings_bytes(self):
+        self.load([0x03, 0x02, 0x00, 0])
+        status, n, data, mosi = self.exec_spi(2, OP_FRAME, 3)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(mosi, CLEAR_PAIRINGS)
+        self.assertEqual(n, 4 + 6)
+        self.assertEqual(data[:4], [0, 1, 6, 0xA3])   # ACK held high: no toggle
+        self.assertEqual(data[4:], [0xFF] * 6, "rxbuf: MISO idles high")
+
+    def test_frame_ack_toggle_detected(self):
+        self.load([0x03, 0x02, 0x00, 0])
+        status, n, data, mosi = self.exec_spi(3, OP_FRAME, 3, ack_toggle_at=6 * 8 - 1)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(mosi, CLEAR_PAIRINGS)
+        self.assertEqual(data[:4], [1, 1, 6, 0xA3])
+
+    def test_frame_status_query_bytes(self):
+        self.load([0x0A, 0, 0, 0])
+        status, n, data, mosi = self.exec_spi(4, OP_FRAME, 3)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(mosi, STATUS_QUERY)
+        self.assertEqual(data[2:4], [6, 0x9E])
+
+    def test_frame_sends_once(self):
+        self.load([0x0A, 0, 0, 0])
+        KB.set_pin(P4, 0xFF & ~0x04)          # ACK held low, no toggle
+        status, n, data, mosi = self.exec_spi(5, OP_FRAME, 3)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(mosi, STATUS_QUERY, "not exactly one frame")
+        self.assertEqual(data[:2], [0, 0], "ack_toggled / ack_before")
+
+    def test_frame_max_len(self):
+        payload = list(range(1, 29))
+        self.load([0x05] + payload)
+        status, n, data, mosi = self.exec_spi(6, OP_FRAME, 29)
+        self.assertEqual(status, ST_OK)
+        body = [0xAA, 29, 0x05] + payload
+        self.assertEqual(mosi, body + [(0x55 - sum(body)) & 0xFF])
+        self.assertEqual(n, 28)
+        self.assertEqual(data[2], 32)
+
+    def test_xfer_reads_miso(self):
+        self.load([0xFF] * 4)
+        miso = [0xBB, 0x12, 0x34, 0x56]
+        status, n, data, mosi = self.exec_spi(7, OP_XFER, 4, XF_MOT | XF_CS | XF_RELEASE, miso=miso)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(mosi, [0xFF] * 4)
+        self.assertEqual(n, 2 + 4)
+        self.assertEqual(data[:2], [1, 1], "ack_before / ack_after")
+        self.assertEqual(data[2:6], miso)
+        status, n, data = KB.rfb_exec(8, OP_RXREAD, 0)
+        self.assertEqual((status, n), (ST_OK, 28))
+        self.assertEqual(data[:4], miso)
+        self.assertEqual(KB.get_xram(KB._a("rfb_rxbuf"), 4), miso)
+
+    def test_xfer_noirq_same_bytes(self):
+        self.load([0x5A, 0xC3])
+        status, n, data, mosi = self.exec_spi(9, OP_XFER, 2, XF_MOT | XF_CS | XF_RELEASE | XF_NOIRQ,
+                                              miso=[0x81, 0x7E])
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(mosi, [0x5A, 0xC3])
+        self.assertEqual(data[2:4], [0x81, 0x7E])
+
+    def test_xfer_without_release_leaves_cs_asserted(self):
+        self.load([0x00])
+        status, _, _, mosi = self.exec_spi(10, OP_XFER, 1, XF_MOT | XF_CS)
+        self.assertEqual((status, mosi), (ST_OK, [0x00]))
+        self.assertEqual(KB.get_sfr(P7CR) & 0x10, 0x10, "CS released")
+        self.assertEqual(KB.get_sfr(P7) & 0x10, 0, "CS not low")
+        self.assertEqual(KB.get_sfr(P0CR) & 0x20, 0x20, "MOT released")
+        self.assertEqual(KB.get_sfr(P0) & 0x20, 0, "MOT not low")
+        status, _, _, _ = self.exec_spi(11, OP_XFER, 1, XF_RELEASE)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(KB.get_sfr(P7CR) & 0x10, 0, "CS still driven")
+        self.assertEqual(KB.get_sfr(P0CR) & 0xA0, 0, "MOT/MOSI still driven")
+
+    def test_recv_with_query(self):
+        self.load([0x0A, 0, 0, 0])
+        miso = [0xFF] * 6 + [0xBB, 0x5C, 0x80, 0x01]
+        status, n, data, mosi = self.exec_spi(12, OP_RECV, 4, RECV_QUERY, 3, miso=miso)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(mosi, STATUS_QUERY + [0xFF] * 4)
+        self.assertEqual(n, 1 + 4)
+        self.assertEqual(data, [4, 0xBB, 0x5C, 0x80, 0x01])
+        self.assertEqual(KB.get_xram(KB._a("rfb_rxbuf"), 4), [0xBB, 0x5C, 0x80, 0x01])
+
+    def test_recv_only(self):
+        miso = [0x11, 0x22]
+        status, n, data, mosi = self.exec_spi(13, OP_RECV, 2, 0, 0, miso=miso)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(mosi, [0xFF, 0xFF])
+        self.assertEqual(data, [2, 0x11, 0x22])
+
+    def test_rxread_offsets(self):
+        self.load(list(range(0x40, 0x60)))
+        status, _, _, _ = self.exec_spi(14, OP_XFER, 32, XF_MOT | XF_CS | XF_RELEASE,
+                                        miso=list(range(0x80, 0xA0)))
+        self.assertEqual(status, ST_OK)
+        for off, want in ((0, list(range(0x80, 0x9C))), (4, list(range(0x84, 0xA0))),
+                          (31, [0x9F])):
+            with self.subTest(off=off):
+                status, n, data = KB.rfb_exec(15, OP_RXREAD, off)
+                self.assertEqual((status, n, data), (ST_OK, len(want), want))
+
+    def test_pushpull_frame_same_bytes(self):
+        self.assertEqual(KB.rfb_exec(16, OP_CONFIG, 0, 1, 0)[0], ST_OK)
+        self.load([0x03, 0x02, 0x00, 0])
+        status, n, data, mosi = self.exec_spi(17, OP_FRAME, 3)
+        self.assertEqual(status, ST_OK)
+        self.assertEqual(mosi, CLEAR_PAIRINGS)
+        self.assertEqual(data[:4], [0, 1, 6, 0xA3])
+        self.assertEqual(len(KB.spi_p0cr), 48)
+        for i, cr in enumerate(KB.spi_p0cr):
+            self.assertEqual(cr & 0x80, 0x80, f"bit {i}: MOSI not an output (P0CR 0x{cr:02x})")
+
+    def test_idle_modes_after_frame(self):
+        # idle: (CR bits set, PCR bits set) for MOT/MOSI (P0 5/7), SCK (P4.7), CS (P7.4)
+        for idle, out, pull in ((IDLE_PULLUP, 0, 1), (IDLE_FLOAT, 0, 0), (IDLE_DRIVE_HIGH, 1, None)):
+            for mode in (0, 1):
+                with self.subTest(idle=idle, drive_mode=mode):
+                    self.assertEqual(KB.rfb_exec(18, OP_CONFIG, 1, idle, 0)[0], ST_OK)
+                    self.assertEqual(KB.rfb_exec(18, OP_CONFIG, 0, mode, 0)[0], ST_OK)
+                    self.load([0x0A, 0, 0, 0])
+                    status, _, _, mosi = self.exec_spi(19, OP_FRAME, 3)
+                    self.assertEqual((status, mosi), (ST_OK, STATUS_QUERY))
+                    self.assertEqual(KB.get_sfr(P0CR) & 0xA0, 0xA0 * out)
+                    self.assertEqual(KB.get_sfr(P4CR) & 0x80, 0x80 * out)
+                    self.assertEqual(KB.get_sfr(P7CR) & 0x10, 0x10 * out)
+                    if pull is not None:
+                        self.assertEqual(KB.get_sfr(P0PCR) & 0xA0, 0xA0 * pull)
+                        self.assertEqual(KB.get_sfr(P4PCR) & 0x80, 0x80 * pull)
+                        self.assertEqual(KB.get_sfr(P7PCR) & 0x10, 0x10 * pull)
+                    # latches high (inputs read the staged level, high too)
+                    self.assertEqual(KB.get_sfr(P0) & 0xA0, 0xA0)
+                    self.assertEqual(KB.get_sfr(P4) & 0x80, 0x80)
+                    self.assertEqual(KB.get_sfr(P7) & 0x10, 0x10)
+        KB.rfb_exec(20, OP_CONFIG, 1, IDLE_PULLUP, 0)
+        KB.rfb_exec(20, OP_CONFIG, 0, 0, 0)
+
+    def test_bad_args_change_nothing_xfer(self):
+        """test_bad_args_change_nothing, part 2: no SCK pulse, no pin change."""
+        cases = [("XFER len 0", OP_XFER, (0, XF_MOT | XF_CS | XF_RELEASE)),
+                 ("XFER len 33", OP_XFER, (33, XF_MOT | XF_CS | XF_RELEASE)),
+                 ("XFER flags 0x10", OP_XFER, (1, 0x10)),
+                 ("FRAME n 0", OP_FRAME, (0,)),
+                 ("FRAME n 30", OP_FRAME, (30,)),
+                 ("RECV count 0", OP_RECV, (0, 0, 0)),
+                 ("RECV count 33", OP_RECV, (33, 0, 0)),
+                 ("RECV query n 0", OP_RECV, (4, RECV_QUERY, 0)),
+                 ("RECV query n 30", OP_RECV, (4, RECV_QUERY, 30)),
+                 ("RECV flags 2", OP_RECV, (4, 2, 3)),
+                 ("RXREAD 32", OP_RXREAD, (32,))]
+        link = lambda: (KB.get_sfr(P0) & 0xE0, KB.get_sfr(P4) & 0x84, KB.get_sfr(P7) & 0x10)
+        for name, op, params in cases:
+            with self.subTest(name):
+                before, latches = self.regs(), link()
+                status, n, data, mosi = self.exec_spi(21, op, *params)
+                self.assertEqual((status, n), (ST_BAD_ARG, 0))
+                self.assertEqual(mosi, [], "SCK pulsed")
+                self.assertEqual(self.regs(), before)
+                self.assertEqual(link(), latches)
 
 
 if __name__ == "__main__":

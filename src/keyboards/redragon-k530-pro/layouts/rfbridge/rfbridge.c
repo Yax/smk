@@ -92,6 +92,89 @@ static uint8_t op_config(uint8_t *n)
     return RFB_ST_OK;
 }
 
+static uint8_t op_load(void)
+{
+    if (P(0) > RFB_LOAD_OFF_MAX) {
+        return RFB_ST_BAD_ARG;
+    }
+    for (uint8_t i = 0; i < 4; i++) {
+        rfb_txbuf[P(0) + i] = P(1 + i);
+    }
+    return RFB_ST_OK;
+}
+
+// Copies rfb_rxbuf[0..count) after `head` bytes of rfb_data, as far as it fits.
+static uint8_t data_rx(uint8_t head, uint8_t count)
+{
+    uint8_t room = RFB_DATA_LEN - head;
+    if (count > room) {
+        count = room;
+    }
+    for (uint8_t i = 0; i < count; i++) {
+        rfb_data[head + i] = rfb_rxbuf[i];
+    }
+    return head + count;
+}
+
+static uint8_t op_xfer(uint8_t *n)
+{
+    uint8_t len = P(0), flags = P(1);
+    if (len == 0 || len > RFB_BUF_SIZE || (flags & ~RFB_XF_ALL)) {
+        return RFB_ST_BAD_ARG;
+    }
+    uint8_t acks = rfb_xfer(len, flags);
+    rfb_data[0]  = acks & 0x01;
+    rfb_data[1]  = (acks >> 1) & 0x01;
+    *n           = data_rx(2, len);
+    return RFB_ST_OK;
+}
+
+static uint8_t op_frame(uint8_t *n)
+{
+    if (P(0) == 0 || P(0) > RFB_FRAME_N_MAX) {
+        return RFB_ST_BAD_ARG;
+    }
+    uint8_t len = rfb_frame(P(0), rfb_data); // [ack_toggled, ack_before, len, chk]
+    *n          = data_rx(4, len);
+    return RFB_ST_OK;
+}
+
+static uint8_t op_recv(uint8_t *n)
+{
+    uint8_t count = P(0), flags = P(1), fn = P(2);
+    if (count == 0 || count > RFB_BUF_SIZE || (flags & ~RFB_RECV_ALL)) {
+        return RFB_ST_BAD_ARG;
+    }
+    if ((flags & RFB_RECV_QUERY) && (fn == 0 || fn > RFB_FRAME_N_MAX)) {
+        return RFB_ST_BAD_ARG;
+    }
+    if (flags & RFB_RECV_QUERY) {
+        rfb_frame(fn, rfb_data); // its info is not reported; rfb_data is rewritten below
+        delay_us(rfb_cfg.query_read_us);
+    }
+    rfb_recv(count);
+    rfb_data[0] = count;
+    *n          = data_rx(1, count);
+    return RFB_ST_OK;
+}
+
+static uint8_t op_rxread(uint8_t *n)
+{
+    uint8_t off = P(0);
+    if (off >= RFB_BUF_SIZE) {
+        return RFB_ST_BAD_ARG;
+    }
+    uint8_t count = RFB_BUF_SIZE - off;
+    if (count > RFB_DATA_LEN) {
+        count = RFB_DATA_LEN;
+    }
+    for (uint8_t i = 0; i < count; i++) {
+        rfb_data[i] = rfb_rxbuf[off + i];
+    }
+    *n = count;
+    return RFB_ST_OK;
+}
+
 void rfbridge_task(void)
 {
     static bool link_ready = false;
@@ -117,6 +200,21 @@ void rfbridge_task(void)
             break;
         case RFB_OP_PULLUP:
             st = op_pullup(&n);
+            break;
+        case RFB_OP_LOAD:
+            st = op_load();
+            break;
+        case RFB_OP_XFER:
+            st = op_xfer(&n);
+            break;
+        case RFB_OP_FRAME:
+            st = op_frame(&n);
+            break;
+        case RFB_OP_RECV:
+            st = op_recv(&n);
+            break;
+        case RFB_OP_RXREAD:
+            st = op_rxread(&n);
             break;
         case RFB_OP_DRIVE:
             st = op_drive(&n);

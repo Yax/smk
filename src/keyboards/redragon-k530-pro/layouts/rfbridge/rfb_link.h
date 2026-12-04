@@ -35,3 +35,43 @@ uint8_t rfb_config_set(uint8_t key, uint16_t value);
 
 // Writes the CONFIG data (RFB_CONFIG_LEN bytes, u16 LE) to out9.
 void rfb_config_get(__xdata uint8_t *out9);
+
+// --- Transfers (bit timing and sequence in rfb_link.c) ---------------------
+
+// XFER flags (p1)
+#define RFB_XF_MOT     0x01 // assert MOT (low), then wait mot_cs_us
+#define RFB_XF_CS      0x02 // assert CS (low), then wait cs_first_us
+#define RFB_XF_RELEASE 0x04 // after the bytes: CS high, MOT high, all four lines idle
+#define RFB_XF_NOIRQ   0x08 // interrupts off during the bytes only
+#define RFB_XF_ALL     0x0F
+
+// RECV flags (p1)
+#define RFB_RECV_QUERY 0x01 // send the staged frame (p2 = n) first
+#define RFB_RECV_ALL   0x01
+
+#define RFB_FRAME_N_MAX  (RFB_BUF_SIZE - 3) // AA, n, ..., chk
+#define RFB_LOAD_OFF_MAX (RFB_BUF_SIZE - 4)
+
+// txbuf: filled by LOAD. rxbuf: the MISO bytes of the last XFER/FRAME/RECV.
+extern __xdata uint8_t rfb_txbuf[RFB_BUF_SIZE], rfb_rxbuf[RFB_BUF_SIZE];
+
+// SCK high per drive mode. Called once per bit, after MOSI is set and MISO is
+// sampled (the simulator tests break here). Not static, not inline.
+void rfb_sck_release(void);
+
+// Clocks rfb_txbuf[0..len) out and the MISO bytes into rfb_rxbuf, with the
+// RFB_XF_* flags. len 1..RFB_BUF_SIZE (the caller checks). Returns ACK (P4.2)
+// before the transfer in bit 0, after it in bit 1.
+uint8_t rfb_xfer(uint8_t len, uint8_t flags);
+
+// Sends one frame AA, n, rfb_txbuf[0..n), chk (chk = 0x55 - sum of the bytes
+// before it) with the full MOT/CS sequence, once, then polls ACK for a toggle
+// (as bb_spi_xfer). n 1..RFB_FRAME_N_MAX (the caller checks). The MISO bytes
+// go to rfb_rxbuf. out_info4 = [ack_toggled, ack_before, frame_len, chk].
+// Returns frame_len.
+uint8_t rfb_frame(uint8_t n, __xdata uint8_t *out_info4);
+
+// Clocks out count 0xFF bytes with the full MOT/CS sequence and interrupts off
+// (as rf_fetch_4 / bb_spi_recv); the MISO bytes go to rfb_rxbuf[0..count).
+// count 1..RFB_BUF_SIZE (the caller checks).
+void rfb_recv(uint8_t count);
