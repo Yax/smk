@@ -100,7 +100,11 @@ void main(void)
 
         kb_update_switches();
         kb_update();
+#ifndef RFBRIDGE_ENABLE
+        // The RF bridge test image reads no keys: the main loop only serves
+        // USB and the bridge (the power-on escape runs before main()).
         matrix_task();
+#endif
 
         indicators_render();
 

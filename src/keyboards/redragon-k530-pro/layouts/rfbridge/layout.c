@@ -8,8 +8,9 @@
 // RF bridge test image (rfbridge.c). Plain ANSI base layer, no Fn layers and no
 // LED keys, so nothing in the keymap reaches settings_mark_dirty(): this image
 // never writes the settings flash. layout_process_record() is the user
-// library's default (every key passes). The RGB matrix (layouts/default/
-// indicators.c) runs with its defaults.
+// library's default (every key passes). No RGB matrix (no indicators.c: the
+// user.lib no-op hooks), and src/main.c skips matrix_task() in this image, so
+// this keymap is only linked, never used: no key is read after power-on.
 
 // clang-format off
 

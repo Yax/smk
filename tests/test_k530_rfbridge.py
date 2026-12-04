@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro: the RF bridge test image (layout `rfbridge`). It boots
-to the main loop, never marks the settings dirty from its keymap, and leaves
-every BK3632 link line an input at boot (nothing goes to the BK3632 until the
+to the main loop, drives no LED and scans no key, can never mark the settings
+dirty, and leaves every BK3632 link line an input at boot (nothing goes to the BK3632 until the
 host asks). TestRfbridgeEscape checks both ways back to the stock ISP on this
 image: a key held at power-on and HID feature report 5.
 
@@ -22,6 +22,9 @@ from sim import Sim, find_board_firmware, read_intel_hex
 from devices import K530Sim, P0, P4, P5, P7, power_on
 # A module, not its classes: importing a TestCase class would run it here as well.
 import test_k530_early_isp as early_isp
+import test_k530_minimal as minimal
+from test_k530_leds import code_refs_to
+import test_k530_leds as leds
 
 FIRMWARE = find_board_firmware("redragon-k530-pro", "rfbridge")
 
@@ -35,8 +38,6 @@ NO_SWITCH = {(12, 2), (11, 3), (12, 3), (3, 4), (4, 4), (6, 4), (7, 4), (10, 4),
 KEYS = [(c, r) for r in range(5) for c in range(14) if (c, r) not in NO_SWITCH]
 ESC = (0, 0)
 ENTER, SPACE = (13, 2), (5, 4)
-
-SCANS = K530Sim.SETTLE_SCANS   # full key scans per press and per release (debounce included)
 
 KB = None
 
@@ -57,36 +58,6 @@ def tearDownModule():
         KB.close()
 
 
-def run_scans(kb, n, stops=()):
-    """Run n full key scans (user_matrix_scan_post hits) with the keys in
-    kb.matrix.pressed held, or until one of the `stops` addresses is hit. The
-    unit is a scan, not a main loop: a scan spans a varying number of main
-    loops, so a press held for a fixed number of loops can be released before
-    the debounce sees it. The main loop handles a scan's changes long before
-    the next scan ends.
-    uCsim pulls a pressed key's row low whenever the firmware selects its
-    column: a never-true condition on user_matrix_col_select stages the row
-    levels of the selected column (DPL), user_matrix_col_deselect restores the
-    idle levels (as test_k530_leds.drive). Returns the address it stopped at."""
-    idle7, idle5 = kb.matrix.levels(None)
-    e7, e5 = "%d" % idle7, "%d" % idle5
-    for col in sorted({c for c, _ in kb.matrix.pressed}):
-        p7, p5 = kb.matrix.levels(col)
-        e7 += "-(sfr[0x%x]==%d)*%d" % (DPL, col, idle7 - p7)
-        e5 += "-(sfr[0x%x]==%d)*%d" % (DPL, col, idle5 - p5)
-    stage = lambda v7, v5: '"(xram[0x%x]=%s)*0+(xram[0x%x]=%s)*0"' % (kb.PIN_STAGE[P7], v7, kb.PIN_STAGE[P5], v5)
-    post = kb._a("user_matrix_scan_post")
-    out = kb.batch(["delete",
-                    "set mem xram 0x%x 0x%02x" % (kb.PIN_STAGE[P7], idle7),
-                    "set mem xram 0x%x 0x%02x" % (kb.PIN_STAGE[P5], idle5),
-                    "break 0x%x 1 if %s" % (kb._a("user_matrix_col_select"), stage(e7, e5)),
-                    "break 0x%x 1 if %s" % (kb._a("user_matrix_col_deselect"), stage(idle7, idle5))]
-                   + ["break 0x%x" % a for a in stops]
-                   + ["break 0x%x %d" % (post, n), "run"])[-1]
-    kb.cmd("delete")
-    return kb.stopped_at(out)
-
-
 class TestK530Rfbridge(unittest.TestCase):
     def setUp(self):
         KB.matrix.clear()
@@ -94,33 +65,31 @@ class TestK530Rfbridge(unittest.TestCase):
 
     def test_boots_to_main_loop(self):
         # boot() stops at the first kb_update_switches; the loop keeps coming
-        # round and scanning keys.
+        # round (rfbridge_task included).
         loop = KB._a("kb_update_switches")
         out = KB.batch(["delete", "break 0x%x 3" % loop, "run"])[-1]
         KB.cmd("delete")
         self.assertEqual(KB.stopped_at(out), loop)
-        self.assertEqual(run_scans(KB, 1), KB._a("user_matrix_scan_post"))
+        out = KB.batch(["delete", "break 0x%x" % KB._a("rfbridge_task"), "run"])[-1]
+        KB.cmd("delete")
+        self.assertEqual(KB.stopped_at(out), KB._a("rfbridge_task"))
 
     def test_banner_names_layout(self):
         self.assertIn("rfbridge", KB.console_text())
 
-    def test_key_press_reaches_keymap(self):
-        """Sanity check for the test below: SCANS key scans are enough for a
-        press to reach layout_process_record."""
-        lpr = KB._a("layout_process_record")
+    def test_no_key_scan(self):
+        """No code calls matrix_task(), and with Esc held the main loop comes
+        round 20 times without a column select or a keymap lookup."""
+        self.assertEqual(code_refs_to(FIRMWARE, "matrix_task"), [], "code calls matrix_task()")
         KB.matrix.press(*ESC)
-        self.assertEqual(run_scans(KB, SCANS, stops=[lpr]), lpr)
+        stops = [KB._a(n) for n in ("user_matrix_col_select", "layout_process_record")
+                 if n in KB.sym]
+        loop = KB._a("kb_update_switches")
+        out = KB.batch(["delete"] + ["break 0x%x" % a for a in stops]
+                       + ["break 0x%x 20" % loop, "run"])[-1]
+        KB.cmd("delete")
+        self.assertEqual(KB.stopped_at(out), loop)
 
-    def test_no_key_marks_settings_dirty(self):
-        dirty = KB._a("settings_mark_dirty")
-        post = KB._a("user_matrix_scan_post")
-        self.assertEqual(len(KEYS), 61)
-        for key in KEYS:
-            with self.subTest(key=key):
-                KB.matrix.press(*key)
-                self.assertEqual(run_scans(KB, SCANS, stops=[dirty]), post, f"press {key}")
-                KB.matrix.release(*key)
-                self.assertEqual(run_scans(KB, SCANS, stops=[dirty]), post, f"release {key}")
 
     def test_no_link_traffic_at_boot(self):
         # At the first kb_update_switches, and again after the main loop has
@@ -137,6 +106,37 @@ class TestK530Rfbridge(unittest.TestCase):
                 # MISO P0.6, ACK P4.2: never outputs
                 self.assertEqual(p0cr & 0x40, 0, f"{when}: P0CR 0x{p0cr:02x}: MISO is an output")
                 self.assertEqual(p4cr & 0x04, 0, f"{when}: P4CR 0x{p4cr:02x}: ACK is an output")
+
+    def test_leds_dark(self):
+        """After 20 main loops: no LED sink latch high and every LED column at
+        duty 0 (test_k530_leds.Regs), so no LED current can flow. (The PWM
+        banks run with a few pin outputs selected, as in the minimal image,
+        whose LEDs stay dark on the board.)"""
+        KB.run_main_loops(20)
+        regs = leds.Regs("\n".join(KB.batch(leds.SNAPSHOT.split(";"))))
+        self.assertEqual(regs.sinks_high(), set(), "an LED sink is on")
+        self.assertEqual(set(regs.column_duties().values()), {0}, "an LED column has duty")
+
+class TestK530RfbridgeLink(unittest.TestCase):
+    """What the image links (as test_k530_minimal.TestMinimalLink): no RGB
+    matrix, and nothing can mark the settings dirty, so it never writes flash."""
+
+    @classmethod
+    def setUpClass(cls):
+        if FIRMWARE is None:
+            raise unittest.SkipTest("no rfbridge firmware .hex")
+        cls.syms = minimal.code_symbols(Path(FIRMWARE).with_suffix(".map"))
+
+    def test_no_rgb_matrix_linked(self):
+        ind = {n: mod for n, (_, mod) in self.syms.items() if n.startswith("indicators_")}
+        self.assertEqual(set(ind) - minimal.CORE_HOOKS, set(),
+                         "an indicators_* function beyond the core hooks is linked (RGB matrix)")
+        not_default = {n: mod for n, mod in ind.items() if mod != n}
+        self.assertEqual(not_default, {}, "every indicators_* hook must be the user.lib no-op default")
+
+    def test_settings_never_marked_dirty(self):
+        self.assertEqual(code_refs_to(FIRMWARE, "settings_mark_dirty"), [],
+                         "code refers to settings_mark_dirty()")
 
 
 class TestRfbridgeEscape(unittest.TestCase):

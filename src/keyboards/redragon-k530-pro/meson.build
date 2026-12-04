@@ -33,11 +33,11 @@ keyboards += {
                 'dir' : kb_dir / 'layouts/ledwalk',
                 'src' : files('layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),
             },
-            # RF bridge test image (BK3632 bench): plain base layer, no Fn layers, never writes the settings;
+            # RF bridge test image (BK3632 bench): no LEDs (no indicators.c), no key scan, never writes the settings;
             # a USB feature-report channel drives the BK3632 link lines on host request only.
             'rfbridge' : {
                 'dir' : kb_dir / 'layouts/rfbridge',
-                'src' : files('layouts/rfbridge/layout.c', 'layouts/default/indicators.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c'),
+                'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c'),
                 'cc_args' : ['-DRFBRIDGE_ENABLE=1'],
             },
         },
