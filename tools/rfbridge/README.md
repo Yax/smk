@@ -19,7 +19,7 @@ Without `RFBRIDGE_CONFIG_DIR`, the config file (`config.json`) and the REPL hist
 
 If `sudo` says `uv: command not found` (uv is in `~/.local/bin`, which is not on sudo's PATH), give the full path: `sudo RFBRIDGE_CONFIG_DIR=$HOME/.config/rfbridge $HOME/.local/bin/uv run rfbridge …`. Run `uv sync` once as yourself first, so that the root run finds the environment ready and does not change it.
 
-The tool finds the bridge by itself: USB `258a:0049`, interface 1, product name containing `K530 Pro SMK`. If there is more than one candidate, it does not guess: give `--hidraw /dev/hidrawN`.
+The tool finds the bridge by itself: USB `258a:0049`, interface 1, product name containing `K530 Pro SMK`. If there is more than one candidate, it does not guess: give `--hidraw /dev/hidrawN`. The node you give must pass the same check (258a:0049, interface 1, `K530 Pro SMK`), or the tool opens nothing and exits with 1. `--any-bridge` (only with `--hidraw`) skips that check; use it only when you know the node is the bridge.
 
 Exit codes: 0 OK, 1 device or request error (or a failed `expect`), 2 usage error or refused command.
 
@@ -27,7 +27,8 @@ Global options (before the subcommand):
 
 | Option | What it does |
 | --- | --- |
-| `--hidraw PATH` | the bridge's hidraw node (default: scan) |
+| `--hidraw PATH` | the bridge's hidraw node (default: scan); it must still be 258a:0049, interface 1, `K530 Pro SMK` |
+| `--any-bridge` | with `--hidraw`: open that node as the bridge without the identity check |
 | `--bt [NAME]` | also open and grab the Bluetooth HID node for this command (NAME: part of its name) |
 | `--dongle-id VID:PID` | the 2.4 GHz dongle's USB id |
 | `--save` | save `--dongle-id` in the config file |
@@ -54,7 +55,11 @@ One example each.
 | `run` | `rfbridge run --bt test.txt` | run a script (see "Scripts") |
 | `repl` | `rfbridge repl --bt` | interactive prompt: the same commands without `rfbridge`; `help`, `quit`, Ctrl-D |
 
-`xfer` flags: `--mot` asserts MOT first, `--cs` asserts CS first, `--release` releases the lines after the bytes, `--critical` turns interrupts off during the bytes. Without `--release`, the lines stay asserted and the next `xfer` continues the same transfer.
+`xfer` flags: `--mot` asserts MOT first, `--cs` asserts CS first, `--release` releases the lines after the bytes, `--critical` turns interrupts off during the bytes. Without `--release`, the lines stay asserted and the next `xfer` continues the same transfer. If the tool exits (or you quit the REPL) while an `xfer` left the lines asserted, it warns: release them with `xfer --release …`, or `drive cs high` then `drive mot high`.
+
+Interrupts-off time (`xfer --critical`, and the read bytes of every `recv`): one bit takes about 5.5 µs at `sck_pad` 0, plus about 1 µs per `sck_pad` step. 32 bytes take about 1.4 ms at `sck_pad` 0, and up to about 65 ms at `sck_pad` 255. USB control transfers are NAKed meanwhile and the host retries; the keyboard's own keys are not scanned.
+
+`watch` blocks the firmware's main loop for its whole MS (up to 2 s): no key scan, no USB key reports. Do not type on the bridge keyboard during a `watch`: a key that was down when it started can stay down on this host, and the host's autorepeat then repeats it.
 
 `frame` takes a name or a number, then the payload in hex. Names: `link-mode`, `key-report`, `maintenance`, `test-2g4`, `test-ble`, `clear-pairings`, `emi-test`, `test-bt3`, `cmd-04`, `consumer`, `usb-mode`, `host-leds`, `bt-name`, `status-query`, `wake`, `wake-nudge`. Most have a default payload; `rfbridge frame --help` lists them. Example: `frame link-mode 01 01` = pairing on BT1. `frame link-mode 00 00` = 2.4G.
 
@@ -88,19 +93,19 @@ The firmware answers BAD_ARG and changes no pin for: a LOAD offset over 28, XFER
 
 It uses only PINS, PULLUP, the status query (cmd 0x0A `[0, 0]`), RECV and a CONFIG read. It never sends cmd 0x03. Both pull-ups end off (the boot state), also after an error.
 
-Steps: 5 rounds of pull-up off / on per line, then 3 status queries, each followed by a 4-byte read.
+Steps: one PINS reading before any pull-up is turned on; per line, 5 rounds of pull-up off / on, then pull-up on, off, and 10 PINS readings 10 ms apart (about 100 ms) to see whether the level decays; then 3 status queries, each followed by a 4-byte read.
 
-Verdict per line, one of five values:
+A floating CMOS input keeps its charge far longer than the 50 µs that PULLUP waits, and often longer than 100 ms. So a line that reads 1 all the time can be driven high, or floating and still charged: the PINS readings alone cannot tell. Verdict per line, one of five values:
 
 | Verdict | Meaning |
 | --- | --- |
-| `driven-high` | the level stays 1 with the pull-up off and on |
-| `driven-low` | the level stays 0 with the pull-up off and on |
-| `floating` | the level follows the pull-up in at least 4 of 5 rounds |
+| `stays-high` | the level is 1 before, during and after the pull-up rounds, with no decay: driven high, **or** floating and holding charge. Not proof of a driver |
+| `driven-low` | the level stays 0, also with the pull-up on |
+| `floating` | the level follows the pull-up in at least 4 of 5 rounds; or it was 0 before any pull-up was on and 1 after; or it decays to 0 after the pull-up goes off |
 | `inconclusive` | none of the above |
 | `driven` | MISO only: at least one valid status reply (`BB chk s0 s1`); the note says "BK3632 answers" |
 
-The readings show the pull-up → level pairs, the status replies, and for ACK how many frames toggled it. ACK toggling is reported in the readings, not in the verdict.
+Only the status replies (`driven`) and `watch` edges prove that something drives a line. The readings show the level before any pull-up, the pull-up → level pairs, the levels after the pull-up went off, the status replies, and for ACK how many frames toggled it. ACK toggling is reported in the readings, not in the verdict.
 
 ## Scripts
 
@@ -113,13 +118,20 @@ The readings show the pull-up → level pairs, the status replies, and for ACK h
 
 The tool parses every line before the first one runs: a bad line runs nothing. The first failing step stops the script.
 
-Example (the first byte of a BT report is its report ID; check it with `listen` first):
+Before each command step, the tool reads the wireless reports that are already queued, without waiting, and prints them as `drained stale wireless report: …`. So an `expect` only matches a report that came after the command before it. Put the `expect` right after the command whose answer it checks.
+
+When the script ends (passed or failed) and its last key frame (`frame key-report` / `frame consumer`, or `recv --query` with one) still held a key, the tool sends the empty report of the same cmd (key-report: `[0 × 6, flag 01, 21 × 00]`; consumer: 10 × 00). The REPL and single commands do the same when the tool exits. This happens only while the bridge is still open.
+
+The key report payload is 28 bytes: `[mods, k1, k2, k3, k4, k5, flag, 21 × 00]` (smk `rf_send_kro_report`; flag = 1 on an empty report).
+
+Example (the first byte of a BT report is its report ID; check it with `listen` first). The `expect` checks for the release, after the release frame, so a failed `expect` never leaves F13 held:
 
 ```
 # press and release F13 (HID usage 0x68)
 frame key-report 00 68 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-expect 01 00 00 68 within 500
+sleep 100
 frame key-report 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+expect 01 00 00 00 within 500
 ```
 
 ## Safety rules
@@ -134,12 +146,16 @@ frame key-report 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
 
 ### Key-carrying frames (cmd 0x02 key report, cmd 0x05 consumer)
 
-These type on the paired host. The tool refuses them unless a grabbed wireless listener is open in the same process (`--bt`, `run --bt`, `repl --bt`, `--dongle`, `--hidraw`), or `--no-grab` is given.
+These type on the paired host. The tool refuses them unless a grabbed wireless listener is open in the same process, or `--no-grab` is given. Open one with the global `--bt [NAME]`, or with the wireless options of `run`, `repl` and `listen`: `--bt [NAME]`, `--dongle` or `--hidraw PATH` after the subcommand (for example `run --dongle test.txt`). The global `--hidraw` (before the subcommand) is the bridge node, not a wireless side.
 
 - The grab: the tool holds (`EVIOCGRAB`) the `/dev/input/event*` nodes of every HID sibling of the same physical device. The desktop then sees none of its keys. The grab ends when the tool exits, also on Ctrl-C or an error.
 - After a key frame, the tool reads the wireless side for 0.5 s before it lets go of the grab, and prints what came.
 - Before each key frame the tool checks the grab again. If a grabbed node is gone, or a new event node appeared (for example after a re-pairing), it closes the listener and refuses. In the REPL, restart the REPL to grab again.
 - If no event node can be grabbed, key frames stay refused.
+
+### Not covered by the checks
+
+- Manual bit-banging with `drive sck` / `drive mosi` while CS is asserted is not checked: the tool cannot see which bytes those edges form. A dangerous command typed bit by bit goes out. Use it only on purpose.
 
 ### Other rules
 
