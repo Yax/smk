@@ -253,7 +253,7 @@ def test_transact_polls_until_seq():
     r = b.transact(Op.WATCH, 10, 0, 7, timeout=1.0)
     assert fake.sets == [bytes([REQ_ID, 1, Op.WATCH, 10, 0, 7, 0, 0])]
     assert (r.seq, r.status, r.op, r.data) == (1, Status.OK, Op.WATCH, b"\x05\x06")
-    assert fake.sleeps == [0.002, 0.002]
+    assert fake.sleeps == [d.POLL_INTERVAL, d.POLL_INTERVAL]
 
 
 def test_transact_times_out_on_stale_seq():

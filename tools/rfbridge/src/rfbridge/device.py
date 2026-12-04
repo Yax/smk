@@ -63,7 +63,7 @@ BRIDGE_IFACE = 1
 BRIDGE_NAME = "K530 Pro SMK"
 
 DEFAULT_TIMEOUT = 3.0  # s
-POLL_INTERVAL = 0.002  # s between GET_FEATURE polls
+POLL_INTERVAL = 0.020  # s between GET_FEATURE polls (2 ms polling slowed the board and hung EP0 once)
 _GONE_ERRNOS = frozenset({errno.ENODEV, errno.EIO, errno.ENOENT})
 _READ_SIZE = 4096  # HID_MAX_BUFFER_SIZE: hidraw returns one report per read
 
