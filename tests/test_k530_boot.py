@@ -170,7 +170,7 @@ class TestK530Fn1(K530Case):
 
     def test_fn1_unmapped_key_sends_nothing(self):
         self.scan(press=[FN1])
-        reports = self.scan(press=[KEY_Q])
+        self.scan(press=[KEY_Q])
         reports = self.scan(release=[KEY_Q])
         self.assertEqual([r for r in reports if keycodes(r)], [],
                          "Fn1 + Q must not send a keycode (stock: KC_NO)")
@@ -233,9 +233,13 @@ class TestK530Isp(unittest.TestCase):
         self.assertEqual(SIM.reg_b(out), SIM.ISP_MAGIC_B)
 
     def test_isp_wrong_payload_no_jump(self):
-        out = SIM.trigger_isp_jump(confirm=(0x00, 0x00), run_task=False)
-        self.assertNotEqual(SIM.stopped_at(out), SIM.ISP_BOOTLOADER)
-        self.assertEqual(SIM.stopped_at(out), SIM.SLED_END)
+        """[05 00] instead of [05 75]: the main loop's usb_task() runs after
+        the transfer (phase 3, where a jump would happen) and returns onto
+        the NOP sled instead of jumping."""
+        out = SIM.trigger_isp_jump(confirm=(0x05, 0x00))
+        self.assertNotEqual(SIM.stopped_at(out), SIM.ISP_BOOTLOADER, "a wrong payload must not jump")
+        self.assertEqual(SIM.stopped_at(out), SIM.SLED_END, out)
+        self.assertNotEqual(SIM.acc(out), SIM.ISP_MAGIC_ACC, "isp_jump()'s A = 0x5A must not have run")
 
 
 class TestK530Stack(unittest.TestCase):

@@ -431,10 +431,13 @@ class Sim:
         including `info registers`.
 
         The ISR only records the request, once the host has read its status
-        stage, so phase 3 enters usb_task() the way the main loop does and that
-        is where isp_jump() runs. run_task=False stops after the ISR for the
-        negative case, where no jump should happen and the ISR returns to the
-        NOP sled."""
+        stage, so phase 3 calls usb_task() the way the main loop does and that
+        is where isp_jump() runs: an `lcall usb_task` at the top of the NOP
+        sled. A jump stops at ISP_BOOTLOADER; without one usb_task() returns
+        onto the sled and stops at SLED_END, so a wrong payload is checked
+        where the jump would really happen. run_task=False stops after the ISR
+        (phase 2) and never runs usb_task(): it cannot tell a gated jump from
+        an ungated one."""
         if phase2_break is None:
             phase2_break = self.SLED_END
         out_data = list(confirm) + [0] * (8 - len(confirm))
@@ -456,8 +459,11 @@ class Sim:
         ]
         if run_task:
             # phase 3: the main loop calls usb_task(), which is what jumps.
+            # `lcall usb_task` on the sled: a return (no jump) slides on to
+            # the SLED_END breakpoint still set from phase 2.
             cmds += [
-                f"pc 0x{self.USB_TASK:x}",
+                f"set mem rom 0x9000 0x12 0x{self.USB_TASK >> 8:02x} 0x{self.USB_TASK & 0xFF:02x}",
+                "pc 0x9000",
                 f"break 0x{self.ISP_BOOTLOADER:x}",
                 "run",
             ]
