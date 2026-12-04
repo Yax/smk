@@ -23,6 +23,11 @@ keyboards += {
                 'dir' : kb_dir / 'layouts/default',
                 'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c'),
             },
+            # Wired-only first image: the default keymap and layers, no LEDs, no LED keys, never writes flash.
+            'minimal' : {
+                'dir' : kb_dir / 'layouts/minimal',
+                'src' : files('layouts/minimal/layout.c'),
+            },
             # LED walk test image (no RGB matrix, no LED keys, never writes the settings): one LED position at a time (Stage B wiring check).
             'ledwalk' : {
                 'dir' : kb_dir / 'layouts/ledwalk',

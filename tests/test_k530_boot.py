@@ -11,7 +11,9 @@ Override the firmware with SMK_K530_FIRMWARE. Row/col are smk matrix indices
 (stock row - 1).
 """
 
+import re
 import unittest
+from pathlib import Path
 
 from sim import Sim, find_board_firmware, get_descriptor, DESC_DEVICE
 from devices import K530Sim, KeyMatrix, K530_COL_PIN, P5, P7
@@ -113,13 +115,19 @@ class K530Case(unittest.TestCase):
 
 class TestK530Identity(unittest.TestCase):
     def test_banner_names_board(self):
+        """The debug banner names the board and the layout of the image under
+        test (SMK_K530_FIRMWARE may point at any K530 layout)."""
+        layout = re.fullmatch(r"redragon-k530-pro_(.+)_smk\.hex", Path(FIRMWARE).name)
+        self.assertIsNotNone(layout, f"unexpected image name {FIRMWARE}")
         kb = K530Sim(firmware=FIRMWARE)
         try:
+            if "console_task" not in kb.sym:
+                self.skipTest("release image: the banner is debug output (DEBUG=0 has no console)")
             kb.boot()
             text = kb.console_text()
         finally:
             kb.close()
-        self.assertIn("KB redragon-k530-pro / default", text)
+        self.assertIn("KB redragon-k530-pro / %s" % layout.group(1), text)
 
     def test_device_descriptor_ids(self):
         out = SIM.control_in(get_descriptor(DESC_DEVICE))
@@ -232,11 +240,14 @@ class TestK530Isp(unittest.TestCase):
 
 class TestK530Stack(unittest.TestCase):
     def test_stack_headroom(self):
-        """tests/test_stack.py's worst case on the K530 default image: a real key
+        """tests/test_stack.py's worst case on the K530 image: a real key
         press (scan -> report) with the LED subframes running in the tick ISR,
         an LED key that saves the settings (flash erase + program), and the USB
-        GET_DESCRIPTOR ISR nested over the main loop. Peak < capacity."""
+        GET_DESCRIPTOR ISR nested over the main loop. Peak < capacity.
+        An image without the LED keys (layout `minimal`) has no LED subframes
+        and no flash write path, so the LED key step is left out there."""
         kb = K530Sim(firmware=FIRMWARE)
+        led_keys = "indicators_next_effect" in kb.sym
         try:
             kb.boot()
             kb.paint_stack()
@@ -246,6 +257,7 @@ class TestK530Stack(unittest.TestCase):
             kb.matrix.release(*KEY_A)
             kb.scan_for_report()
             # Fn2 + 9: FX_NEXT, then settings_task() writes the flash
+            # (in `minimal` Fn2 + 9 is KC_NO: the same keys, no LED key path)
             kb.matrix.press(*FN2)
             kb.scan_for_report(max_hits=SCAN)
             kb.matrix.press(9, 0)
@@ -262,11 +274,12 @@ class TestK530Stack(unittest.TestCase):
             kb.close()
         self.assertNotIn("Stack overflow", serr)
         self.assertTrue(reps and reps[-1][2] == 0x04, f"the key path must have run: {reps}")
-        self.assertEqual(effect, 1, "Fn2+9 must have run (led_effect 0 -> 1)")
+        if led_keys:
+            self.assertEqual(effect, 1, "Fn2+9 must have run (led_effect 0 -> 1)")
         self.assertIn("EP0 IN", serr, "the deep USB ISR must have run")
         self.assertGreater(peak, 0)
         self.assertLess(peak, cap, f"stack peak {peak} must stay within {cap} bytes")
-        print(f"\n[K530 worst-case stack] deepest reached = {peak}/{cap} bytes")
+        print(f"\n[K530 worst-case stack, {Path(FIRMWARE).name}] deepest reached = {peak}/{cap} bytes")
 
 
 class TestK530Power(K530Case):

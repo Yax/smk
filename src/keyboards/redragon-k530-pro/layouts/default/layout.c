@@ -5,6 +5,20 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+// K530_LED_KEYS: the Fn2 LED keys and their handlers (1, the default). The
+// `minimal` layout includes this file with it set to 0: the same keymap and
+// layer logic, with KC_NO at the LED key positions and no call into the RGB
+// matrix (indicators.c), so nothing can mark the settings dirty or write flash.
+#ifndef K530_LED_KEYS
+#    define K530_LED_KEYS 1
+#endif
+
+#if K530_LED_KEYS
+#    define LED_KEY(kc) kc
+#else
+#    define LED_KEY(kc) KC_NO
+#endif
+
 // clang-format off
 
 // 61-key ANSI. Kcc_r = column cc, smk row r. Positions without a switch are KC_NO.
@@ -88,10 +102,11 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * `-----------------------------------------------------------'
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
      * Sp = animation speed. Unmapped keys send nothing; the modifiers pass.
+     * With K530_LED_KEYS 0 (layout `minimal`) the LED keys are KC_NO too.
      */
     [_FN2] = LAYOUT_61_ANSI(
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   FX_PREV, FX_NEXT, LED_TOG, BRI_DN,  BRI_UP,  KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   SPD_DN,  SPD_UP,  KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(FX_PREV), LED_KEY(FX_NEXT), LED_KEY(LED_TOG), LED_KEY(BRI_DN), LED_KEY(BRI_UP), KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(SPD_DN),  LED_KEY(SPD_UP),  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,            KC_NO,
         _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,                     _______,
         _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
@@ -109,6 +124,7 @@ static bool fn2_used;
 
 static bool win_lock;
 
+#if K530_LED_KEYS
 // RGB matrix (indicators.c). Each one marks the settings dirty: an LED key press
 // is the only thing that writes the settings sector.
 extern void indicators_next_effect();
@@ -118,6 +134,7 @@ extern void indicators_brightness_up();
 extern void indicators_brightness_down();
 extern void indicators_speed_up();
 extern void indicators_speed_down();
+#endif
 
 // The LED keys act on press. They are handled here, not in kb_process_record():
 // the core calls that first, so a key eaten there would never reach the Fn2
@@ -159,6 +176,7 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
         case KC_RGUI:
             return !win_lock;
 
+#if K530_LED_KEYS
         case FX_NEXT:
             if (key_pressed) {
                 indicators_next_effect();
@@ -194,6 +212,7 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
                 indicators_speed_down();
             }
             return false;
+#endif
 
         default:
             return true;

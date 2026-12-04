@@ -569,7 +569,7 @@ if sim.found() and py.found()
     ).stdout().strip().split('\n')
     # Timeouts in seconds, with margin for a slow machine running two modules at
     # once.
-    sim_test_slow = {'test_k530_leds' : 600, 'test_source_breakpoints' : 300}
+    sim_test_slow = {'test_k530_leds' : 600, 'test_k530_minimal' : 300, 'test_source_breakpoints' : 300}
     foreach mod : sim_test_modules
         test(
             mod,
@@ -589,10 +589,10 @@ if sim.found() and py.found()
             suite : 'sim-tests',
             timeout : sim_test_slow.get(mod, 180),
             # test_source_breakpoints runs one long simulation under a 30 s
-            # limit of its own: it runs alone, first; then test_k530_leds, the
-            # longest module, starts before the rest.
+            # limit of its own: it runs alone, first; then the two longest
+            # modules, test_k530_leds and test_k530_minimal, start before the rest.
             is_parallel : mod != 'test_source_breakpoints',
-            priority : {'test_source_breakpoints' : 20, 'test_k530_leds' : 10}.get(mod, 0),
+            priority : {'test_source_breakpoints' : 20, 'test_k530_leds' : 10, 'test_k530_minimal' : 5}.get(mod, 0),
         )
     endforeach
 endif
