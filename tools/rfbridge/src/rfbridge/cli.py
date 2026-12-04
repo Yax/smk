@@ -683,7 +683,7 @@ class Session:
     def cmd_misotest(self, args):
         from . import misotest
 
-        result = misotest.run(self._need_bridge())
+        result = misotest.run(self._need_bridge(), sleep=self.sleep)
         self.open_xfer = b""  # its FRAME/RECV released the lines
         self.say(misotest.format_report(result))
 

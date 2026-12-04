@@ -54,7 +54,7 @@ COMMANDS: list[Command] = [
     ),
     Command(
         "key-report", 0x02,
-        "28 bytes: [mods, 0, k1..k5, flag, nkro bitmap...] (as rf_send_kro_report)",
+        "28 bytes: [mods, k1..k5, flag, 21 × 00] (as rf_send_kro_report; flag 1 on an empty report)",
         "keyboard report (6KRO / NKRO) to the host",
         _smk("rf_send_kro_report"), carries_keys=True,
     ),

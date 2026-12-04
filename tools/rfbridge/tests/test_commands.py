@@ -92,3 +92,12 @@ def test_staged_form_is_flagged():
     assert dangerous_staged(0x0A, b"\x00\x00") is None
     # A dangerous frame hidden inside another command's payload.
     assert dangerous_staged(0x02, bytes(4) + bytes.fromhex("AA030302") + bytes(4)) is not None
+
+
+def test_key_report_hint_matches_rf_send_kro_report():
+    # rf_send_kro_report: payload [mods, k1..k5, flag, 21 x 00] (28 bytes);
+    # no reserved byte after mods, no NKRO bitmap.
+    hint = lookup("key-report").payload_hint
+    assert "[mods, k1..k5, flag, 21 × 00]" in hint
+    assert "28 bytes" in hint
+    assert "nkro" not in hint.lower()
