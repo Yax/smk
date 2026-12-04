@@ -9,7 +9,10 @@ keyboards += {
         'dir' : kb_dir,
         'platform' : 'sh68f90',
         'isp_device' : 'redragon-k530-draconic-pro',  # sinowisp's spec for 258a:0049
+        # startup.c calls startup_early_hook() (early_isp.c) before any data init.
+        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1'],
         'src' : files(
+            'early_isp.c',
             'user_matrix.c',
             'user_init.c',
             'user_sleep.c',

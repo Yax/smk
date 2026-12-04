@@ -494,9 +494,86 @@ class K530Sim(Air60Sim):
             self.matrix.p7_idle &= ~(1 << K530_CABLE_BIT)
         self.set_pin(P7, self.matrix.p7_idle)
 
+    # Stock bootloader ISP entry (redragon re/NOTES.md "ISP entry contract").
+    # Not part of the smk image: a breakpoint there catches the jump.
+    ISP_ENTRY = 0xFF00
+
+    def power_on(self, pressed=(), release_after=None, press_after=None,
+                 stage_sfr=None, stop_at_return=False, max_reads=64):
+        """Reset and run the power-on ISP check with `pressed` (col, row) keys
+        held. Every stop at early_isp_read_rows drives the row pins from the
+        test-side matrix. `release_after=n`: the keys let go after n samples;
+        `press_after=n`: they go down only after n samples. `stage_sfr`
+        ({addr: value}) is written after the reset, before the first
+        instruction runs (e.g. the CLKCON the stock bootloader hands over).
+        `stop_at_return`: stop right after startup_early_hook() returns
+        (before crt0's data init) instead of at main.
+
+        Returns "isp" (stopped at ISP_ENTRY), "app" (stopped at main) or
+        "returned" (stop_at_return) and leaves the session stopped there.
+        Sets `early_reads` (the number of row samples) and `first_stop`,
+        `first_sp`, `first_stack` (PC, SP and the stack bytes above the
+        stack base at the first stop after reset)."""
+        # Fail, never skip: a K530 image without the escape must not pass.
+        missing = [n for n in ("early_isp_read_rows", "main") if n not in self.sym]
+        if missing:
+            raise AssertionError("firmware has no %s: power-on ISP escape missing" % ", ".join(missing))
+        rr, app = self.sym["early_isp_read_rows"], self.sym["main"]
+        if stop_at_return:
+            # startup.c: `lcall _startup_early_hook` is the first instruction
+            # of __sdcc_external_startup, so the hook returns to +3.
+            app = self.sym["__sdcc_external_startup"] + 3
+        self.cmd("delete")
+        self.matrix.clear()
+        if press_after is None:
+            for k in pressed:
+                self.matrix.press(*k)
+        self.cmd("reset")
+        self.matrix.inject(self)              # no column is driven yet: rows idle
+        for addr, val in (stage_sfr or {}).items():
+            self.set_sfr(addr, val)
+        for addr in (rr, self.ISP_ENTRY, app):
+            self.brk(addr)
+        self.early_reads = 0
+        self.first_stop = self.first_sp = self.first_stack = None
+        try:
+            for _ in range(max_reads):
+                pc = self.stopped_at(self.run())
+                if self.first_stop is None:
+                    self.first_stop, self.first_sp = pc, self.get_sfr(0x81)
+                    depth = self.first_sp - self.stack_base
+                    self.first_stack = self.get_iram(self.stack_base + 1, depth) if depth > 0 else []
+                if pc == self.ISP_ENTRY:
+                    return "isp"
+                if pc == app:
+                    return "returned" if stop_at_return else "app"
+                if pc != rr:
+                    raise AssertionError("power-on stopped at %r, not at a known breakpoint" % pc)
+                n = self.early_reads
+                if press_after is not None and n == press_after:
+                    for k in pressed:
+                        self.matrix.press(*k)
+                if release_after is not None and n == release_after:
+                    self.matrix.clear()
+                self.early_reads += 1
+                self.matrix.inject(self)
+            raise AssertionError("no ISP jump or app start after %d row reads" % max_reads)
+        finally:
+            self.cmd("delete")
+
     def run_main_loops(self, n):
         """Run until the main loop has reached kb_update_switches() n times."""
         self.brk(self._a("kb_update_switches"))
         for _ in range(n):
             self.run()
         self.cmd("delete")
+
+
+def power_on(pressed=(), release_after=None, firmware=None, sess=None, **kw):
+    """Power the K530 on with `pressed` keys held; see K530Sim.power_on.
+    Returns ("isp" | "app", sess). Pass `sess` to reuse one simulator across
+    calls (each call resets it); otherwise a new K530Sim is opened on
+    `firmware` (default: the built default layout) and the caller closes it."""
+    if sess is None:
+        sess = K530Sim(firmware=firmware)
+    return sess.power_on(pressed, release_after=release_after, **kw), sess

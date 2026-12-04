@@ -1,10 +1,21 @@
 #include <stdint.h>
 
+#ifdef STARTUP_EARLY_HOOK
+// Board code that must run before anything else (e.g. a power-on ISP escape).
+// Called by the first instruction below, and crt0 calls this function right after
+// its `mov sp`, so the hook runs before the XINIT copy and the RAM clear: it may
+// use only SFRs, registers and the stack.
+void startup_early_hook(void);
+#endif
+
 // SDCC's genXINIT copies XINIT with paged MOVX, but P2 is a GPIO port here, so initialized __xdata needs this DPTR redo.
 uint8_t __sdcc_external_startup(void) __naked
 {
     // clang-format off
     __asm
+#ifdef STARTUP_EARLY_HOOK
+        lcall   _startup_early_hook             ; first instruction: see above
+#endif
         mov     r1, #l_XINIT                    ; 16-bit byte count, low
         mov     a,  r1
         orl     a,  #(l_XINIT >> 8)
