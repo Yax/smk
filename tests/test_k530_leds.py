@@ -25,7 +25,7 @@ import re
 import unittest
 from pathlib import Path
 
-from sim import Sim, find_board_firmware, read_intel_hex
+from sim import Sim, find_board_firmware, load_symbols, read_intel_hex
 from devices import K530Sim, P5, P7, power_on
 
 LEDWALK = find_board_firmware("redragon-k530-pro", "ledwalk")
@@ -92,11 +92,12 @@ PWM_BANK2_CON = (0xFF8C, 6)
 
 
 # --- helpers shared with the RGB matrix tests -------------------------------
-# uCsim answers a lone command only every 100 ms once it has run for 2 s (see
-# UcsimSession.batch). So the helpers let uCsim do the work at each stop with
-# breakpoint `commands` that end in `go`, and stop it once, with a hit count;
-# the stopping breakpoint's `commands delete` clears every breakpoint without
-# another round trip.
+# The helpers let uCsim do the work at each stop with breakpoint `commands`
+# that end in `go`, and stop it once, with a hit count; the stopping
+# breakpoint's `commands delete` clears every breakpoint without another round
+# trip. The flake's patched uCsim answers every console command at once, so
+# this is now only fewer round trips; an unpatched uCsim (which polls its
+# console every 100 ms after its first 2 s) still runs these tests, slower.
 class Regs:
     """SFR and PWM XDATA registers at one stop ({address: byte}; the SFR
     range 0x80-0xFF and the XDATA range 0xFF80-0xFFFF do not overlap)."""
@@ -247,6 +248,17 @@ def main_loops(kb, n):
         raise AssertionError("main loop did not come round (stopped at %r)" % (kb.stopped_at(out),))
 
 
+def repaint(kb):
+    """Run until the effect has repainted the whole frame with the current
+    settings: indicators_update_step() re-arms the repaint once every 70
+    subframes, and the next main loop paints."""
+    a = kb._a("indicators_update_step")
+    out = kb.batch(["delete", "break 0x%x 80" % a, "commands delete", "run"])[-1]
+    if kb.stopped_at(out) != a:
+        raise AssertionError("LED subframes did not run (stopped at %r)" % (kb.stopped_at(out),))
+    main_loops(kb, 2)
+
+
 def setUpModule():
     if LEDWALK is None:
         raise unittest.SkipTest("no redragon-k530-pro ledwalk firmware .hex "
@@ -382,6 +394,12 @@ class TestLedWalk(unittest.TestCase):
         tap(self.kb, KEY_2)
         self.assertEqual(self.walk(self.kb)[1::2], (1, 1), "another colour key switches the colour")
 
+    def test_settings_never_marked_dirty(self):
+        """The walk image never writes flash: no code refers to
+        settings_mark_dirty() (same check as test_k530_minimal.py)."""
+        self.assertEqual(code_refs_to(LEDWALK, "settings_mark_dirty"), [],
+                         "ledwalk code refers to settings_mark_dirty()")
+
     def test_early_isp_still_works(self):
         result, sess = power_on([ESC], firmware=LEDWALK)
         try:
@@ -441,6 +459,18 @@ def flash_log(kb):
     commits = [a for a in range(lo, hi) if [code.get(a + i) for i in range(3)] == [0x75, IB_CON5, 0x06]]
     assert len(commits) == 1, "ssp_run commit not found: %r" % commits
     return ["break 0x%x" % (commits[0] + 3), "commands dump sfr 0x%x 0x%x;go" % (IB_CON1, IB_OFFSET)]
+
+
+def code_refs_to(firmware, name):
+    """Addresses in the image where code calls, jumps to or takes the address
+    of the code symbol `name`: LCALL / LJMP / MOV DPTR,#addr. (SDCC emits
+    ACALL/AJMP only with --acall-ajmp, which smk does not use.) An image in
+    which nothing refers to settings_mark_dirty() can never save the settings,
+    so it never writes flash (settings_task() writes only a dirty record)."""
+    addr = load_symbols(Path(firmware).with_suffix(".map"))[name]
+    mem = read_intel_hex(firmware)
+    hi, lo = addr >> 8, addr & 0xFF
+    return [hex(a) for a in mem if mem[a] in (0x12, 0x02, 0x90) and mem.get(a + 1) == hi and mem.get(a + 2) == lo]
 
 
 def flash_ops(out):
@@ -574,11 +604,50 @@ class TestRgb(unittest.TestCase):
             self.assertEqual(regs.pwm_pins_on(), LED_PWM, f"stop {i}: PWM pin outputs")
             self.assertEqual(regs.bank2_cons(), [0] * 6, f"stop {i}: bank 2 must stay off")
 
-    def test_identity_map(self):
+    def test_solid_full_duty_on_every_column(self):
         # FX_SOLID at brightness 255: every column of every lit subframe at 255
         self.set_settings(effect=FX_SOLID)
+        repaint(self.kb)
         for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 15)):
             self.assertEqual(set(regs.column_duties().values()), {255}, f"stop {i}")
+
+    def test_led_map(self):
+        """Framebuffer position (LED row r, plane p, column c) -> the DUTY2
+        register of column c (DUTY2 table above, from kbdef.h/sh68f90.h) while
+        the sink of (row r, plane p) (SINKS table) is the one high. Every
+        position gets a different value, so a swapped column, row or plane
+        fails. indicators_render() is made a RET for the test so the effect
+        does not repaint the staged frame."""
+        kb = self.kb
+        try:
+            fb = kb._xdata_static("indicators", "led_fb")
+        except KeyError:
+            self.skipTest("release image: the .map has no static symbols (led_fb); the debug run covers the map")
+        value = lambda r, p, c: 1 + r * 3 * COLS + p * COLS + c       # 1..210, all different
+        self.set_settings(effect=FX_SOLID)
+        render = kb._a("indicators_render")
+        first = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (render, render)))[render]
+        kb.cmd("set mem rom 0x%x 0x22" % render)                      # RET: no repaint
+        try:
+            main_loops(kb, 1)       # out of any repaint the last stop interrupted
+            kb.batch(["set mem xram 0x%x " % (fb + (r * 3 + p) * COLS)
+                      + " ".join("0x%02x" % value(r, p, c) for c in range(COLS))
+                      for r in range(WALK_ROWS - 1) for p in range(COLOURS)])
+            seen = set()
+            for i, regs in enumerate(snapshots_after(kb, "led_enable_sink", 30)):
+                on = regs.sinks_high()
+                self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
+                (walk_row, plane), = on
+                r = walk_row - 1
+                seen.add((r, plane))
+                want = {c: value(r, plane, c) for c in range(COLS)}
+                self.assertEqual(regs.column_duties(), want, f"stop {i}: LED row {r}, plane {plane}")
+            self.assertEqual(seen, {(r, p) for r in range(WALK_ROWS - 1) for p in range(COLOURS)},
+                             "every LED row and plane must be shown")
+        finally:
+            kb.cmd("set mem rom 0x%x 0x%02x" % (render, first))
+            self.set_settings()
+            repaint(kb)             # paint over the staged frame before the next test
 
     # --- Fn2 LED keys ----------------------------------------------------
     def test_fn2_9_changes_effect(self):

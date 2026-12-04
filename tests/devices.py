@@ -20,7 +20,6 @@ import re
 import select
 import socket
 import subprocess
-import threading
 import time
 
 from sim import find_board_firmware, find_firmware, find_sim, load_symbols
@@ -73,7 +72,6 @@ class UcsimSession:
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE)
             self.serr = []
-            self._serr_lock = threading.Lock()
             self._serr_fd = self.proc.stderr.fileno()
             os.set_blocking(self._serr_fd, False)
 
@@ -126,8 +124,7 @@ class UcsimSession:
             if not data:                     # EOF: the simulator has exited
                 self._serr_fd = None
                 return
-            with self._serr_lock:
-                self.serr.append(data.decode("latin1"))
+            self.serr.append(data.decode("latin1"))
 
     def _recv_reply(self, prompts):
         """Read the socket until `prompts` NUL prompts have come; drain stderr
@@ -173,12 +170,14 @@ class UcsimSession:
 
     def batch(self, cmds):
         """Send several commands in one write and return their replies (as
-        cmd() does). uCsim sleeps 100 ms between console polls once it has
-        been up for 2 s (core/utils.src/app.cc run_nogo -> loop_delay), so
-        every separate command then costs up to 100 ms; commands already
-        waiting in its input are run back to back. A `run` must be the last
-        command: uCsim reads console input while it simulates, so a command
-        sent after it would run in the middle of the simulation."""
+        cmd() does). The flake's patched uCsim answers every command at once,
+        so a batch only saves round trips. (An unpatched uCsim sleeps 100 ms
+        between console polls once it has been up for 2 s, core/utils.src/
+        app.cc run_nogo -> loop_delay: there a batch is much faster than
+        separate commands, and the tests still pass, only slower.) A `run`
+        must be the last command: uCsim reads console input while it
+        simulates, so a command sent after it would run in the middle of the
+        simulation."""
         if not cmds:
             return []
         self.sock.sendall("".join(c + "\n" for c in cmds).encode())
@@ -207,14 +206,12 @@ class UcsimSession:
     def stderr_text(self):
         """The simulator's stderr so far: complete up to the last reply."""
         self._read_stderr()
-        with self._serr_lock:
-            return "".join(self.serr)
+        return "".join(self.serr)
 
     def clear_log(self):
         """Forget the SIE log read so far (a session shared by several tests
         clears it before each one, so ep1_reports() starts empty)."""
-        with self._serr_lock:
-            self.serr.clear()
+        self.serr.clear()
 
     def close(self):
         try:
@@ -241,8 +238,7 @@ class UcsimSession:
                 rest = self.proc.stderr.read()   # the simulator has exited: read to EOF
             except Exception:
                 rest = b""
-            with self._serr_lock:
-                self.serr.append((rest or b"").decode("latin1"))
+            self.serr.append((rest or b"").decode("latin1"))
             self._serr_fd = None
         try:
             self.proc.stderr.close()
@@ -578,10 +574,10 @@ class K530Sim(Air60Sim):
         (see Air60Sim.boot). One batch: the breakpoint deletes itself (and any
         left from before) when it stops."""
         out = self.batch(["delete", "reset",
-                    "set mem rom 0x%x 0x22" % self._a("delay_us"),    # RET
-                    "set mem rom 0x%x 0x22" % self._a("delay_ms"),    # RET
-                    "break 0x%x" % self._a("kb_update_switches"), "commands delete",
-                    "run"])[-1]
+                          "set mem rom 0x%x 0x22" % self._a("delay_us"),    # RET
+                          "set mem rom 0x%x 0x22" % self._a("delay_ms"),    # RET
+                          "break 0x%x" % self._a("kb_update_switches"), "commands delete",
+                          "run"])[-1]
         if self.stopped_at(out) != self._a("kb_update_switches"):
             raise AssertionError("boot did not reach the main loop (stopped at %r)" % (self.stopped_at(out),))
 
@@ -670,9 +666,9 @@ class K530Sim(Air60Sim):
         scan ends. `before`: extra breakpoint commands for the run. Returns the
         run's output.
 
-        uCsim answers a lone command only every 100 ms once it has been up for
-        2 s (see UcsimSession.batch), so this does the whole run in one batch
-        instead of one round trip per row read (scan_for_report). uCsim keeps
+        The whole run is one batch instead of one round trip per row read
+        (scan_for_report): fewer round trips, and much faster on an unpatched
+        uCsim (see UcsimSession.batch). uCsim keeps
         one breakpoint per address, so a single never-true condition on
         user_matrix_col_select computes the row levels of the selected column
         (its argument, in DPL) and writes them to the pin staging cells;

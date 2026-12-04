@@ -61,8 +61,9 @@ class K530Case(unittest.TestCase):
     rows with the strict KeyMatrix model (scan_for_report): a row reads low
     only while the firmware really drives the key's column pin as an output
     with its latch low, so a wrong or undriven column pin fails the tests.
-    That is one console round trip per row read; it is fast on the flake's
-    patched uCsim and only slow (never wrong) on an unpatched one."""
+    That is one console round trip per row read; the flake's patched uCsim
+    answers each at once. An unpatched uCsim polls its console only every
+    100 ms after its first 2 s: the tests still pass there, only slower."""
 
     @classmethod
     def setUpClass(cls):
