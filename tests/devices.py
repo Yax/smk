@@ -615,6 +615,42 @@ class K530Sim(Air60Sim):
         finally:
             self.cmd("delete")
 
+    DPL = 0x82   # SDCC passes a function's first uint8_t argument in DPL
+
+    def drive(self, scans=3, before=()):
+        """Run `scans` full key scans with the keys in self.matrix.pressed held:
+        uCsim pulls a pressed key's row low whenever the firmware selects its
+        column. The main loop handles a scan's changes long before the next
+        scan ends. `before`: extra breakpoint commands for the run. Returns the
+        run's output.
+
+        uCsim answers a lone command only every 100 ms once it has been up for
+        2 s (see UcsimSession.batch), so this does the whole run in one batch
+        instead of one round trip per row read (scan_for_report). uCsim keeps
+        one breakpoint per address, so a single never-true condition on
+        user_matrix_col_select computes the row levels of the selected column
+        (its argument, in DPL) and writes them to the pin staging cells;
+        user_matrix_col_deselect writes the idle levels back."""
+        idle7, idle5 = self.matrix.levels(None)
+        e7, e5 = "%d" % idle7, "%d" % idle5
+        for col in sorted({c for c, _ in self.matrix.pressed}):
+            p7, p5 = self.matrix.levels(col)
+            e7 += "-(sfr[0x%x]==%d)*%d" % (self.DPL, col, idle7 - p7)
+            e5 += "-(sfr[0x%x]==%d)*%d" % (self.DPL, col, idle5 - p5)
+        stage = lambda v7, v5: '"(xram[0x%x]=%s)*0+(xram[0x%x]=%s)*0"' % (
+            self.PIN_STAGE[P7], v7, self.PIN_STAGE[P5], v5)
+        post = self._a("user_matrix_scan_post")
+        out = self.batch(["delete"] + list(before) + [
+            "set mem xram 0x%x 0x%02x" % (self.PIN_STAGE[P7], idle7),
+            "set mem xram 0x%x 0x%02x" % (self.PIN_STAGE[P5], idle5),
+            "break 0x%x 1 if %s" % (self._a("user_matrix_col_select"), stage(e7, e5)),
+            "break 0x%x 1 if %s" % (self._a("user_matrix_col_deselect"), stage(idle7, idle5)),
+            "break 0x%x %d" % (post, scans), "run"])[-1]
+        self.cmd("delete")
+        if self.stopped_at(out) != post:
+            raise AssertionError("stopped at %r, not after a key scan" % (self.stopped_at(out),))
+        return out
+
     def run_main_loops(self, n):
         """Run until the main loop has reached kb_update_switches() n times."""
         self.brk(self._a("kb_update_switches"))

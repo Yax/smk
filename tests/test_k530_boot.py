@@ -75,6 +75,29 @@ class K530Case(unittest.TestCase):
             reports = self.kb.scan_for_report(max_hits=SCAN)
         return reports
 
+    # Batched versions of press() and scan(): the whole run of scans goes to
+    # uCsim in one batch (K530Sim.drive) instead of one console round trip per
+    # row read, which costs up to 100 ms once a session is older than 2 s.
+    # SCAN row reads = 3 full scans.
+    def press_b(self, *keys):
+        for k in keys:
+            self.kb.matrix.press(*k)
+        self.kb.drive(scans=3)
+        return self.kb.ep1_reports()
+
+    def scan_b(self, *, press=(), release=()):
+        """As scan(): change the matrix, run 3 full scans, and 3 more if a
+        report came out; returns all EP1 reports so far."""
+        for k in press:
+            self.kb.matrix.press(*k)
+        for k in release:
+            self.kb.matrix.release(*k)
+        before = len(self.kb.ep1_reports())
+        self.kb.drive(scans=3)
+        if len(self.kb.ep1_reports()) > before:    # a report came out: finish the scans
+            self.kb.drive(scans=3)
+        return self.kb.ep1_reports()
+
     def p7_latch(self):
         return self.kb.get_sfr(P7)
 
@@ -146,25 +169,25 @@ class TestK530Fn1(K530Case):
         self.assertEqual(self.p7cr() & 0x80, 0x80, "P7.7 must be an output")
         self.assertEqual(self.p7_latch() & 0x80, 0x80, "Win-lock LED off at boot")
 
-        self.scan(press=[FN1])
-        self.scan(press=[LGUI])
+        self.scan_b(press=[FN1])
+        self.scan_b(press=[LGUI])
         self.assertEqual(self.p7_latch() & 0x80, 0, "Win-lock on drives P7.7 low")
-        self.scan(release=[LGUI, FN1])
+        self.scan_b(release=[LGUI, FN1])
 
         before = len(self.kb.ep1_reports())
-        reports = self.scan(press=[LGUI])
+        reports = self.scan_b(press=[LGUI])
         self.assertEqual([r for r in reports[before:] if r[0] & 0x08], [],
                          "LGui must be blocked while Win-lock is on")
-        report = self.press(KEY_A)[-1]
+        report = self.press_b(KEY_A)[-1]
         self.assertEqual((report[0], report[2]), (0x00, 0x04))
         self.assertEqual(self.p7_latch() & 0x80, 0)
-        self.scan(release=[LGUI, KEY_A])
+        self.scan_b(release=[LGUI, KEY_A])
 
-        self.scan(press=[FN1])
-        self.scan(press=[LGUI])
+        self.scan_b(press=[FN1])
+        self.scan_b(press=[LGUI])
         self.assertEqual(self.p7_latch() & 0x80, 0x80, "second toggle turns Win-lock off")
-        self.scan(release=[LGUI, FN1])
-        self.assertEqual(self.press(LGUI)[-1][0], 0x08)
+        self.scan_b(release=[LGUI, FN1])
+        self.assertEqual(self.press_b(LGUI)[-1][0], 0x08)
         self.assertEqual(self.p7cr() & 0x80, 0x80, "P7.7 stays an output")
 
 

@@ -214,33 +214,10 @@ def snapshots_after_stale_sinks(kb, n):
 
 
 def drive(kb, scans=3, before=()):
-    """Run `scans` full key scans with the keys in kb.matrix.pressed held: uCsim
-    pulls a pressed key's row low whenever the firmware selects its column. The
-    main loop handles a scan's changes long before the next scan ends.
-    `before`: extra breakpoint commands for the run. Returns the run's output.
-
-    uCsim keeps one breakpoint per address, so a single never-true condition on
-    user_matrix_col_select computes the row levels of the selected column (its
-    argument, in DPL) and writes them to the pin staging cells;
-    user_matrix_col_deselect writes the idle levels back."""
-    idle7, idle5 = kb.matrix.levels(None)
-    e7, e5 = "%d" % idle7, "%d" % idle5
-    for col in sorted({c for c, _ in kb.matrix.pressed}):
-        p7, p5 = kb.matrix.levels(col)
-        e7 += "-(sfr[0x%x]==%d)*%d" % (DPL, col, idle7 - p7)
-        e5 += "-(sfr[0x%x]==%d)*%d" % (DPL, col, idle5 - p5)
-    stage = lambda v7, v5: '"(xram[0x%x]=%s)*0+(xram[0x%x]=%s)*0"' % (kb.PIN_STAGE[P7], v7, kb.PIN_STAGE[P5], v5)
-    post = kb._a("user_matrix_scan_post")
-    out = kb.batch(["delete"] + list(before) + [
-        "set mem xram 0x%x 0x%02x" % (kb.PIN_STAGE[P7], idle7),
-        "set mem xram 0x%x 0x%02x" % (kb.PIN_STAGE[P5], idle5),
-        "break 0x%x 1 if %s" % (kb._a("user_matrix_col_select"), stage(e7, e5)),
-        "break 0x%x 1 if %s" % (kb._a("user_matrix_col_deselect"), stage(idle7, idle5)),
-        "break 0x%x %d" % (post, scans), "run"])[-1]
-    kb.cmd("delete")
-    if kb.stopped_at(out) != post:
-        raise AssertionError("stopped at %r, not after a key scan" % (kb.stopped_at(out),))
-    return out
+    """Run `scans` full key scans with the keys in kb.matrix.pressed held
+    (K530Sim.drive: one batch, no round trip per row read). Returns the run's
+    output."""
+    return kb.drive(scans, before)
 
 
 def press(kb, *keys):
