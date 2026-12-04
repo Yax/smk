@@ -13,7 +13,7 @@ from rfbridge.protocol import Op, RESP_ID, REQ_ID, Status
 
 def _hid(
     root: Path,
-    hidraw: str,
+    hidraw: str | None,
     bus: int,
     vid: int,
     pid: int,
@@ -21,14 +21,20 @@ def _hid(
     iface: int | None = None,
     events: tuple[str, ...] = (),
     inst: int = 1,
+    phys: str = "1-2",
 ) -> None:
-    """Build one hidraw entry the way the kernel lays it out.
+    """Build one HID device the way the kernel lays it out.
 
-    class/hidraw/hidrawN/device -> devices/.../<intf>/BBBB:VVVV:PPPP.NNNN
-    The USB interface dir (the HID dir's parent) holds bInterfaceNumber.
-    Event nodes: device/input/inputK/eventM.
+    USB:   devices/usb1/<phys>/<phys>:1.<iface>/BBBB:VVVV:PPPP.NNNN
+           (the interface dir holds bInterfaceNumber; <phys> is the USB device)
+    other: devices/bt/<phys>/BBBB:VVVV:PPPP.NNNN
+    class/hidraw/hidrawN/device -> the HID dir (no hidraw entry if None).
+    Event nodes: <HID dir>/input/inputK/eventM.
     """
-    parent = root / "devices" / f"parent-{hidraw}"
+    if iface is not None:
+        parent = root / "devices" / "usb1" / phys / f"{phys}:1.{iface}"
+    else:
+        parent = root / "devices" / "bt" / phys
     hid_dir = parent / f"{bus:04X}:{vid:04X}:{pid:04X}.{inst:04X}"
     hid_dir.mkdir(parents=True)
     (hid_dir / "uevent").write_text(
@@ -40,7 +46,9 @@ def _hid(
     if iface is not None:
         (parent / "bInterfaceNumber").write_text(f"{iface:02x}\n")
     for i, ev in enumerate(events):
-        (hid_dir / "input" / f"input{20 + i}" / ev).mkdir(parents=True)
+        (hid_dir / "input" / f"input{20 + inst * 4 + i}" / ev).mkdir(parents=True)
+    if hidraw is None:
+        return
     cls = root / "class" / "hidraw" / hidraw
     cls.mkdir(parents=True)
     os.symlink(os.path.relpath(hid_dir, cls), cls / "device")
@@ -50,7 +58,8 @@ def _hid(
 def sysfs(tmp_path):
     _hid(tmp_path, "hidraw10", 3, 0x258A, 0x0049, "SINO WEALTH K530 Pro SMK", 1, inst=6)
     _hid(tmp_path, "hidraw2", 3, 0x258A, 0x0049, "SINO WEALTH K530 Pro SMK", 0, ("event3",), inst=5)
-    _hid(tmp_path, "hidraw3", 5, 0x258A, 0x0049, "K530 Pro BT", None, ("event7", "event12"), inst=7)
+    _hid(tmp_path, "hidraw3", 5, 0x258A, 0x0049, "K530 Pro BT", None, ("event7", "event12"), inst=7,
+         phys="hci0:256")
     return tmp_path
 
 
@@ -68,6 +77,28 @@ def test_scan_parses_uevent_and_iface(sysfs):
     assert usb1.iface == 1 and usb1.event_nodes == []
     assert (bt.bus, bt.iface) == (5, None)
     assert bt.event_nodes == ["/dev/input/event7", "/dev/input/event12"]
+    # every interface of the same USB device: iface 1 has no event node itself
+    assert usb1.grab_nodes == ["/dev/input/event3"]
+    assert usb0.grab_nodes == ["/dev/input/event3"]
+    assert bt.grab_nodes == bt.event_nodes
+
+
+def test_grab_nodes_stay_on_one_physical_device(sysfs):
+    # another USB device and another BT device are not siblings
+    _hid(sysfs, "hidraw4", 3, 0x258A, 0x0049, "SINO WEALTH K530 Pro SMK", 0, ("event30",), inst=11, phys="1-9")
+    _hid(sysfs, "hidraw5", 5, 0x046D, 0xB023, "MX Keys", None, ("event9",), inst=8, phys="hci0:512")
+    by_path = {n.path: n for n in _scan(sysfs)}
+    assert by_path["/dev/hidraw10"].grab_nodes == ["/dev/input/event3"]
+    assert by_path["/dev/hidraw3"].grab_nodes == ["/dev/input/event7", "/dev/input/event12"]
+    assert by_path["/dev/hidraw5"].grab_nodes == ["/dev/input/event9"]
+
+
+def test_grab_nodes_include_sibling_without_hidraw(sysfs):
+    # a sibling HID interface has no hidraw entry (any driver): still grabbed
+    _hid(sysfs, None, 3, 0x258A, 0x1007, "Dongle", 0, ("event13",), inst=9, phys="1-3")
+    _hid(sysfs, "hidraw6", 3, 0x258A, 0x1007, "Dongle", 2, (), inst=10, phys="1-3")
+    node = {n.path: n for n in _scan(sysfs)}["/dev/hidraw6"]
+    assert node.event_nodes == [] and node.grab_nodes == ["/dev/input/event13"]
 
 
 def test_scan_skips_entry_without_uevent(sysfs):
@@ -96,7 +127,7 @@ def test_find_bridge_needs_smk_name(sysfs):
 
 
 def test_bt_ambiguous_requires_explicit_path(sysfs):
-    _hid(sysfs, "hidraw4", 5, 0x046D, 0xB023, "MX Keys", None, ("event9",), inst=8)
+    _hid(sysfs, "hidraw4", 5, 0x046D, 0xB023, "MX Keys", None, ("event9",), inst=8, phys="hci0:512")
     nodes = _scan(sysfs)
     with pytest.raises(d.Ambiguous) as e:
         d.find_bt(nodes)
@@ -112,8 +143,8 @@ def test_find_bt_none(sysfs):
 
 
 def test_find_dongle(sysfs):
-    _hid(sysfs, "hidraw5", 3, 0x258A, 0x1007, "Dongle", 0, ("event13",), inst=9)
-    _hid(sysfs, "hidraw6", 3, 0x258A, 0x1007, "Dongle", 1, (), inst=10)
+    _hid(sysfs, "hidraw5", 3, 0x258A, 0x1007, "Dongle", 0, ("event13",), inst=9, phys="1-3")
+    _hid(sysfs, "hidraw6", 3, 0x258A, 0x1007, "Dongle", 1, (), inst=10, phys="1-3")
     nodes = _scan(sysfs)
     with pytest.raises(d.Ambiguous) as e:
         d.find_dongle(nodes, "258a:1007")
@@ -236,6 +267,28 @@ def test_transact_times_out_on_stale_seq():
     assert fake.time >= 0.1
     msg = str(e.value)
     assert "seq 6" in msg and "seq 5" in msg and "BUSY" in msg
+
+
+def test_transact_rejects_stale_seq_with_ok_status():
+    # A finished (OK) response to an older request is not ours either.
+    fake = FakeHid(initial=(5, Status.OK, Op.PING))
+    b = _bridge(fake)
+    with pytest.raises(d.Timeout):
+        b.transact(Op.PING, timeout=0.1)
+    assert len(fake.sets) == 1
+
+
+def test_transact_skips_stale_ok_then_returns_own():
+    fake = FakeHid(initial=(5, Status.OK, Op.PINS))
+    b = _bridge(fake)
+    fake.responses = [
+        (5, Status.OK, Op.PINS, b"\xaa\xbb"),
+        (5, Status.OK, Op.PINS, b"\xaa\xbb"),
+        lambda f: (f.sets[-1][1], Status.OK, Op.PING, b"\x01\x20rfb"),
+    ]
+    r = b.transact(Op.PING, timeout=1.0)
+    assert (r.seq, r.op, r.data) == (6, Op.PING, b"\x01\x20rfb")
+    assert fake.gets == 1 + 3  # open + 3 polls
 
 
 def test_transact_returns_error_status():
@@ -399,6 +452,32 @@ def test_grab_failure_raises():
     assert "/dev/input/event12" in str(e.value) and "--no-grab" in str(e.value)
     assert ("/dev/input/event7", 0) in fake.grabs  # the first grab is undone
     assert len(fake.closed) == 3
+
+
+def test_listener_grabs_sibling_interface(sysfs):
+    # vendor iface 1 of a dongle has no event node; its keys arrive through
+    # the boot-keyboard iface 0, whose event node must be grabbed
+    _hid(sysfs, "hidraw5", 3, 0x258A, 0x1007, "Dongle", 0, ("event13",), inst=9, phys="1-3")
+    _hid(sysfs, "hidraw6", 3, 0x258A, 0x1007, "Dongle", 1, (), inst=10, phys="1-3")
+    node = {n.path: n for n in _scan(sysfs)}["/dev/hidraw6"]
+    fake = FakeInput()
+    lst = _listener(fake)
+    lst.open(node)
+    assert lst.grabbed
+    assert fake.grabs == [("/dev/input/event13", 1)]
+    lst.close()
+    assert fake.grabs[-1] == ("/dev/input/event13", 0)
+
+
+def test_listener_no_event_nodes_is_not_grabbed(sysfs):
+    _hid(sysfs, "hidraw6", 3, 0x258A, 0x1007, "Dongle", 1, (), inst=10, phys="1-3")
+    node = {n.path: n for n in _scan(sysfs)}["/dev/hidraw6"]
+    assert node.grab_nodes == []
+    fake = FakeInput()
+    lst = _listener(fake)
+    lst.open(node)
+    assert not lst.grabbed and fake.grabs == []
+    lst.close()
 
 
 def test_listener_without_grab_opens_no_event_nodes():

@@ -138,6 +138,10 @@ class HidNode:
     name: str
     iface: int | None
     event_nodes: list[str] = field(default_factory=list)
+    # Event nodes of every HID sibling on the same physical device (this
+    # node's own included): what a Listener must grab so that no key report
+    # reaches the desktop, e.g. through a dongle's boot-keyboard interface.
+    grab_nodes: list[str] = field(default_factory=list)
 
     def describe(self) -> str:
         iface = "-" if self.iface is None else str(self.iface)
@@ -158,6 +162,38 @@ def _read_uevent(path: str) -> dict[str, str]:
             key, sep, value = line.rstrip("\n").partition("=")
             if sep:
                 out[key] = value
+    return out
+
+
+_HID_DIR = re.compile(r"^[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}$")
+
+
+def _events(hid_dir: str) -> list[str]:
+    """eventM names under <HID dir>/input/input*/."""
+    return [os.path.basename(p) for p in glob.glob(os.path.join(hid_dir, "input", "input*", "event*"))]
+
+
+def _sibling_events(hid_dir: str, usb: bool) -> list[str]:
+    """eventM names of every HID device on the same physical device.
+
+    USB: every HID dir under every interface of the USB device
+    (<usbdev>/<usbdev>:1.N/<HID dir>). Other buses (BT hidp, I2C, uhid):
+    every HID dir under the same parent with the same bus:vid:pid, so that a
+    shared parent such as uhid never pulls in another device.
+    """
+    if usb:
+        dirs = glob.glob(os.path.join(os.path.dirname(os.path.dirname(hid_dir)), "*", "*"))
+    else:
+        dirs = glob.glob(os.path.join(os.path.dirname(hid_dir), "*"))
+    own_id = os.path.basename(hid_dir).split(".")[0].upper()
+    out = []
+    for d in dirs:
+        base = os.path.basename(d)
+        if not _HID_DIR.match(base):
+            continue
+        if not usb and base.split(".")[0].upper() != own_id:
+            continue
+        out += _events(d)
     return out
 
 
@@ -182,10 +218,10 @@ def scan(sysfs_root: str = "/sys/class/hidraw", dev_root: str = "/dev") -> list[
                 iface = int(f.read().strip(), 16)
         except (OSError, ValueError):
             pass  # not USB (Bluetooth, I2C, ...)
-        events = sorted(
-            (os.path.basename(p) for p in glob.glob(os.path.join(dev, "input", "input*", "event*"))),
-            key=_natural_key,
-        )
+        events = sorted(_events(dev), key=_natural_key)
+        hid_dir = os.path.realpath(dev)
+        siblings = sorted(set(_sibling_events(hid_dir, iface is not None)) | set(events),
+                          key=_natural_key)
         nodes.append(
             HidNode(
                 path=os.path.join(dev_root, entry),
@@ -195,6 +231,7 @@ def scan(sysfs_root: str = "/sys/class/hidraw", dev_root: str = "/dev") -> list[
                 name=ue.get("HID_NAME", ""),
                 iface=iface,
                 event_nodes=[os.path.join(dev_root, "input", e) for e in events],
+                grab_nodes=[os.path.join(dev_root, "input", e) for e in siblings],
             )
         )
     return nodes
@@ -397,8 +434,10 @@ class Listener:
         self.grabbed = False
 
     def open(self, node: HidNode, grab: bool = True) -> None:
-        """Open ``node``; with ``grab``, EVIOCGRAB every event node (or raise
-        ``GrabFailed`` and leave nothing open or grabbed)."""
+        """Open ``node``; with ``grab``, EVIOCGRAB every event node of the
+        node and of its HID siblings (``grab_nodes``), or raise ``GrabFailed``
+        and leave nothing open or grabbed. ``grabbed`` stays False when there
+        is no event node to grab: treat that as ungrabbed."""
         self.close()
         self.path = node.path
         try:
@@ -407,8 +446,9 @@ class Listener:
             _reraise(node.path, e)
         if not grab:
             return
+        targets = list(dict.fromkeys([*node.event_nodes, *node.grab_nodes]))
         try:
-            for ev in node.event_nodes:
+            for ev in targets:
                 try:
                     fd = self._open(ev, os.O_RDONLY)
                 except OSError as e:
@@ -425,7 +465,7 @@ class Listener:
         except GrabFailed:
             self.close()
             raise
-        self.grabbed = True
+        self.grabbed = bool(self._grabbed)
 
     def read(self, timeout: float) -> tuple[float, bytes] | None:
         """One input report as (monotonic time, bytes), or None after ``timeout`` s."""
