@@ -325,7 +325,7 @@ foreach keyboard, board : keyboards
             '-DUSB_PID=@0@'.format(options['product_id']),
             '-DKEYBOARD_NAME="@0@"'.format(keyboard),
             '-DLAYOUT_NAME="@0@"'.format(layout),
-        ]
+        ] + board.get('cc_args', [])  # extra flags for this board's application only, not its bootloader
 
         foreach key, define : usb_string_defines
             value = get_option('usb_' + key)
@@ -484,8 +484,9 @@ foreach keyboard, board : keyboards
         flash_target_name = '@0@flash'.format(prefix)
         run_target(
             flash_target_name,
-            # SMK's bootloader reboots on request on every board, including those whose stock one could not
-            command : [sinowisp, 'write', '-d', keyboard, '--reboot', 'true', '--force', hex_smk.full_path()],  # TODO: try to remove the need for --force
+            # SMK's bootloader reboots on request on every board, including those whose stock one could not.
+            # 'isp_device' names the sinowisp device spec when it differs from the board name.
+            command : [sinowisp, 'write', '-d', board.get('isp_device', keyboard), '--reboot', 'true', '--force', hex_smk.full_path()],  # TODO: try to remove the need for --force
             depends : hex_smk,
         )
 

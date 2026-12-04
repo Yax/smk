@@ -21,7 +21,7 @@ import subprocess
 import threading
 import time
 
-from sim import find_firmware, find_sim, load_symbols
+from sim import find_board_firmware, find_firmware, find_sim, load_symbols
 from pathlib import Path
 
 # --- Air60 matrix wiring (src/keyboards/nuphy-air60/kbdef.h) ----------------
@@ -35,6 +35,14 @@ COL_PIN = {0: (P5, 0), 1: (P5, 1), 2: (P5, 2),
            9: (P2, 5), 10: (P2, 4), 11: (P2, 3), 12: (P2, 2), 13: (P2, 1), 14: (P2, 0),
            15: (P1, 5)}
 ROW_PIN = {0: (P7, 1), 1: (P7, 2), 2: (P7, 3), 3: (P5, 3), 4: (P5, 4)}
+
+# Direction registers (PxCR, 1 = output) of the column ports.
+PORT_CR = {P1: 0xe2, P2: 0xe3, P3: 0xe4, P5: 0xe6}
+
+# --- K530 Pro (src/keyboards/redragon-k530-pro/kbdef.h) ---------------------
+# Same pins as the Air60 for columns 0-13 and rows 0-4; no columns 14/15.
+K530_COL_PIN = {c: COL_PIN[c] for c in range(14)}
+K530_CABLE_BIT = 5   # P7.5: 1 = USB cable power present
 
 
 class UcsimSession:
@@ -390,11 +398,19 @@ class KeyMatrix:
     (col, row) keys and, whenever the firmware is reading the rows, drives the
     external pin levels: each row idles high (pull-up) and is pulled low only if
     a pressed key on the currently-scanned column shorts it there. Also presents
-    the CONN_MODE switch (P5.5: 1=USB, 0=RF) via `usb_mode`."""
+    the CONN_MODE switch (P5.5: 1=USB, 0=RF) via `usb_mode`.
 
-    def __init__(self):
+    strict=True counts a column as driven only when its pin is an output
+    (PxCR bit 1) with its latch low -- a high latch or an input column drives
+    nothing. `col_pin` maps the board's columns to (port, bit); `p7_idle` is
+    the level of the P7 pins that are not rows (the K530 cable detect)."""
+
+    def __init__(self, strict=False, col_pin=COL_PIN):
         self.pressed = set()
         self.usb_mode = True
+        self.strict = strict
+        self.col_pin = col_pin
+        self.p7_idle = 0xFF
 
     def press(self, col, row):
         self.pressed.add((col, row))
@@ -406,10 +422,16 @@ class KeyMatrix:
         self.pressed.clear()
 
     def _col_driven_low(self, sess, col, port_cache):
-        sfr, bit = COL_PIN[col]
+        sfr, bit = self.col_pin[col]
         v = port_cache.get(sfr)
         if v is None:
             v = port_cache[sfr] = sess.get_sfr(sfr) or 0
+        if self.strict:
+            cr = port_cache.get(PORT_CR[sfr])
+            if cr is None:
+                cr = port_cache[PORT_CR[sfr]] = sess.get_sfr(PORT_CR[sfr]) or 0
+            if not cr & (1 << bit):
+                return False
         return (v & (1 << bit)) == 0
 
     def inject(self, sess):
@@ -421,8 +443,8 @@ class KeyMatrix:
         for (c, r) in self.pressed:
             if self._col_driven_low(sess, c, port_cache):
                 low_rows.add(r)
-        # P7 pin level: rows R0-R2 = bits 1-3 (rest float high)
-        p7 = 0xFF
+        # P7 pin level: rows R0-R2 = bits 1-3 (rest at p7_idle)
+        p7 = self.p7_idle
         for r in (0, 1, 2):
             if r in low_rows:
                 p7 &= ~(1 << ROW_PIN[r][1])
@@ -435,3 +457,41 @@ class KeyMatrix:
             if r in low_rows:
                 p5 &= ~(1 << ROW_PIN[r][1])
         sess.set_pin(P5, p5)
+
+
+class K530Sim(Air60Sim):
+    """A UcsimSession wired up as the Redragon K530 Pro: 14 columns, a strict
+    key matrix (a column counts as driven only as an output with its latch low)
+    and the cable-detect input P7.5. There is no CONN_MODE switch; boot() leaves
+    P5 alone. `firmware` defaults to the built redragon-k530-pro default
+    layout; any K530 hex works."""
+
+    def __init__(self, firmware=None, sim=None):
+        super().__init__(firmware or find_board_firmware("redragon-k530-pro"), sim)
+        self.matrix = KeyMatrix(strict=True, col_pin=K530_COL_PIN)
+
+    def boot(self):
+        """Boot from reset to the main loop, skipping only the real-time delays
+        (see Air60Sim.boot)."""
+        self.cmd("reset")
+        self.cmd("set mem rom 0x%x 0x22" % self._a("delay_us"))   # RET
+        self.cmd("set mem rom 0x%x 0x22" % self._a("delay_ms"))   # RET
+        self.brk(self._a("kb_update_switches"))
+        self.run()
+        self.cmd("delete")
+
+    def set_cable(self, present):
+        """Present (or remove) USB cable power on P7.5, now and on every later
+        row read."""
+        if present:
+            self.matrix.p7_idle |= 1 << K530_CABLE_BIT
+        else:
+            self.matrix.p7_idle &= ~(1 << K530_CABLE_BIT)
+        self.set_pin(P7, self.matrix.p7_idle)
+
+    def run_main_loops(self, n):
+        """Run until the main loop has reached kb_update_switches() n times."""
+        self.brk(self._a("kb_update_switches"))
+        for _ in range(n):
+            self.run()
+        self.cmd("delete")

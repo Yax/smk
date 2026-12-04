@@ -44,6 +44,25 @@ def find_firmware():
     return str(candidates[0]) if candidates else None
 
 
+# Per-board env overrides for find_board_firmware().
+BOARD_FIRMWARE_ENV = {"redragon-k530-pro": "SMK_K530_FIRMWARE"}
+
+
+def find_board_firmware(board, layout="default"):
+    """The built `<board>_<layout>_smk.hex`, or None if it is not built. The
+    board's env var (BOARD_FIRMWARE_ENV) overrides the search; otherwise look in
+    the cwd (`meson test` runs from the build dir) and REPO_ROOT/build."""
+    env_name = BOARD_FIRMWARE_ENV.get(board)
+    env = os.environ.get(env_name) if env_name else None
+    if env and Path(env).exists():
+        return env
+    name = f"{board}_{layout}_smk.hex"
+    for d in (Path.cwd(), REPO_ROOT / "build"):
+        if (d / name).exists():
+            return str(d / name)
+    return None
+
+
 def load_symbols(map_path):
     """Parse SDCC's `.map` file. Returns {name_without_leading_underscore: addr}.
     Lines look like: `D:   00000061  _keyboard_state                    keyboard`

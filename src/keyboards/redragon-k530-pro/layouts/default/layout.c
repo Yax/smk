@@ -1,0 +1,139 @@
+#include "kbdef.h"
+#include "layout.h"
+#include "user_layout.h"
+#include "report.h"
+#include <stdint.h>
+#include <stdbool.h>
+
+// clang-format off
+
+// 61-key ANSI. Kcc_r = column cc, smk row r. Positions without a switch are KC_NO.
+#define LAYOUT_61_ANSI( \
+                   K00_0, K01_0, K02_0, K03_0, K04_0, K05_0, K06_0, K07_0, K08_0, K09_0, K10_0, K11_0, K12_0, K13_0, \
+                   K00_1, K01_1, K02_1, K03_1, K04_1, K05_1, K06_1, K07_1, K08_1, K09_1, K10_1, K11_1, K12_1, K13_1, \
+                   K00_2, K01_2, K02_2, K03_2, K04_2, K05_2, K06_2, K07_2, K08_2, K09_2, K10_2, K11_2,        K13_2, \
+                   K00_3, K01_3, K02_3, K03_3, K04_3, K05_3, K06_3, K07_3, K08_3, K09_3, K10_3,               K13_3, \
+                   K00_4, K01_4, K02_4,                      K05_4,               K08_4, K09_4,        K12_4, K13_4  \
+                 ) { \
+    { K00_0, K01_0, K02_0, K03_0, K04_0, K05_0, K06_0, K07_0, K08_0, K09_0, K10_0, K11_0, K12_0, K13_0 }, \
+    { K00_1, K01_1, K02_1, K03_1, K04_1, K05_1, K06_1, K07_1, K08_1, K09_1, K10_1, K11_1, K12_1, K13_1 }, \
+    { K00_2, K01_2, K02_2, K03_2, K04_2, K05_2, K06_2, K07_2, K08_2, K09_2, K10_2, K11_2, KC_NO, K13_2 }, \
+    { K00_3, K01_3, K02_3, K03_3, K04_3, K05_3, K06_3, K07_3, K08_3, K09_3, K10_3, KC_NO, KC_NO, K13_3 }, \
+    { K00_4, K01_4, K02_4, KC_NO, KC_NO, K05_4, KC_NO, KC_NO, K08_4, K09_4, KC_NO, KC_NO, K12_4, K13_4 }  \
+}
+
+#define _BL  0
+#define _FN1 1
+#define _FN2 2
+
+#define FN1 MO(_FN1)
+
+const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
+    /* Keymap _BL: (Base Layer) Default Layer
+     * ,-----------------------------------------------------------.
+     * |Esc|  1|  2|  3|  4|  5|  6|  7|  8|  9|  0|  -|  =| Bspc  |
+     * |-----------------------------------------------------------|
+     * |Tab  |  Q|  W|  E|  R|  T|  Y|  U|  I|  O|  P|  [|  ]|    \|
+     * |-----------------------------------------------------------|
+     * |Caps  |  A|  S|  D|  F|  G|  H|  J|  K|  L|  ;|  '| Return |
+     * |-----------------------------------------------------------|
+     * |Shift   |  Z|  X|  C|  V|  B|  N|  M|  ,|  .|  /|     Shift|
+     * |-----------------------------------------------------------|
+     * |Ctrl|Gui |Alt |         Space          |Alt |Fn1 |Fn2 |Ctrl|
+     * `-----------------------------------------------------------'
+     * Fn2 = Menu when tapped alone.
+     */
+    [_BL] = LAYOUT_61_ANSI(
+        KC_ESC,  KC_1,    KC_2,    KC_3,    KC_4,    KC_5,    KC_6,    KC_7,    KC_8,    KC_9,    KC_0,    KC_MINS, KC_EQL,  KC_BSPC,
+        KC_TAB,  KC_Q,    KC_W,    KC_E,    KC_R,    KC_T,    KC_Y,    KC_U,    KC_I,    KC_O,    KC_P,    KC_LBRC, KC_RBRC, KC_BSLS,
+        KC_CAPS, KC_A,    KC_S,    KC_D,    KC_F,    KC_G,    KC_H,    KC_J,    KC_K,    KC_L,    KC_SCLN, KC_QUOT,          KC_ENT,
+        KC_LSFT, KC_Z,    KC_X,    KC_C,    KC_V,    KC_B,    KC_N,    KC_M,    KC_COMM, KC_DOT,  KC_SLSH,                   KC_RSFT,
+        KC_LCTL, KC_LGUI, KC_LALT,                            KC_SPC,                    KC_RALT, FN1,              FN2_MNU, KC_RCTL
+    ),
+
+    /* Keymap _FN1: hold Fn1 (stock F-keys / navigation layer)
+     * ,-----------------------------------------------------------.
+     * |  `| F1| F2| F3| F4| F5| F6| F7| F8| F9|F10|F11|F12|       |
+     * |-----------------------------------------------------------|
+     * |     |   | Up|   |   |   |   |   |   |   |PSc|Hom|End|     |
+     * |-----------------------------------------------------------|
+     * |      |Lft|Dwn|Rgt|   |   |   |   |   |   |PgU|PgD|        |
+     * |-----------------------------------------------------------|
+     * |        |   |   |   |   |   |   |   |   |Ins|Del|          |
+     * |-----------------------------------------------------------|
+     * |    |WLck|    |                        |    |    |    |    |
+     * `-----------------------------------------------------------'
+     * Unmapped keys send nothing (stock); only the modifiers pass through.
+     * WLck = Win-lock toggle.
+     */
+    [_FN1] = LAYOUT_61_ANSI(
+        KC_GRV,  KC_F1,   KC_F2,   KC_F3,   KC_F4,   KC_F5,   KC_F6,   KC_F7,   KC_F8,   KC_F9,   KC_F10,  KC_F11,  KC_F12,  KC_NO,
+        KC_NO,   KC_NO,   KC_UP,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_PSCR, KC_HOME, KC_END,  KC_NO,
+        KC_NO,   KC_LEFT, KC_DOWN, KC_RGHT, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_PGUP, KC_PGDN,          KC_NO,
+        _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_INS,  KC_DEL,                    _______,
+        _______, WIN_LCK, _______,                            KC_NO,                     _______, _______,          KC_NO,   _______
+    ),
+
+    /* Keymap _FN2: hold Fn2 (stock LED / pairing layer). The LED keycodes come
+     * with the RGB matrix; until then only the modifiers pass through.
+     */
+    [_FN2] = LAYOUT_61_ANSI(
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,            KC_NO,
+        _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,                     _______,
+        _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
+    ),
+};
+
+// clang-format on
+
+// Fn2 (stock "Menu/Fn2"): the layer is active while the key is held. On release,
+// Menu is tapped only if no other key was pressed during the hold (no timing).
+// The key's own release must resolve to FN2_MNU, so its _FN2 position is
+// transparent. Pressed while Fn1 is held it is KC_NO and does nothing.
+static bool fn2_held;
+static bool fn2_used;
+
+static bool win_lock;
+
+bool layout_process_record(uint16_t keycode, bool key_pressed)
+{
+    if (keycode != FN2_MNU && key_pressed && fn2_held) {
+        fn2_used = true;
+    }
+
+    switch (keycode) {
+        case FN2_MNU:
+            if (key_pressed) {
+                fn2_held = true;
+                fn2_used = false;
+                set_action_layer(_FN2);
+            } else if (fn2_held) {
+                fn2_held = false;
+                set_action_layer(0);
+                clear_keys();
+                if (!fn2_used) {
+                    add_key(KC_APP);
+                    send_keyboard_report();
+                    del_key(KC_APP);
+                }
+                send_keyboard_report();
+            }
+            return false;
+
+        case WIN_LCK:
+            if (key_pressed) {
+                win_lock     = !win_lock;
+                WIN_LOCK_LED = !win_lock;
+            }
+            return false;
+
+        case KC_LGUI:
+        case KC_RGUI:
+            return !win_lock;
+
+        default:
+            return true;
+    }
+}

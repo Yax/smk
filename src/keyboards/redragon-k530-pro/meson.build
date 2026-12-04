@@ -1,0 +1,31 @@
+kb_dir = meson.current_source_dir()
+
+# Redragon K530 RGB PRO (BYK916 = SH68F90A, BK3632 radio): the same reference
+# design as the NuPhy Air60 v1. The stock Sinowealth bootloader stays on the
+# chip, so there is no 'boot_src' (SMK's bootloader is not built) and no
+# 'icp_part'; the application is written over USB ISP with sinowisp.
+keyboards += {
+    'redragon-k530-pro' : {
+        'dir' : kb_dir,
+        'platform' : 'sh68f90',
+        'isp_device' : 'redragon-k530-draconic-pro',  # sinowisp's spec for 258a:0049
+        'src' : files(
+            'user_matrix.c',
+            'user_init.c',
+            'user_sleep.c',
+            'kb.c',
+        ),
+        'layouts' : {
+            'default' : {
+                'dir' : kb_dir / 'layouts/default',
+                'src' : files('layouts/default/layout.c'),
+            },
+        },
+        'options' : {
+            'vendor_id' : '0x258a',
+            'product_id' : '0x0049',
+            'manufacturer' : 'SMK',
+            'product' : 'K530 Pro SMK',
+        },
+    },
+}

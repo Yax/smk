@@ -41,6 +41,11 @@ void set_default_layer(uint8_t layer)
     default_layer = layer;
 }
 
+void set_action_layer(uint8_t layer)
+{
+    action_layer = layer;
+}
+
 static uint16_t resolve_keycode(uint16_t base, uint8_t row, uint8_t col)
 {
     if (!action_layer) {
