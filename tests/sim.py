@@ -44,17 +44,21 @@ def find_firmware():
     return str(candidates[0]) if candidates else None
 
 
-# Per-board env overrides for find_board_firmware().
-BOARD_FIRMWARE_ENV = {"redragon-k530-pro": "SMK_K530_FIRMWARE"}
+# Per-(board, layout) env overrides for find_board_firmware(). Each layout has
+# its own variable, so overriding one image never substitutes it for another.
+BOARD_FIRMWARE_ENV = {
+    ("redragon-k530-pro", "default"): "SMK_K530_FIRMWARE",
+    ("redragon-k530-pro", "ledwalk"): "SMK_K530_LEDWALK_FIRMWARE",
+}
 
 
 def find_board_firmware(board, layout="default"):
     """The built `<board>_<layout>_smk.hex`, or None if it is not built. The
-    board's env var (BOARD_FIRMWARE_ENV) overrides the search and must name an
+    layout's env var (BOARD_FIRMWARE_ENV) overrides the search and must name an
     existing file (FileNotFoundError otherwise, never a silent fallback);
     without it, look in the cwd (`meson test` runs from the build dir) and
     REPO_ROOT/build."""
-    env_name = BOARD_FIRMWARE_ENV.get(board)
+    env_name = BOARD_FIRMWARE_ENV.get((board, layout))
     env = os.environ.get(env_name) if env_name else None
     if env:
         if not Path(env).exists():

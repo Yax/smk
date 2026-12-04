@@ -7,7 +7,7 @@ otherwise the application starts with every column pin back to input.
 Run from the repo root (inside `nix develop`, after building firmware):
 
     meson compile -C build redragon-k530-pro_default_smk.hex
-    python3 -m unittest tests/test_k530_early_isp.py
+    python3 -m unittest discover -s tests -p test_k530_early_isp.py
 
 One simulator session serves the whole module: power_on() resets it each time.
 Row/col are smk matrix indices (stock row - 1).

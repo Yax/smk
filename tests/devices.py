@@ -137,6 +137,46 @@ class UcsimSession:
         text = buf.split(b"\x00", 1)[0].decode("latin1").replace("\r", "")
         return text
 
+    def batch(self, cmds):
+        """Send several commands in one write and return their replies (as
+        cmd() does). uCsim sleeps 100 ms between console polls once it has
+        been up for 2 s (core/utils.src/app.cc run_nogo -> loop_delay), so
+        every separate command then costs up to 100 ms; commands already
+        waiting in its input are run back to back. A `run` must be the last
+        command: uCsim reads console input while it simulates, so a command
+        sent after it would run in the middle of the simulation."""
+        if not cmds:
+            return []
+        self.sock.sendall("".join(c + "\n" for c in cmds).encode())
+        buf = bytearray()
+        while buf.count(b"\x00") < len(cmds):
+            chunk = self.sock.recv(65536)
+            if self._quickack is not None:
+                self.sock.setsockopt(socket.IPPROTO_TCP, self._quickack, 1)
+            if not chunk:
+                break
+            buf += chunk
+        parts = buf.split(b"\x00")[:len(cmds)]
+        return [b.decode("latin1").replace("\r", "") for b in parts]
+
+    @staticmethod
+    def parse_dump(out):
+        """{address: byte} from a `dump sfr|xram|iram` reply. uCsim prints an
+        SFR it has a name for on its own line (`0xc8 T2CON: 0b... 0x84 ...`) and
+        everything else as rows of bare hex bytes (`0xc1   00 00 40 ...`)."""
+        vals = {}
+        for line in out.splitlines():
+            m = re.match(r"\s*0x([0-9a-fA-F]+)\s+\w+:\s+0b[01]+\s+0x([0-9a-fA-F]{2})", line)
+            if m:
+                vals[int(m.group(1), 16)] = int(m.group(2), 16)
+                continue
+            m = re.match(r"\s*0x([0-9a-fA-F]+)\s+((?:[0-9a-fA-F]{2} )*[0-9a-fA-F]{2})(?:\s|$)", line)
+            if m:
+                base = int(m.group(1), 16)
+                for i, x in enumerate(m.group(2).split()):
+                    vals[base + i] = int(x, 16)
+        return vals
+
     def stderr_text(self):
         with self._serr_lock:
             return "".join(self.serr)
@@ -411,6 +451,20 @@ class KeyMatrix:
         self.strict = strict
         self.col_pin = col_pin
         self.p7_idle = 0xFF
+
+    def levels(self, col):
+        """(P7, P5) external pin levels while column `col` is the one driven
+        low: the rows of the pressed keys on that column pulled low."""
+        rows = {r for (c, r) in self.pressed if c == col}
+        p7 = self.p7_idle
+        for r in (0, 1, 2):
+            if r in rows:
+                p7 &= ~(1 << ROW_PIN[r][1])
+        p5 = 0xFF if self.usb_mode else 0xFF & ~0x20
+        for r in (3, 4):
+            if r in rows:
+                p5 &= ~(1 << ROW_PIN[r][1])
+        return p7, p5
 
     def press(self, col, row):
         self.pressed.add((col, row))

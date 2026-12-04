@@ -23,6 +23,11 @@ keyboards += {
                 'dir' : kb_dir / 'layouts/default',
                 'src' : files('layouts/default/layout.c'),
             },
+            # LED walk test image: one LED position at a time (Stage B wiring check).
+            'ledwalk' : {
+                'dir' : kb_dir / 'layouts/ledwalk',
+                'src' : files('layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),
+            },
         },
         'options' : {
             'vendor_id' : '0x258a',
