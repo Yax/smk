@@ -20,6 +20,10 @@ enum report_id {
     REPORT_ID_ISP      = 5,
     REPORT_ID_NKRO     = 6,
     REPORT_ID_CONSOLE  = 7,
+#ifdef RFBRIDGE_ENABLE
+    REPORT_ID_RFB_REQ  = 8, // RF bridge request (Feature, host -> device)
+    REPORT_ID_RFB_RESP = 9, // RF bridge response (Feature, device -> host)
+#endif
 };
 
 /*

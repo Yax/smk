@@ -715,6 +715,30 @@ class K530Sim(Air60Sim):
         if self.stopped_at(out) != a:
             raise AssertionError("main loop did not come round (stopped at %r)" % (self.stopped_at(out),))
 
+    # --- RF bridge image (layouts/rfbridge) --------------------------------
+    RFB_REQ_LEN, RFB_RESP_LEN = 7, 32
+
+    def rfb_exec(self, seq, op, *params):
+        """Hand the rfbridge image one request the way its USB ISR does
+        (rfb_req = [seq, op, params...] zero-padded to 7 bytes, rfb_pending = 1),
+        run one main loop (rfbridge_task runs it) and return
+        (status, n, data[:n]) from rfb_resp. Session must be booted (stopped at
+        the main loop)."""
+        assert len(params) <= self.RFB_REQ_LEN - 2, params
+        req = [seq & 0xFF, op & 0xFF] + [p & 0xFF for p in params]
+        req += [0] * (self.RFB_REQ_LEN - len(req))
+        self.cmd("set mem xram 0x%x %s" % (self._a("rfb_req"), " ".join("0x%02x" % b for b in req)))
+        self.cmd("set mem xram 0x%x 0x01" % self._a("rfb_pending"))
+        self.run_main_loops(1)
+        resp = self.rfb_response()
+        status, n = resp[2], resp[4]
+        return status, n, resp[5:5 + n]
+
+    def rfb_response(self):
+        """rfb_resp: the 33 bytes GET_REPORT(Feature, 9) returns ([0] = 9, then
+        seq, status, op, n, data[28])."""
+        return self.get_xram(self._a("rfb_resp"), 1 + self.RFB_RESP_LEN)
+
 
 def power_on(pressed=(), release_after=None, firmware=None, sess=None, **kw):
     """Power the K530 on with `pressed` keys held; see K530Sim.power_on.
