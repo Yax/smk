@@ -1,0 +1,361 @@
+#include "indicators.h"
+#include "kbdef.h"
+#include "pwm.h"
+#include "settings.h"
+#include "tick.h"
+#include "keyboard.h"
+#include "led_effect.h"
+#include "user_matrix.h"
+#include <string.h>
+
+// RGB matrix, derived from nuphy-air60's: no underglow, no battery or RF
+// status. LED (row n, column c) is the LED under key (column c, row n): the
+// identity map (redragon/re/NOTES.md). LED row X (the extra stock LED row 0)
+// stays low and is never enabled.
+
+// Colour plane -> sink pin of LED row n (kbdef.h RGB_R<n>R/G/B). Planes 0/1/2
+// are the framebuffer's R/G/B. Stage B: if the board shows a colour wrong, fix
+// the order here and nowhere else.
+#define PLANE0_SINK(n) RGB_R##n##R
+#define PLANE1_SINK(n) RGB_R##n##G
+#define PLANE2_SINK(n) RGB_R##n##B
+
+#define LED_ROWS MATRIX_ROWS
+#define LED_COLS MATRIX_COLS
+
+#define LED_SPEED_DEFAULT 4
+#define LED_SPEED_MIN     1
+#define LED_SPEED_MAX     16
+
+#define LED_BRIGHTNESS_DEFAULT 255
+#define LED_BRIGHTNESS_STEP    32
+
+// 8-bit framebuffer value -> column PWM DUTY2. DUTY1 = 0 pulls the column low at
+// the start of the period and DUTY2 releases it; the LED conducts while low, so
+// fb = 0 is off and fb = 255 is ~99.6 % on (period 0x0100, user_init.c).
+#define LED_DUTY(v) (uint16_t)(v)
+
+#include LED_GEOMETRY_HEADER
+_Static_assert(LED_GEOMETRY_ROWS == LED_ROWS && LED_GEOMETRY_COLS == LED_COLS, "generated LED geometry size does not match the key matrix");
+
+static uint8_t led_fb[LED_ROWS][3][LED_COLS];
+
+static uint8_t led_row;   // LED row of this subframe (0-4)
+static uint8_t led_color; // colour plane of this subframe (0-2)
+
+static uint8_t led_phase;
+static uint8_t regen_row;
+static uint8_t regen_col;
+
+static uint8_t anim_ctr;
+
+static volatile bool render_dirty;
+
+static uint8_t led_effect_on; // the effect LED_TOG turns back on
+
+static void led_regen_one();
+static bool led_set_columns();
+void        led_enable_sink(void);
+
+void indicators_apply_defaults()
+{
+    memset(&user_settings, 0, sizeof(user_settings));
+    user_settings.led_effect     = FX_RADIAL;
+    user_settings.led_brightness = LED_BRIGHTNESS_DEFAULT;
+    user_settings.led_speed      = LED_SPEED_DEFAULT;
+}
+
+void indicators_validate_settings()
+{
+    if (user_settings.led_effect > FX_OFF) {
+        user_settings.led_effect = FX_OFF;
+    }
+    if (user_settings.led_speed < LED_SPEED_MIN) {
+        user_settings.led_speed = LED_SPEED_MIN;
+    }
+    if (user_settings.led_speed > LED_SPEED_MAX) {
+        user_settings.led_speed = LED_SPEED_MAX;
+    }
+}
+
+void indicators_init()
+{
+    memset(led_fb, 0, sizeof(led_fb));
+}
+
+void indicators_start()
+{
+    led_row      = 0;
+    led_color    = 0;
+    anim_ctr     = 0;
+    render_dirty = true; // paint an initial frame
+
+    led_phase = 0;
+    regen_row = 0;
+    regen_col = 0;
+
+    led_effect_on = (user_settings.led_effect < FX_OFF) ? user_settings.led_effect : FX_RADIAL;
+
+    indicators_pwm_enable();
+}
+
+// The LED keys below are the only callers of settings_mark_dirty(): the
+// settings sector is written only after an LED key press (settings_task()).
+
+// FX_NEXT / FX_PREV step through the effects (FX_OFF is LED_TOG's), wrapping.
+// With the LEDs off they step from the effect LED_TOG would restore.
+void indicators_next_effect()
+{
+    uint8_t fx = (user_settings.led_effect < FX_OFF) ? user_settings.led_effect : led_effect_on;
+
+    user_settings.led_effect = (uint8_t)((fx + 1 >= FX_COUNT) ? 0 : fx + 1);
+    led_effect_on            = user_settings.led_effect;
+    settings_mark_dirty();
+}
+
+void indicators_prev_effect()
+{
+    uint8_t fx = (user_settings.led_effect < FX_OFF) ? user_settings.led_effect : led_effect_on;
+
+    user_settings.led_effect = (uint8_t)(fx ? fx - 1 : FX_COUNT - 1);
+    led_effect_on            = user_settings.led_effect;
+    settings_mark_dirty();
+}
+
+void indicators_toggle()
+{
+    if (user_settings.led_effect < FX_OFF) {
+        led_effect_on            = user_settings.led_effect;
+        user_settings.led_effect = FX_OFF;
+    } else {
+        user_settings.led_effect = led_effect_on;
+    }
+    settings_mark_dirty();
+}
+
+void indicators_brightness_up()
+{
+    if (user_settings.led_brightness > (uint8_t)(255 - LED_BRIGHTNESS_STEP)) {
+        user_settings.led_brightness = 255;
+    } else {
+        user_settings.led_brightness = (uint8_t)(user_settings.led_brightness + LED_BRIGHTNESS_STEP);
+    }
+    settings_mark_dirty();
+}
+
+void indicators_brightness_down()
+{
+    if (user_settings.led_brightness < LED_BRIGHTNESS_STEP) {
+        user_settings.led_brightness = 0;
+    } else {
+        user_settings.led_brightness = (uint8_t)(user_settings.led_brightness - LED_BRIGHTNESS_STEP);
+    }
+    settings_mark_dirty();
+}
+
+void indicators_speed_up()
+{
+    if (user_settings.led_speed < LED_SPEED_MAX) {
+        user_settings.led_speed++;
+    }
+    settings_mark_dirty();
+}
+
+void indicators_speed_down()
+{
+    if (user_settings.led_speed > LED_SPEED_MIN) {
+        user_settings.led_speed--;
+    }
+    settings_mark_dirty();
+}
+
+void indicators_render()
+{
+    if (!render_dirty) {
+        return;
+    }
+    render_dirty = false; // cleared first: a phase bump mid-render re-arms it
+
+    for (uint8_t i = 0; i < (uint8_t)(LED_ROWS * LED_COLS); i++) {
+        led_regen_one();
+    }
+}
+
+// One LED subframe of the Timer2 tick (smk/tick.c), taking turns with the key
+// scan; matrix_scan_full() blanks the LEDs for the scan (indicators_pwm_disable(),
+// then user_matrix_sinks_off()). Each subframe: stop the PWM, clear all 18 sinks
+// (row X included), load the column duties, raise exactly one sink, start the
+// PWM again. So at most one sink is ever high. 15 subframes per frame: LED rows
+// 0-4, colour planes 0-2.
+bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
+{
+    keyboard;
+    current_step;
+
+    if (++anim_ctr >= (uint8_t)(LED_ROWS * LED_COLS)) {
+        anim_ctr     = 0;
+        led_phase    = (uint8_t)(led_phase + user_settings.led_speed);
+        render_dirty = true; // the effect advanced - repaint the frame
+    }
+
+    indicators_pwm_disable();
+    user_matrix_sinks_off(); // the last subframe's sink goes off before the next one
+
+    if (user_settings.led_effect < FX_OFF && led_set_columns()) {
+        led_enable_sink();       // raise this subframe's sink while parked
+        indicators_pwm_enable(); // re-enable last - the selected row lights now
+    }
+
+    bool frame_wrapped = false;
+    if (++led_color >= 3) {
+        led_color = 0;
+        if (++led_row >= LED_ROWS) {
+            led_row       = 0;
+            frame_wrapped = true;
+        }
+    }
+
+    return frame_wrapped;
+}
+
+static void led_regen_one()
+{
+    uint8_t rgb[3];
+    if (led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, rgb)) {
+        led_fb[regen_row][0][regen_col] = rgb[0];
+        led_fb[regen_row][1][regen_col] = rgb[1];
+        led_fb[regen_row][2][regen_col] = rgb[2];
+    }
+
+    if (++regen_col >= LED_COLS) {
+        regen_col = 0;
+        if (++regen_row >= LED_ROWS) {
+            regen_row = 0;
+        }
+    }
+}
+
+#define SINK_ON(n)               \
+    do {                         \
+        if (led_color == 0)      \
+            PLANE0_SINK(n) = 1;  \
+        else if (led_color == 1) \
+            PLANE1_SINK(n) = 1;  \
+        else                     \
+            PLANE2_SINK(n) = 1;  \
+    } while (0)
+
+// Raises the one sink of (led_row, led_color). Every sink must already be low.
+// Not static: the simulator tests stop at its return.
+void led_enable_sink(void)
+{
+    switch (led_row) {
+        case 0:
+            SINK_ON(0);
+            break;
+        case 1:
+            SINK_ON(1);
+            break;
+        case 2:
+            SINK_ON(2);
+            break;
+        case 3:
+            SINK_ON(3);
+            break;
+        case 4:
+            SINK_ON(4);
+            break;
+    }
+}
+
+static bool led_set_columns()
+{
+    __xdata uint8_t *fb = led_fb[led_row][led_color];
+
+    uint8_t any = 0;
+    SET_PWM_DUTY_2(LED_PWM_C0, LED_DUTY(fb[0]));
+    any = (uint8_t)(any | fb[0]);
+    SET_PWM_DUTY_2(LED_PWM_C1, LED_DUTY(fb[1]));
+    any = (uint8_t)(any | fb[1]);
+    SET_PWM_DUTY_2(LED_PWM_C2, LED_DUTY(fb[2]));
+    any = (uint8_t)(any | fb[2]);
+    SET_PWM_DUTY_2(LED_PWM_C3, LED_DUTY(fb[3]));
+    any = (uint8_t)(any | fb[3]);
+    SET_PWM_DUTY_2(LED_PWM_C4, LED_DUTY(fb[4]));
+    any = (uint8_t)(any | fb[4]);
+    SET_PWM_DUTY_2(LED_PWM_C5, LED_DUTY(fb[5]));
+    any = (uint8_t)(any | fb[5]);
+    SET_PWM_DUTY_2(LED_PWM_C6, LED_DUTY(fb[6]));
+    any = (uint8_t)(any | fb[6]);
+    SET_PWM_DUTY_2(LED_PWM_C7, LED_DUTY(fb[7]));
+    any = (uint8_t)(any | fb[7]);
+    SET_PWM_DUTY_2(LED_PWM_C8, LED_DUTY(fb[8]));
+    any = (uint8_t)(any | fb[8]);
+    SET_PWM_DUTY_2(LED_PWM_C9, LED_DUTY(fb[9]));
+    any = (uint8_t)(any | fb[9]);
+    SET_PWM_DUTY_2(LED_PWM_C10, LED_DUTY(fb[10]));
+    any = (uint8_t)(any | fb[10]);
+    SET_PWM_DUTY_2(LED_PWM_C11, LED_DUTY(fb[11]));
+    any = (uint8_t)(any | fb[11]);
+    SET_PWM_DUTY_2(LED_PWM_C12, LED_DUTY(fb[12]));
+    any = (uint8_t)(any | fb[12]);
+    SET_PWM_DUTY_2(LED_PWM_C13, LED_DUTY(fb[13]));
+    any = (uint8_t)(any | fb[13]);
+    return any != 0;
+}
+
+// PWM output only on the LED columns: PWM00-05, PWM11-15, PWM40-42. PWM10
+// (P2.0) runs bank 1 without driving its pin; bank 2 stays off.
+void indicators_pwm_enable()
+{
+    PWM00CON = (uint8_t)(PWM_MODE_ENABLE | PWM_SS | PWM_CLK_DIV_4);
+    PWM01CON = PWM_SS;
+    PWM02CON = PWM_SS;
+    PWM03CON = PWM_SS;
+    PWM04CON = PWM_SS;
+    PWM05CON = PWM_SS;
+
+    PWM10CON = (uint8_t)(PWM_MODE_ENABLE | PWM_CLK_DIV_4);
+    PWM11CON = PWM_SS;
+    PWM12CON = PWM_SS;
+    PWM13CON = PWM_SS;
+    PWM14CON = PWM_SS;
+    PWM15CON = PWM_SS;
+
+    PWM40CON = (uint8_t)(PWM_MODE_ENABLE | PWM_SS | PWM_CLK_DIV_4);
+    PWM41CON = PWM_SS;
+    PWM42CON = PWM_SS;
+}
+
+void indicators_pwm_disable()
+{
+    PWM00CON = PWM_CON_PARKED;
+    PWM01CON = PWM_CON_PARKED;
+    PWM02CON = PWM_CON_PARKED;
+    PWM03CON = PWM_CON_PARKED;
+    PWM04CON = PWM_CON_PARKED;
+    PWM05CON = PWM_CON_PARKED;
+    PWM10CON = PWM_CON_PARKED;
+    PWM11CON = PWM_CON_PARKED;
+    PWM12CON = PWM_CON_PARKED;
+    PWM13CON = PWM_CON_PARKED;
+    PWM14CON = PWM_CON_PARKED;
+    PWM15CON = PWM_CON_PARKED;
+    PWM40CON = PWM_CON_PARKED;
+    PWM41CON = PWM_CON_PARKED;
+    PWM42CON = PWM_CON_PARKED;
+}
+
+// The ~5 ms erase runs with interrupts off: park the tick and the LEDs across it.
+void settings_save_pre(void)
+{
+    tick_pause();
+    indicators_pwm_disable();
+    user_matrix_sinks_off();
+}
+
+void settings_save_post(void)
+{
+    indicators_pwm_enable();
+    tick_resume();
+}

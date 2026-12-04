@@ -201,6 +201,45 @@ class TestK530Isp(unittest.TestCase):
         self.assertEqual(SIM.stopped_at(out), SIM.SLED_END)
 
 
+class TestK530Stack(unittest.TestCase):
+    def test_stack_headroom(self):
+        """tests/test_stack.py's worst case on the K530 default image: a real key
+        press (scan -> report) with the LED subframes running in the tick ISR,
+        an LED key that saves the settings (flash erase + program), and the USB
+        GET_DESCRIPTOR ISR nested over the main loop. Peak < capacity."""
+        kb = K530Sim(firmware=FIRMWARE)
+        try:
+            kb.boot()
+            kb.paint_stack()
+            kb.mark_usb_configured()
+            kb.matrix.press(*KEY_A)
+            reps = kb.scan_for_report()
+            kb.matrix.release(*KEY_A)
+            kb.scan_for_report()
+            # Fn2 + 9: FX_NEXT, then settings_task() writes the flash
+            kb.matrix.press(*FN2)
+            kb.scan_for_report(max_hits=SCAN)
+            kb.matrix.press(9, 0)
+            kb.scan_for_report(max_hits=SCAN)
+            kb.matrix.release(9, 0)
+            kb.matrix.release(*FN2)
+            kb.scan_for_report(max_hits=SCAN)
+            kb.nest_usb_descriptor()
+            peak = kb.stack_highwater()
+            effect = kb.get_xram(kb._a("user_settings"), 1)[0]
+            cap = kb.STACK_TOP - kb.stack_base
+            serr = kb.stderr_text()
+        finally:
+            kb.close()
+        self.assertNotIn("Stack overflow", serr)
+        self.assertTrue(reps and reps[-1][2] == 0x04, f"the key path must have run: {reps}")
+        self.assertEqual(effect, 1, "Fn2+9 must have run (led_effect 0 -> 1)")
+        self.assertIn("EP0 IN", serr, "the deep USB ISR must have run")
+        self.assertGreater(peak, 0)
+        self.assertLess(peak, cap, f"stack peak {peak} must stay within {cap} bytes")
+        print(f"\n[K530 worst-case stack] deepest reached = {peak}/{cap} bytes")
+
+
 class TestK530Power(K530Case):
     def test_ldo_ctrl_mirrors_cable(self):
         self.kb.set_cable(True)

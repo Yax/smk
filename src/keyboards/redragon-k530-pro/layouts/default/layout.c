@@ -74,12 +74,24 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______, WIN_LCK, _______,                            KC_NO,                     _______, _______,          KC_NO,   _______
     ),
 
-    /* Keymap _FN2: hold Fn2 (stock LED / pairing layer). The LED keycodes come
-     * with the RGB matrix; until then only the modifiers pass through.
+    /* Keymap _FN2: hold Fn2 (stock LED layer; pairing is not ported)
+     * ,-----------------------------------------------------------.
+     * |   |   |   |   |   |   |   |   |FX-|FX+|Tog|Br-|Br+|       |
+     * |-----------------------------------------------------------|
+     * |     |   |   |   |   |   |   |   |   |   |   |Sp-|Sp+|     |
+     * |-----------------------------------------------------------|
+     * |      |   |   |   |   |   |   |   |   |   |   |   |        |
+     * |-----------------------------------------------------------|
+     * |        |   |   |   |   |   |   |   |   |   |   |          |
+     * |-----------------------------------------------------------|
+     * |    |    |    |                        |    |    |    |    |
+     * `-----------------------------------------------------------'
+     * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
+     * Sp = animation speed. Unmapped keys send nothing; the modifiers pass.
      */
     [_FN2] = LAYOUT_61_ANSI(
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   FX_PREV, FX_NEXT, LED_TOG, BRI_DN,  BRI_UP,  KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   SPD_DN,  SPD_UP,  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,            KC_NO,
         _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,                     _______,
         _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
@@ -96,6 +108,20 @@ static bool fn2_held;
 static bool fn2_used;
 
 static bool win_lock;
+
+// RGB matrix (indicators.c). Each one marks the settings dirty: an LED key press
+// is the only thing that writes the settings sector.
+extern void indicators_next_effect();
+extern void indicators_prev_effect();
+extern void indicators_toggle();
+extern void indicators_brightness_up();
+extern void indicators_brightness_down();
+extern void indicators_speed_up();
+extern void indicators_speed_down();
+
+// The LED keys act on press. They are handled here, not in kb_process_record():
+// the core calls that first, so a key eaten there would never reach the Fn2
+// "used" check below and the Fn2 release would still send Menu.
 
 bool layout_process_record(uint16_t keycode, bool key_pressed)
 {
@@ -132,6 +158,42 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
         case KC_LGUI:
         case KC_RGUI:
             return !win_lock;
+
+        case FX_NEXT:
+            if (key_pressed) {
+                indicators_next_effect();
+            }
+            return false;
+        case FX_PREV:
+            if (key_pressed) {
+                indicators_prev_effect();
+            }
+            return false;
+        case LED_TOG:
+            if (key_pressed) {
+                indicators_toggle();
+            }
+            return false;
+        case BRI_UP:
+            if (key_pressed) {
+                indicators_brightness_up();
+            }
+            return false;
+        case BRI_DN:
+            if (key_pressed) {
+                indicators_brightness_down();
+            }
+            return false;
+        case SPD_UP:
+            if (key_pressed) {
+                indicators_speed_up();
+            }
+            return false;
+        case SPD_DN:
+            if (key_pressed) {
+                indicators_speed_down();
+            }
+            return false;
 
         default:
             return true;

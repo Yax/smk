@@ -120,6 +120,15 @@ void user_pwm_init()
     PWM4PERDH = PWM_PERDH_INIT;
     PWM4PERDL = PWM_PERDL_INIT;
 
+    // Bank 2 drives no LED column here: off, and its pins (PWM20-25) never
+    // switched to PWM output, whatever the bootloader left in the registers.
+    PWM20CON = PWM_CON_OFF;
+    PWM21CON = PWM_CON_OFF;
+    PWM22CON = PWM_CON_OFF;
+    PWM23CON = PWM_CON_OFF;
+    PWM24CON = PWM_CON_OFF;
+    PWM25CON = PWM_CON_OFF;
+
     SET_PWM_DUTY(LED_PWM_C0, PWM_DUTY1, PWM_DUTY2);
     SET_PWM_DUTY(LED_PWM_C1, PWM_DUTY1, PWM_DUTY2);
     SET_PWM_DUTY(LED_PWM_C2, PWM_DUTY1, PWM_DUTY2);

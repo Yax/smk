@@ -21,9 +21,9 @@ keyboards += {
         'layouts' : {
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
-                'src' : files('layouts/default/layout.c'),
+                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c'),
             },
-            # LED walk test image: one LED position at a time (Stage B wiring check).
+            # LED walk test image (no RGB matrix, no LED keys, never writes the settings): one LED position at a time (Stage B wiring check).
             'ledwalk' : {
                 'dir' : kb_dir / 'layouts/ledwalk',
                 'src' : files('layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),
@@ -34,6 +34,11 @@ keyboards += {
             'product_id' : '0x0049',
             'manufacturer' : 'SMK',
             'product' : 'K530 Pro SMK',
+            # RGB matrix geometry (layouts/default/indicators.c): identity map, 5 x 14
+            'led_rows' : '5',
+            'led_cols' : '14',
+            'led_cx2' : '13',
+            'led_cy2' : '4',
         },
     },
 }
