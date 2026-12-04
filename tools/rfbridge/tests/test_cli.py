@@ -386,3 +386,64 @@ def test_help_works(capsys):
         cli.main(["--help"])
     assert e.value.code == 0
     assert "misotest" in capsys.readouterr().out
+
+
+# ------------------------------------------------- stale grab (fix round 1)
+
+KEY_LINE = ["frame", "consumer", *KEY_PAYLOAD]
+
+
+def _repl_with_bt(listener, scan=nodes):
+    out, err = io.StringIO(), io.StringIO()
+    b = FakeBridge()
+    s = cli.Session(bridge=b, listener_factory=lambda: listener, scan=scan, out=out, err=err,
+                    config_dir="/nonexistent/rfbridge-test")
+    s.hold_listener(("bt", None))
+    return s, b, out, err
+
+
+def test_key_frame_refused_after_listener_device_gone():
+    lis = FakeListener([d.DeviceGone("/dev/hidraw3: device gone (No such device)")])
+    s, b, out, err = _repl_with_bt(lis)
+    assert s.execute(KEY_LINE) == 0  # grab intact: allowed
+    assert s.execute(["listen"]) == 1  # read raises DeviceGone from the listener
+    assert s.listener is None and lis.closed == 1
+    assert "wireless listener closed" in err.getvalue()
+    assert b.is_open  # the bridge was not the one that went away
+    n = len(b.calls)
+    assert s.execute(KEY_LINE) == 2
+    assert len(b.calls) == n  # nothing sent
+
+
+def test_key_frame_refused_when_grabbed_node_vanishes():
+    current = [nodes()]
+    lis = FakeListener()
+    s, b, out, err = _repl_with_bt(lis, scan=lambda: current[0])
+    assert s.execute(KEY_LINE) == 0
+    current[0] = [BRIDGE_NODE]  # the BT hidraw node is gone
+    n = len(b.calls)
+    assert s.execute(KEY_LINE) == 2
+    assert len(b.calls) == n
+    assert "/dev/hidraw3" in err.getvalue() and "gone" in err.getvalue()
+    assert lis.closed == 1 and s.listener is None
+
+
+def test_key_frame_refused_when_grabbed_event_node_vanishes():
+    current = [nodes()]
+    lis = FakeListener()
+    s, b, out, err = _repl_with_bt(lis, scan=lambda: current[0])
+    current[0] = [BRIDGE_NODE, d.HidNode(BT_NODE.path, BT_NODE.bus, BT_NODE.vid, BT_NODE.pid,
+                                         BT_NODE.name, None, [], [])]
+    assert s.execute(KEY_LINE) == 2
+    assert "event7" in err.getvalue()
+
+
+def test_key_frame_refused_when_new_event_node_appears():
+    current = [nodes()]
+    lis = FakeListener()
+    s, b, out, err = _repl_with_bt(lis, scan=lambda: current[0])
+    current[0] = [BRIDGE_NODE, d.HidNode(BT_NODE.path, BT_NODE.bus, BT_NODE.vid, BT_NODE.pid,
+                                         BT_NODE.name, None, ["/dev/input/event7"],
+                                         ["/dev/input/event7", "/dev/input/event9"])]
+    assert s.execute(KEY_LINE) == 2
+    assert "event9" in err.getvalue() and "not grabbed" in err.getvalue()

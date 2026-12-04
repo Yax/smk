@@ -303,6 +303,8 @@ class Session:
         self.clock = clock or time.monotonic
         self.sleep = sleep or time.sleep
         self.listener = None  # held for the whole session (global --bt, run, repl)
+        self._last_node = None
+        self.listener_node = None  # the HidNode it was opened on (what it grabbed)
         self.open_xfer = b""  # bytes of the XFER sequence not released yet
         self.keys_sent = False
         self._line_parser = build_line_parser()
@@ -373,6 +375,7 @@ class Session:
     def open_listener(self, sel):
         """Open a listener (grabbed unless --no-grab). GrabFailed propagates."""
         node = self.wireless_node(sel)
+        self._last_node = node
         lis = self.listener_factory()
         lis.open(node, grab=not self.no_grab)
         if not self.no_grab and not lis.grabbed:
@@ -384,9 +387,59 @@ class Session:
         """Open the session listener; a failed grab is a warning, not an error."""
         try:
             self.listener = self.open_listener(sel)
+            self.listener_node = self._last_node
         except device.GrabFailed as e:
             self.warn(f"warning: {e}; key-carrying frames are refused")
             self.listener = None
+
+    def adopt_listener(self, listener) -> None:
+        """Use a listener opened elsewhere; its node is looked up by path."""
+        self.listener = listener
+        self.listener_node = None
+        if listener is not None and getattr(listener, "path", None):
+            self.listener_node = next(
+                (n for n in self.scan() if n.path == listener.path), None)
+
+    def drop_listener(self, why: str) -> None:
+        """Close the session listener (releases any grab) and warn."""
+        lis, self.listener, self.listener_node = self.listener, None, None
+        if lis is not None:
+            try:
+                lis.close()
+            except Exception:
+                pass
+            self.warn(f"warning: wireless listener closed: {why}; key-carrying frames "
+                      "are refused until it is reopened")
+
+    def listener_gone(self, exc: BaseException) -> bool:
+        """True (and the listener dropped) if ``exc`` came from the listener."""
+        lis = self.listener
+        if lis is not None and getattr(lis, "path", None) and str(exc).startswith(lis.path):
+            self.drop_listener(str(exc))
+            return True
+        return False
+
+    def grab_intact(self) -> str | None:
+        """None if the session listener still grabs every event node of its
+        device, else why not. Re-scans sysfs: a node that vanished, or a new
+        event node (a re-paired BT device), means keys could reach the desktop."""
+        lis = self.listener
+        if lis is None or not lis.grabbed:
+            return "no grabbed wireless node is open"
+        base = self.listener_node
+        if base is None:
+            return f"{lis.path}: unknown device, its grab cannot be checked"
+        cur = next((n for n in self.scan() if n.path == base.path
+                    and (n.bus, n.vid, n.pid) == (base.bus, base.vid, base.pid)), None)
+        if cur is None:
+            return f"{base.path} ({base.name!r}) is gone"
+        grabbed = set(base.event_nodes) | set(base.grab_nodes)
+        now = set(cur.event_nodes) | set(cur.grab_nodes)
+        if grabbed - now:
+            return f"grabbed event node(s) gone: {', '.join(sorted(grabbed - now))}"
+        if now - grabbed:
+            return f"new event node(s) not grabbed: {', '.join(sorted(now - grabbed))}"
+        return None
 
     def close(self):
         try:
@@ -396,6 +449,7 @@ class Session:
                 self.listener.close()
         finally:
             self.listener = None
+            self.listener_node = None
             self.close_bridge()
 
     def _drain(self):
@@ -404,7 +458,8 @@ class Session:
         while (left := deadline - self.clock()) > 0:
             try:
                 r = self.listener.read(left)
-            except DeviceError:
+            except DeviceError as e:
+                self.listener_gone(e)
                 return
             if r is None:
                 return
@@ -430,12 +485,15 @@ class Session:
         if reason and not force:
             raise Refused(f"refused: {label}: {reason}")
         key = staged[0] if staged and carries_keys(staged[0]) else _key_cmd_in(stream)
-        if key is not None and not (no_grab or (self.listener is not None
-                                                and self.listener.grabbed)):
-            raise Refused(
-                f"refused: {label}: cmd {key:#04x} carries key data and would type on the "
-                "paired host. Open the wireless side with a grab (--bt / run|repl --bt, "
-                "--dongle, --hidraw) or pass --no-grab")
+        if key is not None and not no_grab:
+            why = self.grab_intact()
+            if why is not None:
+                if self.listener is not None:
+                    self.drop_listener(why)
+                raise Refused(
+                    f"refused: {label}: cmd {key:#04x} carries key data and would type on the "
+                    f"paired host ({why}). Open the wireless side with a grab "
+                    "(--bt / run|repl --bt, --dongle, --hidraw) or pass --no-grab")
         if key is not None:
             self.keys_sent = True
 
@@ -501,7 +559,8 @@ class Session:
             self.warn(str(e))
             return 2, str(e)
         except DeviceGone as e:
-            self.close_bridge()
+            if not self.listener_gone(e):
+                self.close_bridge()
             msg = f"error: {e}"
             self.warn(msg)
             return 1, msg

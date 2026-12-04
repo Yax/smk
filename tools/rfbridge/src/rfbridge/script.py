@@ -118,7 +118,7 @@ def _expect(listener, prefix: bytes, within: float, clock) -> tuple[bool, str]:
 
 
 def run(lines, bridge, listener, *, force=False, no_grab=False, out=None, err=None,
-        clock=time.monotonic, sleep=time.sleep, session=None) -> list[StepResult]:
+        clock=time.monotonic, sleep=time.sleep, scan=None, session=None) -> list[StepResult]:
     """Run a script. ``bridge`` and ``listener`` follow the device.Bridge /
     device.Listener interfaces (``listener`` may be None). With ``session``
     (a cli.Session), its bridge, listener and flags are used instead."""
@@ -126,8 +126,8 @@ def run(lines, bridge, listener, *, force=False, no_grab=False, out=None, err=No
 
     if session is None:
         session = Session(bridge=bridge, out=out, err=err or io.StringIO(), force=force,
-                          no_grab=no_grab, clock=clock, sleep=sleep)
-        session.listener = listener
+                          no_grab=no_grab, clock=clock, sleep=sleep, scan=scan)
+        session.adopt_listener(listener)
     else:
         clock, sleep = session.clock, session.sleep
     try:
@@ -146,6 +146,7 @@ def run(lines, bridge, listener, *, force=False, no_grab=False, out=None, err=No
             try:
                 ok, msg = _expect(session.listener, *st.value, clock)
             except DeviceError as e:
+                session.listener_gone(e)
                 ok, msg = False, f"expect: {e}"
             (session.say if ok else session.warn)(msg)
             results.append(StepResult(st.lineno, st.line, ok, 0 if ok else 1, msg))

@@ -13,7 +13,8 @@ def opened(b):
 def go(lines, bridge=None, listener=None, **kw):
     out = io.StringIO()
     b = opened(bridge or FakeBridge())
-    res = script.run(lines, b, listener, out=out, sleep=kw.pop("sleep", lambda s: None), **kw)
+    res = script.run(lines, b, listener, out=out, sleep=kw.pop("sleep", lambda s: None),
+                     scan=kw.pop("scan", nodes), **kw)
     return res, b, out.getvalue()
 
 
@@ -101,3 +102,15 @@ def test_run_subcommand(tmp_path):
                   scan=nodes, out=out, err=err, config_dir=str(tmp_path))
     assert rc == 1
     assert lis2.closed >= 1
+
+
+def test_script_key_frame_refused_after_listener_gone():
+    from rfbridge import device as d
+    payload = " ".join(["00"] * 10)
+    lis = FakeListener([d.DeviceGone("/dev/hidraw3: device gone (No such device)")])
+    lis.open(nodes()[1], grab=True)
+    res, b, out = go(["expect 01", f"frame consumer {payload}"], listener=lis)
+    assert not res[0].ok and lis.closed == 1
+    # the script stopped at the expect; a fresh run on the dropped listener refuses
+    res, b, out = go([f"frame consumer {payload}"], listener=lis)
+    assert not res[0].ok and res[0].code == 2
