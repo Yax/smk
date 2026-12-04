@@ -1,0 +1,15 @@
+# Per-module options of the meson `sim-tests` suite, read by meson.build at
+# configure time (re-run `meson setup --reconfigure build` after a change).
+# A module that is not listed here gets the defaults: timeout 180 s,
+# priority 0, runs in parallel with the others.
+#
+# Columns: module, timeout in seconds (with margin for a slow machine that
+# runs two modules at once), priority (higher starts first: start the long
+# modules early), parallel (`no` = run alone).
+#
+# test_source_breakpoints runs one long simulation under a 30 s limit of its
+# own, so it runs alone and first.
+
+test_source_breakpoints  300  20  no
+test_k530_leds           600  10  yes
+test_k530_minimal        600  5   yes

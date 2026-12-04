@@ -554,9 +554,14 @@ alias_target('examples', example_hexes)
 # `meson setup --reconfigure build`. Only registered when both the simulator and
 # python3 are available; a module skips if its firmware .hex is not built yet.
 #
+# The suite is no longer a single test named `sim-tests`: select it with
+# --suite (`meson test -C build sim-tests` now matches no test).
+#
 #   meson test -C build --suite sim-tests -j 2 --print-errorlogs
 #
 # (-j 2 suits a 2-core machine; meson's default is one test per CPU thread.)
+# Per-module timeout, start order and parallelism come from
+# tests/sim_tests.txt, so no test module is named here.
 sim = find_program('ucsim-sh68f90', required : false)
 py = find_program('python3', required : false)
 if sim.found() and py.found()
@@ -567,10 +572,23 @@ if sim.found() and py.found()
         join_paths(dir_base, 'tests'),
         check : true,
     ).stdout().strip().split('\n')
-    # Timeouts in seconds, with margin for a slow machine running two modules at
-    # once.
-    sim_test_slow = {'test_k530_leds' : 600, 'test_k530_minimal' : 300, 'test_source_breakpoints' : 300}
+    sim_test_options = {}
+    foreach line : import('fs').read(join_paths(dir_base, 'tests', 'sim_tests.txt')).split('\n')
+        fields = []
+        foreach f : line.strip().split(' ')
+            if f != ''
+                fields += f
+            endif
+        endforeach
+        if fields.length() > 0 and not fields[0].startswith('#')
+            if fields.length() != 4
+                error('tests/sim_tests.txt: expected 4 fields, got: ' + line)
+            endif
+            sim_test_options += {fields[0] : fields}
+        endif
+    endforeach
     foreach mod : sim_test_modules
+        opts = sim_test_options.get(mod, [mod, '180', '0', 'yes'])
         test(
             mod,
             py,
@@ -587,12 +605,9 @@ if sim.found() and py.found()
             ],
             env : {'SMK_UCSIM' : sim.full_path()},
             suite : 'sim-tests',
-            timeout : sim_test_slow.get(mod, 180),
-            # test_source_breakpoints runs one long simulation under a 30 s
-            # limit of its own: it runs alone, first; then the two longest
-            # modules, test_k530_leds and test_k530_minimal, start before the rest.
-            is_parallel : mod != 'test_source_breakpoints',
-            priority : {'test_source_breakpoints' : 20, 'test_k530_leds' : 10, 'test_k530_minimal' : 5}.get(mod, 0),
+            timeout : opts[1].to_int(),
+            is_parallel : opts[3] != 'no',
+            priority : opts[2].to_int(),
         )
     endforeach
 endif

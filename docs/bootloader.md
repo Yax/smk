@@ -191,8 +191,10 @@ page 0 for each flash operation, restoring whatever page the caller had.
 `tests/test_boot_isp.py` and `tests/test_boot_chord.py` run the bootloader in
 the patched uCsim simulator (`nix build .#ucsim-sh68f90`), which models the SIE
 well enough to enumerate it and read a page back, and drives the key matrix at
-pin level so the chord decision is the real scan. They run as part of
-`meson test`.
+pin level so the chord decision is the real scan. They run as part of the
+`sim-tests` suite: `meson test -C build --suite sim-tests` (each test module is
+its own meson test, so the suite is selected with `--suite`; the old
+`meson test -C build sim-tests` matches no test).
 
 The simulator's SIE stops feeding EP0 IN completions after 16 packets, so a
 page read is checked over its first 120 bytes rather than all 2050.
