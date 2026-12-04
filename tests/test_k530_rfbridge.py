@@ -2,7 +2,8 @@
 """Redragon K530 Pro: the RF bridge test image (layout `rfbridge`). It boots
 to the main loop, never marks the settings dirty from its keymap, and leaves
 every BK3632 link line an input at boot (nothing goes to the BK3632 until the
-host asks).
+host asks). TestRfbridgeEscape checks both ways back to the stock ISP on this
+image: a key held at power-on and HID feature report 5.
 
 Run from the repo root (inside `nix develop`, after building firmware):
 
@@ -18,7 +19,9 @@ import unittest
 from pathlib import Path
 
 from sim import Sim, find_board_firmware, read_intel_hex
-from devices import K530Sim, P0, P4, P5, P7
+from devices import K530Sim, P0, P4, P5, P7, power_on
+# A module, not its classes: importing a TestCase class would run it here as well.
+import test_k530_early_isp as early_isp
 
 FIRMWARE = find_board_firmware("redragon-k530-pro", "rfbridge")
 
@@ -31,6 +34,7 @@ DPL, DPH = 0x82, 0x83   # SDCC passes a function's first argument in DPL (uint16
 NO_SWITCH = {(12, 2), (11, 3), (12, 3), (3, 4), (4, 4), (6, 4), (7, 4), (10, 4), (11, 4)}
 KEYS = [(c, r) for r in range(5) for c in range(14) if (c, r) not in NO_SWITCH]
 ESC = (0, 0)
+ENTER, SPACE = (13, 2), (5, 4)
 
 SCANS = 3   # full key scans per press and per release (as test_k530_leds.drive)
 
@@ -133,6 +137,57 @@ class TestK530Rfbridge(unittest.TestCase):
                 # MISO P0.6, ACK P4.2: never outputs
                 self.assertEqual(p0cr & 0x40, 0, f"{when}: P0CR 0x{p0cr:02x}: MISO is an output")
                 self.assertEqual(p4cr & 0x04, 0, f"{when}: P4CR 0x{p4cr:02x}: ACK is an output")
+
+
+class TestRfbridgeEscape(unittest.TestCase):
+    """The two ways back to the stock ISP on this image (as
+    test_k530_minimal.TestMinimalEscape): a key held at power-on reaches the
+    stock ISP entry 0xFF00 with the entry state test_k530_early_isp.py checks,
+    and HID feature report 5 [05 75] jumps there. The power-on part reuses the
+    module session (each power-on resets it); each report-5 test opens a fresh
+    simulator, because the simulated SIE stops chaining EP0 IN packets after 16
+    per process."""
+
+    def setUp(self):
+        KB.matrix.clear()
+
+    def tearDown(self):
+        KB.matrix.clear()
+
+    def power_on(self, pressed=(), **kw):
+        result, _ = power_on(pressed, sess=KB, **kw)
+        return result
+
+    def test_no_key_boots_app(self):
+        self.assertEqual(self.power_on(), "app")
+        self.assertEqual(KB.early_reads, early_isp.SAMPLES)
+
+    def test_no_key_from_stock_boot_clock_boots_app(self):
+        self.assertEqual(self.power_on(stage_sfr=early_isp.STOCK_ENTRY_SFRS), "app")
+
+    def test_key_held_enters_isp(self):
+        """Esc, Enter and Space: three rows and three column ports."""
+        for key in (ESC, ENTER, SPACE):
+            with self.subTest(key=key):
+                self.assertEqual(self.power_on([key]), "isp")
+                early_isp.check_isp_entry_state(self, KB)
+
+    def test_key_held_from_stock_boot_clock(self):
+        """From the clock the stock bootloader hands over (24 MHz RC, PLL off)."""
+        self.assertEqual(self.power_on([ESC], stage_sfr=early_isp.STOCK_ENTRY_SFRS), "isp")
+        early_isp.check_isp_entry_state(self, KB)
+
+    def test_report5_jumps(self):
+        sim = Sim(firmware=FIRMWARE)
+        out = sim.trigger_isp_jump()
+        self.assertEqual(sim.stopped_at(out), sim.ISP_BOOTLOADER, out)
+        self.assertEqual((sim.acc(out), sim.reg_b(out)), (sim.ISP_MAGIC_ACC, sim.ISP_MAGIC_B))
+
+    def test_report5_wrong_payload_no_jump(self):
+        sim = Sim(firmware=FIRMWARE)
+        out = sim.trigger_isp_jump(confirm=(0x05, 0x00))
+        self.assertEqual(sim.stopped_at(out), sim.SLED_END, "usb_task() must return without a jump")
+        self.assertNotEqual(sim.acc(out), sim.ISP_MAGIC_ACC, "isp_jump()'s A = 0x5A must not have run")
 
 
 # --- USB request/response channel (rfbridge_proto.h) -----------------------
@@ -502,6 +557,15 @@ IDLE_PULLUP, IDLE_FLOAT, IDLE_DRIVE_HIGH = 0, 1, 2
 SP = 0x81
 
 
+def map_labels_missing(kb, what):
+    """A .map label the tests need is missing. An image with the bridge code
+    (rfb_watch linked) must have it: fail, never skip, so a broken .map cannot
+    hide the timing tests. Skip only on an image without the bridge."""
+    if "rfb_watch" in kb.sym:
+        raise AssertionError(f"{what}, but the firmware has rfb_watch: the .map is incomplete")
+    raise unittest.SkipTest(what)
+
+
 def map_module_code(kb, module):
     """(lowest, highest + 1) code address of a module's functions: their
     start/end labels (G$, XG$, F<module>$, XF<module>$) in the .map."""
@@ -514,7 +578,7 @@ def map_module_code(kb, module):
             if m:
                 addrs.append(int(m.group(1), 16))
     if not addrs:
-        raise unittest.SkipTest(f"no {module} code in the .map")
+        map_labels_missing(kb, f"no {module} code in the .map")
     return min(addrs), max(addrs) + 1
 
 
@@ -786,7 +850,7 @@ def map_code_end(kb, name):
             m = pat.match(line)
             if m:
                 return int(m.group(1), 16)
-    raise unittest.SkipTest(f"no XG${name} in the .map")
+    map_labels_missing(kb, f"no XG${name} in the .map")
 
 
 class TestK530RfbWatch(RfbLinkCase):
