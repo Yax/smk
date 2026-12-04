@@ -1,0 +1,22 @@
+[project]
+name = "rfbridge"
+version = "0.1.0"
+description = "Host tool for the K530 Pro rfbridge test image (BK3632 link bench)"
+readme = "README.md"
+authors = [
+    { name = "Yax", email = "84942+Yax@users.noreply.github.com" }
+]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+rfbridge = "rfbridge.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
