@@ -16,15 +16,6 @@
 #define PWM_PERDH_INIT ((uint8_t)(PWM_PERD >> 8))
 #define PWM_PERDL_INIT ((uint8_t)(PWM_PERD))
 
-#define KB_C_P2_MASK (uint8_t)(KB_C13_P2_1 | KB_C12_P2_2 | KB_C11_P2_3 | KB_C10_P2_4 | KB_C9_P2_5)
-#define KB_C_P3_MASK (uint8_t)(KB_C8_P3_0 | KB_C7_P3_1 | KB_C6_P3_2 | KB_C5_P3_3 | KB_C4_P3_4 | KB_C3_P3_5)
-#define KB_C_P5_MASK (uint8_t)(KB_C0_P5_0 | KB_C1_P5_1 | KB_C2_P5_2)
-
-#define SINKS_P0 (uint8_t)(RGB_R2R_P0_2 | RGB_R0B_P0_3 | RGB_R0R_P0_4)
-#define SINKS_P4 (uint8_t)(RGB_RXB_P4_0 | RGB_RXR_P4_1 | RGB_R4R_P4_3 | RGB_R4B_P4_4 | RGB_R3R_P4_5 | RGB_R3B_P4_6)
-#define SINKS_P5 (uint8_t)(RGB_R2B_P5_7)
-#define SINKS_P6 (uint8_t)0xFF // all of P6, P6.0 = LED row X green
-
 void user_gpio_init();
 void user_pwm_init();
 
@@ -57,9 +48,9 @@ void user_gpio_init()
     // (stock drives them push-pull; the radio is unused here). P0.6 MISO input,
     // no pull-up, as stock. No pull-ups on the sink outputs (stock has them; they
     // do nothing on an output). P0.0/P0.1 are USB D-/D+: latch never touched.
-    GPIO_LOW(0, SINKS_P0);
+    GPIO_LOW(0, LED_SINKS_P0);
     GPIO_HIGH(0, RF_BB_SPI_MOT_P0_5 | RF_BB_SPI_MOSI_P0_7);
-    GPIO_DIR_WRITE(0, SINKS_P0);
+    GPIO_DIR_WRITE(0, LED_SINKS_P0);
     GPIO_PULLUP_WRITE(0, (uint8_t)(RF_BB_SPI_MOT_P0_5 | RF_BB_SPI_MOSI_P0_7));
 
     // P1: CR 0x3E, PCR 0x00 (stock 0x3E / 0x3F / latch 0x00).
@@ -86,9 +77,9 @@ void user_gpio_init()
     // P4.0, P4.1, P4.3-6 LED sinks out low. P4.7 SCK: latch high + pull-up, input
     // (stock: push-pull high). P4.2 ACK input, no pull-up, as stock. No pull-ups
     // on the sink outputs.
-    GPIO_LOW(4, SINKS_P4);
+    GPIO_LOW(4, LED_SINKS_P4);
     GPIO_HIGH(4, RF_BB_SPI_SCK_P4_7);
-    GPIO_DIR_WRITE(4, SINKS_P4);
+    GPIO_DIR_WRITE(4, LED_SINKS_P4);
     GPIO_PULLUP_WRITE(4, RF_BB_SPI_SCK_P4_7);
 
     // P5: CR 0x87, PCR 0x18 (stock 0x87 / 0xDF / latch 0x00).
@@ -96,14 +87,14 @@ void user_gpio_init()
     // (charge status) no pull-up, as stock. P5.6 (K1) no pull-up until the
     // wireless plan reads it (stock: pull-up). No pull-ups on C0-C2 outside the
     // scan, none on the P5.7 sink.
-    GPIO_LOW(5, (uint8_t)(KB_C_P5_MASK | SINKS_P5));
-    GPIO_DIR_WRITE(5, (uint8_t)(KB_C_P5_MASK | SINKS_P5));
+    GPIO_LOW(5, (uint8_t)(KB_C_P5_MASK | LED_SINKS_P5));
+    GPIO_DIR_WRITE(5, (uint8_t)(KB_C_P5_MASK | LED_SINKS_P5));
     GPIO_PULLUP_WRITE(5, (uint8_t)(KB_R3_P5_3 | KB_R4_P5_4));
 
     // P6: CR 0xFF, PCR 0x00 (stock 0xFF / 0xFF / latch 0x00). All LED sinks out
     // low; no pull-ups on outputs.
     GPIO_WRITE(6, 0x00);
-    GPIO_DIR_WRITE(6, SINKS_P6);
+    GPIO_DIR_WRITE(6, LED_SINKS_P6);
     GPIO_PULLUP_WRITE(6, 0);
 
     // P7: CR 0xC0, PCR 0x1F (stock 0xD0 / 0xCF / latch 0x50).

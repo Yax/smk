@@ -467,7 +467,12 @@ class K530Sim(Air60Sim):
     layout; any K530 hex works."""
 
     def __init__(self, firmware=None, sim=None):
-        super().__init__(firmware or find_board_firmware("redragon-k530-pro"), sim)
+        firmware = firmware or find_board_firmware("redragon-k530-pro")
+        if firmware is None:
+            # Never fall back to Air60Sim's default (the nuphy hex).
+            raise FileNotFoundError("no redragon-k530-pro firmware .hex (build it: "
+                                    "meson compile -C build redragon-k530-pro_default_smk.hex)")
+        super().__init__(firmware, sim)
         self.matrix = KeyMatrix(strict=True, col_pin=K530_COL_PIN)
 
     def boot(self):

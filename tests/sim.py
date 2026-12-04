@@ -50,11 +50,15 @@ BOARD_FIRMWARE_ENV = {"redragon-k530-pro": "SMK_K530_FIRMWARE"}
 
 def find_board_firmware(board, layout="default"):
     """The built `<board>_<layout>_smk.hex`, or None if it is not built. The
-    board's env var (BOARD_FIRMWARE_ENV) overrides the search; otherwise look in
-    the cwd (`meson test` runs from the build dir) and REPO_ROOT/build."""
+    board's env var (BOARD_FIRMWARE_ENV) overrides the search and must name an
+    existing file (FileNotFoundError otherwise, never a silent fallback);
+    without it, look in the cwd (`meson test` runs from the build dir) and
+    REPO_ROOT/build."""
     env_name = BOARD_FIRMWARE_ENV.get(board)
     env = os.environ.get(env_name) if env_name else None
-    if env and Path(env).exists():
+    if env:
+        if not Path(env).exists():
+            raise FileNotFoundError(f"{env_name}={env}: no such firmware file")
         return env
     name = f"{board}_{layout}_smk.hex"
     for d in (Path.cwd(), REPO_ROOT / "build"):
