@@ -117,10 +117,14 @@ class FakeBridge:
 
 
 class FakeListener:
-    """``reports``: list of (t, bytes), or an exception instance to raise."""
+    """``reports``: list of (t, bytes), or an exception instance to raise.
+    ``ready``: optional callable; while it returns False no report has arrived
+    yet (read returns None), e.g. ``lambda: Op.FRAME in bridge.ops()`` for a
+    report the BK3632 sends only after a frame."""
 
-    def __init__(self, reports=(), grab_ok=True, has_events=True):
+    def __init__(self, reports=(), grab_ok=True, has_events=True, ready=None):
         self.reports = list(reports)
+        self.ready = ready
         self.grab_ok = grab_ok
         self.has_events = has_events
         self.grabbed = False
@@ -140,7 +144,7 @@ class FakeListener:
 
     def read(self, timeout):
         self.reads.append(timeout)
-        if not self.reports:
+        if not self.reports or (self.ready is not None and not self.ready()):
             return None
         r = self.reports.pop(0)
         if isinstance(r, BaseException):

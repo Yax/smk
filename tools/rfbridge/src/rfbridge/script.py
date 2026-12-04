@@ -12,6 +12,12 @@ Syntax, one step per line:
 
 Every line is parsed before the first one runs: a bad line runs nothing. The
 first failing step stops the script.
+
+Before each command step, the wireless reports already queued are read
+without waiting and printed as "drained": an ``expect`` only sees reports
+that arrive after the command before it. When the script ends (passed or
+failed) with a key still held by its last key frame, the session sends the
+empty report of that cmd (``Session.release_keys``).
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from .device import DeviceError
 
 FORBIDDEN = ("repl", "run", "listen")
 EXPECT_DEFAULT_MS = 1000
+DRAIN_MAX = 256  # at most this many queued reports dropped before one step
 
 
 @dataclass
@@ -117,6 +124,22 @@ def _expect(listener, prefix: bytes, within: float, clock) -> tuple[bool, str]:
     return False, f"expect {want}: nothing matched within {within * 1000:.0f} ms{seen}"
 
 
+def _drain_stale(session) -> None:
+    """Read and print the wireless reports already queued, without waiting."""
+    lis = session.listener
+    if lis is None:
+        return
+    for _ in range(DRAIN_MAX):
+        try:
+            r = lis.read(0)
+        except DeviceError as e:
+            session.listener_gone(e)
+            return
+        if r is None:
+            return
+        session.say(f"drained stale wireless report: {r[1].hex(' ').upper()}")
+
+
 def run(lines, bridge, listener, *, force=False, no_grab=False, out=None, err=None,
         clock=time.monotonic, sleep=time.sleep, scan=None, session=None) -> list[StepResult]:
     """Run a script. ``bridge`` and ``listener`` follow the device.Bridge /
@@ -137,22 +160,26 @@ def run(lines, bridge, listener, *, force=False, no_grab=False, out=None, err=No
         return [StepResult(e.lineno, e.line, False, 2, e.message)]
 
     results = []
-    for st in steps:
-        if st.kind == "sleep":
-            sleep(st.value)
-            results.append(StepResult(st.lineno, st.line, True))
-            continue
-        if st.kind == "expect":
-            try:
-                ok, msg = _expect(session.listener, *st.value, clock)
-            except DeviceError as e:
-                session.listener_gone(e)
-                ok, msg = False, f"expect: {e}"
-            (session.say if ok else session.warn)(msg)
-            results.append(StepResult(st.lineno, st.line, ok, 0 if ok else 1, msg))
-        else:
-            code, msg = session.execute_msg(st.argv)
-            results.append(StepResult(st.lineno, st.line, code == 0, code, msg))
-        if not results[-1].ok:
-            break
+    try:
+        for st in steps:
+            if st.kind == "sleep":
+                sleep(st.value)
+                results.append(StepResult(st.lineno, st.line, True))
+                continue
+            if st.kind == "expect":
+                try:
+                    ok, msg = _expect(session.listener, *st.value, clock)
+                except DeviceError as e:
+                    session.listener_gone(e)
+                    ok, msg = False, f"expect: {e}"
+                (session.say if ok else session.warn)(msg)
+                results.append(StepResult(st.lineno, st.line, ok, 0 if ok else 1, msg))
+            else:
+                _drain_stale(session)
+                code, msg = session.execute_msg(st.argv)
+                results.append(StepResult(st.lineno, st.line, code == 0, code, msg))
+            if not results[-1].ok:
+                break
+    finally:
+        session.release_keys()
     return results

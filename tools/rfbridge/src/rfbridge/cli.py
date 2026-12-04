@@ -64,6 +64,11 @@ _STATUS_HELP = {
     Status.BAD_ARG: "a parameter is out of range; the firmware changed nothing",
 }
 
+OPEN_XFER_MSG = ("warning: an xfer without --release left the link lines asserted "
+                 "(MOT/CS still low, the BK3632 may be waiting for more bytes). "
+                 "Release them: `xfer --release …`, or `drive cs high` then `drive mot high`")
+KEY_FLAG_INDEX = 6  # key-report payload [mods, k1..k5, flag, 21 x 00]: the flag is no key
+
 PARTIAL_FRAME_MSG = ("ends with the start of a frame (AA…); a following xfer could complete "
                      "a dangerous command; use --force")
 
@@ -220,7 +225,11 @@ def build_parser() -> argparse.ArgumentParser:
                     "Needs hidraw access (sudo).",
         epilog="Exit codes: 0 OK, 1 device/request error, 2 usage error or refused command.",
     )
-    p.add_argument("--hidraw", metavar="PATH", help="the rfbridge hidraw node (default: scan)")
+    p.add_argument("--hidraw", metavar="PATH",
+                   help="the rfbridge hidraw node (default: scan); it must still be "
+                        "258a:0049 iface 1 named 'K530 Pro SMK'")
+    p.add_argument("--any-bridge", dest="any_bridge", action="store_true",
+                   help="with --hidraw: open that node as the bridge without the identity check")
     p.add_argument("--bt", nargs="?", const="", metavar="NAME",
                    help="also open and grab the Bluetooth HID node (NAME: part of its name)")
     p.add_argument("--dongle-id", metavar="VID:PID", help="the USB dongle's id")
@@ -289,7 +298,7 @@ class Session:
 
     def __init__(self, *, bridge=None, listener_factory=None, scan=None, out=None, err=None,
                  config_dir=None, force=False, no_grab=False, hidraw=None, dongle_id=None,
-                 clock=None, sleep=None):
+                 clock=None, sleep=None, any_bridge=False):
         self.bridge = bridge if bridge is not None else Bridge()
         self.listener_factory = listener_factory or Listener
         self.scan = scan or device.scan
@@ -299,6 +308,7 @@ class Session:
         self.force = force
         self.no_grab = no_grab
         self.hidraw = hidraw
+        self.any_bridge = any_bridge
         self.dongle_id = dongle_id
         self.clock = clock or time.monotonic
         self.sleep = sleep or time.sleep
@@ -307,6 +317,8 @@ class Session:
         self.listener_node = None  # the HidNode it was opened on (what it grabbed)
         self.open_xfer = b""  # bytes of the XFER sequence not released yet
         self.keys_sent = False
+        self.last_key = None  # (cmd, payload) of the last key-carrying frame sent
+        self._warned_xfer = b""
         self._line_parser = build_line_parser()
 
     # -- output
@@ -320,9 +332,24 @@ class Session:
     def _need_bridge(self):
         if not self.bridge.is_open:
             nodes = self.scan()
-            if self.hidraw:
+            if self.hidraw and self.any_bridge:
                 node = next((n for n in nodes if n.path == self.hidraw), None) \
                     or HidNode(self.hidraw, 0, 0, 0, "", None)
+                self.warn(f"{self.hidraw}: opened as the bridge without the identity check "
+                          "(--any-bridge)")
+            elif self.hidraw:
+                at = [n for n in nodes if n.path == self.hidraw]
+                try:
+                    node = device.find_bridge(at)
+                except device.NotFound:
+                    seen = (f"{at[0].vid:04x}:{at[0].pid:04x} iface {at[0].iface} "
+                            f"{at[0].name!r}") if at else "no such hidraw node"
+                    raise device.NotFound(
+                        f"{self.hidraw} is not the rfbridge ({seen}); the bridge is "
+                        f"{device.BRIDGE_VID:04x}:{device.BRIDGE_PID:04x} iface "
+                        f"{device.BRIDGE_IFACE} with {device.BRIDGE_NAME!r} in its name. "
+                        "Leave out --hidraw to scan, or add --any-bridge to skip this check") \
+                        from None
             else:
                 node = device.find_bridge(nodes)
             self.open_xfer = b""
@@ -441,7 +468,47 @@ class Session:
             return f"new event node(s) not grabbed: {', '.join(sorted(now - grabbed))}"
         return None
 
+    def release_keys(self) -> None:
+        """If the last key-carrying frame sent held a key, send the empty
+        report of the same cmd (same length; key-report keeps its flag byte
+        set, as rf_send_kro_report sends an empty report). Only while the
+        bridge is still open: it never reopens a device for this. The
+        dangerous-frame check still runs; the grab check does not, because an
+        empty report types nothing."""
+        last, self.last_key = self.last_key, None
+        if last is None or not self.bridge.is_open:
+            return
+        cmd_no, payload = last
+        held = [b for i, b in enumerate(payload) if not (cmd_no == 0x02 and i == KEY_FLAG_INDEX)]
+        if not any(held):
+            return
+        empty = bytearray(len(payload))
+        if cmd_no == 0x02 and len(payload) > KEY_FLAG_INDEX:
+            empty[KEY_FLAG_INDEX] = 1
+        empty = bytes(empty)
+        try:
+            self._check_wire(f"key release (cmd {cmd_no:#04x})", build_frame(cmd_no, empty),
+                             force=False, no_grab=True, staged=(cmd_no, empty))
+            staged = bytes([cmd_no]) + empty
+            self.load(staged)
+            self.req(Op.FRAME, len(staged))
+            self.open_xfer = b""
+            self.warn(f"released held keys: sent an empty cmd {cmd_no:#04x} report")
+        except (Refused, DeviceError, OSError) as e:
+            self.warn(f"warning: could not release held keys (cmd {cmd_no:#04x}): {e}")
+
+    def warn_open_xfer(self) -> None:
+        """Warn once per open XFER sequence that the link lines stay asserted."""
+        if self.open_xfer and self.open_xfer != self._warned_xfer and self.bridge.is_open:
+            self._warned_xfer = self.open_xfer
+            self.warn(OPEN_XFER_MSG)
+
     def close(self):
+        try:
+            self.release_keys()
+            self.warn_open_xfer()
+        except Exception as e:  # never keep the grab because of a failed release
+            self.warn(f"warning: {e}")
         try:
             if self.listener is not None:
                 if self.keys_sent:
@@ -634,6 +701,8 @@ class Session:
         frame = build_frame(cmd_no, payload)
         self._check_wire(f"frame {label}", frame, force, no_grab, staged=(cmd_no, payload))
         staged = bytes([cmd_no]) + payload
+        if carries_keys(cmd_no):
+            self.last_key = (cmd_no, payload)  # before sending: a timeout may still have sent it
         self.load(staged)
         data = self.req(Op.FRAME, len(staged))
         self.open_xfer = b""
@@ -653,6 +722,8 @@ class Session:
             self._check_wire(f"recv --query {label}", frame + b"\xff" * args.count, force,
                              no_grab, staged=(cmd_no, payload))
             staged = bytes([cmd_no]) + payload
+            if carries_keys(cmd_no):
+                self.last_key = (cmd_no, payload)
             self.load(staged)
             flags, n = RECV_SEND_FRAME, len(staged)
         else:
@@ -810,6 +881,7 @@ class Repl(cmd.Cmd):
             return False
         if line == "EOF":
             self.session.say("")
+            self.session.warn_open_xfer()
             return True
         try:
             tokens = shlex.split(line)
@@ -818,6 +890,7 @@ class Repl(cmd.Cmd):
             return False
         head = tokens[0]
         if head in ("quit", "exit", "q"):
+            self.session.warn_open_xfer()
             return True
         if head in ("help", "?"):
             self._help(tokens[1:])
@@ -854,12 +927,15 @@ def main(argv=None, *, bridge=None, listener_factory=None, scan=None, out=None, 
     err = err or sys.stderr
     try:
         dongle_id = check_vid_pid(args.dongle_id) if args.dongle_id else None
+        if args.any_bridge and not args.hidraw:
+            raise UsageError("--any-bridge needs --hidraw PATH (the node to use as the bridge)")
     except UsageError as e:
         print(e, file=err)
         return 2
     s = Session(bridge=bridge, listener_factory=listener_factory, scan=scan, out=out, err=err,
                 config_dir=config_dir, force=args.force, no_grab=args.no_grab,
-                hidraw=args.hidraw, dongle_id=dongle_id, clock=clock, sleep=sleep)
+                hidraw=args.hidraw, dongle_id=dongle_id, clock=clock, sleep=sleep,
+                any_bridge=args.any_bridge)
     try:
         if args.save:
             if not dongle_id:

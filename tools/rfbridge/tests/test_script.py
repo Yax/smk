@@ -19,12 +19,14 @@ def go(lines, bridge=None, listener=None, **kw):
 
 
 def test_script_expect_pass():
-    lis = FakeListener([(1.0, b"\x05\x00"), (1.1, b"\x01\x02\x03")])
+    b = FakeBridge()
+    lis = FakeListener([(1.0, b"\x05\x00"), (1.1, b"\x01\x02\x03")],
+                       ready=lambda: Op.FRAME in b.ops())
     res, b, out = go(["# a comment", "", "frame status-query", "expect 01 02 within 500"],
-                     listener=lis)
+                     bridge=b, listener=lis)
     assert [r.ok for r in res] == [True, True]
     assert b.ops() == ["load", Op.FRAME]
-    assert lis.reads and lis.reads[0] <= 0.5
+    assert [t for t in lis.reads if t > 0][0] <= 0.5
 
 
 def test_script_expect_timeout_fails():
@@ -92,9 +94,10 @@ def test_script_key_frame_needs_grab():
 def test_run_subcommand(tmp_path):
     f = tmp_path / "s.txt"
     f.write_text("ping\nexpect 01 within 10\n")
-    lis = FakeListener([(1.0, b"\x01")])
+    b = FakeBridge()
+    lis = FakeListener([(1.0, b"\x01")], ready=lambda: Op.PING in b.ops())
     out, err = io.StringIO(), io.StringIO()
-    rc = cli.main(["run", str(f), "--bt"], bridge=FakeBridge(), listener_factory=lambda: lis,
+    rc = cli.main(["run", str(f), "--bt"], bridge=b, listener_factory=lambda: lis,
                   scan=nodes, out=out, err=err, config_dir=str(tmp_path))
     assert rc == 0, err.getvalue()
     lis2 = FakeListener()
@@ -114,3 +117,68 @@ def test_script_key_frame_refused_after_listener_gone():
     # the script stopped at the expect; a fresh run on the dropped listener refuses
     res, b, out = go([f"frame consumer {payload}"], listener=lis)
     assert not res[0].ok and res[0].code == 2
+
+
+# ------------------------------------------- stale reports, held keys
+
+
+def test_expect_ignores_report_that_arrived_before_the_step():
+    # A report from before the frame (say a key echo of an earlier step) must
+    # not satisfy the expect: the queue is drained before each command step.
+    lis = FakeListener([(0.5, b"\x01\x02\x03")])
+    res, b, out = go(["frame status-query", "expect 01 02 within 100"], listener=lis)
+    assert [r.ok for r in res] == [True, False]
+    assert "drained" in out and "01 02 03" in out
+
+
+def test_drain_is_non_blocking_and_before_each_command():
+    lis = FakeListener()
+    res, b, out = go(["pins", "sleep 10", "ping"], listener=lis)
+    assert all(r.ok for r in res)
+    assert lis.reads == [0, 0]  # one non-blocking read per command step
+
+
+KEY_PRESS = "frame key-report 00 68 " + " ".join(["00"] * 26)
+KEY_RELEASE_PAYLOAD = bytes(6) + b"\x01" + bytes(21)
+
+
+def grabbed_listener():
+    lis = FakeListener()
+    lis.open(nodes()[1], grab=True)
+    return lis
+
+
+def test_failed_script_releases_held_key():
+    lis = grabbed_listener()
+    res, b, out = go([KEY_PRESS, "expect 01 00 00 68 within 10"], listener=lis)
+    assert [r.ok for r in res] == [True, False]
+    loads = [c[1] for c in b.calls if c[0] == "load"]
+    assert loads == [bytes([0x02, 0, 0x68]) + bytes(26), bytes([0x02]) + KEY_RELEASE_PAYLOAD]
+    assert b.ops()[-1] == Op.FRAME
+
+
+def test_script_with_release_sends_no_extra_frame():
+    lis = grabbed_listener()
+    release = "frame key-report " + KEY_RELEASE_PAYLOAD.hex(" ")
+    res, b, out = go([KEY_PRESS, release], listener=lis)
+    assert all(r.ok for r in res)
+    assert [c[0] for c in b.calls].count(Op.FRAME) == 2
+
+
+def test_consumer_key_released_with_zero_payload():
+    lis = grabbed_listener()
+    press = "frame consumer " + " ".join(["00"] * 6 + ["E9", "00", "00", "00"])
+    res, b, out = go([press, "expect 99 within 10"], listener=lis)
+    loads = [c[1] for c in b.calls if c[0] == "load"]
+    assert loads[-1] == bytes([0x05]) + bytes(10)
+
+
+def test_no_release_when_bridge_closed():
+    # The bridge went away during the script (the sleep closes it here): the
+    # release is not attempted, and nothing reopens the device for it.
+    b = FakeBridge()
+    res, b, out = go([KEY_PRESS, "sleep 1", "expect 01 within 10"], bridge=b,
+                     listener=grabbed_listener(), sleep=lambda s: b.close())
+    assert not res[-1].ok
+    assert [c[0] for c in b.calls].count(Op.FRAME) == 1
+    assert len(b.opens) == 1

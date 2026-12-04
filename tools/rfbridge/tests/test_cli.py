@@ -280,8 +280,31 @@ def test_bridge_not_found():
 
 
 def test_explicit_bridge_path():
-    rc, out, err, b = run(["--hidraw", "/dev/hidraw99", "ping"])
-    assert rc == 0 and b.opens[0].path == "/dev/hidraw99"
+    rc, out, err, b = run(["--hidraw", "/dev/hidraw10", "ping"])
+    assert rc == 0, err
+    assert b.opens == [BRIDGE_NODE]
+
+
+@pytest.mark.parametrize("path", ["/dev/hidraw99", "/dev/hidraw3"])
+def test_explicit_bridge_path_must_be_the_bridge(path):
+    # /dev/hidraw99: not scanned; /dev/hidraw3: the BT keyboard. Neither is
+    # 258a:0049 iface 1 "K530 Pro SMK": nothing is opened or sent.
+    rc, out, err, b = run(["--hidraw", path, "frame", "status-query"])
+    assert rc == 1
+    assert b.opens == [] and b.calls == []
+    assert path in err and "K530 Pro SMK" in err and "--any-bridge" in err
+
+
+def test_any_bridge_overrides_identity_check():
+    rc, out, err, b = run(["--hidraw", "/dev/hidraw99", "--any-bridge", "ping"])
+    assert rc == 0, err
+    assert b.opens[0].path == "/dev/hidraw99"
+    assert "--any-bridge" in err  # says it skipped the check
+
+
+def test_any_bridge_needs_hidraw():
+    rc, out, err, b = run(["--any-bridge", "ping"])
+    assert rc == 2 and b.calls == []
 
 
 # ------------------------------------------------------------------ config
@@ -447,3 +470,58 @@ def test_key_frame_refused_when_new_event_node_appears():
                                          ["/dev/input/event7", "/dev/input/event9"])]
     assert s.execute(KEY_LINE) == 2
     assert "event9" in err.getvalue() and "not grabbed" in err.getvalue()
+
+
+# ------------------------------------------------------- exit warnings
+
+
+def test_exit_warns_when_xfer_left_lines_asserted():
+    rc, out, err, b = run(["xfer", "--mot", "--cs", "01", "02"])
+    assert rc == 0, err
+    assert "asserted" in err and "xfer --release" in err and "drive cs high" in err
+
+
+def test_exit_no_warning_after_release():
+    rc, out, err, b = run(["xfer", "--mot", "--cs", "--release", "AA", "03"])
+    assert rc == 0 and "asserted" not in err
+
+
+def test_repl_quit_warns_about_open_xfer_once():
+    s, out, err = session()
+    r = cli.Repl(s, history_file=None)
+    r.onecmd("xfer --mot --cs 01 02")
+    assert r.onecmd("quit")
+    s.close()
+    assert err.getvalue().count("asserted") == 1
+
+
+def test_repl_quit_no_warning_after_drive():
+    s, out, err = session()
+    r = cli.Repl(s, history_file=None)
+    r.onecmd("xfer --mot --cs 01 02")
+    r.onecmd("drive cs high")
+    assert r.onecmd("quit")
+    s.close()
+    assert "asserted" not in err.getvalue()
+
+
+def test_close_releases_held_key_with_grab():
+    lis = FakeListener()
+    s, out, err = session(listener=lis)
+    s.hold_listener(("bt", ""))
+    press = "00 68 " + " ".join(["00"] * 26)
+    assert s.execute(["frame", "key-report", *press.split()]) == 0
+    s.close()
+    loads = [c[1] for c in s.bridge.calls if c[0] == "load"]
+    assert loads[-1] == bytes([0x02]) + bytes(6) + b"\x01" + bytes(21)
+    assert "released" in err.getvalue()
+
+
+def test_close_sends_nothing_after_empty_key_report():
+    lis = FakeListener()
+    s, out, err = session(listener=lis)
+    s.hold_listener(("bt", ""))
+    empty = (bytes(6) + b"\x01" + bytes(21)).hex(" ").split()
+    assert s.execute(["frame", "key-report", *empty]) == 0
+    s.close()
+    assert [c[0] for c in s.bridge.calls].count(Op.FRAME) == 1
