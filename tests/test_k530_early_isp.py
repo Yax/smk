@@ -9,12 +9,11 @@ Run from the repo root (inside `nix develop`, after building firmware):
     meson compile -C build redragon-k530-pro_default_smk.hex
     python3 -m unittest discover -s tests -p test_k530_early_isp.py
 
-One simulator session serves the module: power_on() resets it each time, and
-opens a new one in its place once it is older than SESSION_MAX_AGE.
+One simulator session serves the module: power_on() resets it each time.
+test_k530_minimal.py reuses check_isp_entry_state() for the `minimal` image.
 Row/col are smk matrix indices (stock row - 1).
 """
 
-import time
 import unittest
 
 from sim import Sim, find_board_firmware, read_intel_hex
@@ -48,33 +47,29 @@ STOCK_ENTRY_SFRS = {CLKCON: HFON | FS}
 SAMPLES = 8
 
 KB = None
-KB_OPENED = 0.0
-
-# Speed only, no effect on what is checked: an unpatched uCsim answers each
-# console command at once only during its first 2 s, then sleeps 100 ms
-# between console polls (the flake's patched uCsim does not), and power_on()
-# takes several round trips per row sample. A power-on resets the simulator
-# anyway, so a new session in place of an old one changes nothing for the
-# test; it only keeps the module fast on an unpatched simulator.
-SESSION_MAX_AGE = 1.0
 
 
-def open_session():
-    global KB, KB_OPENED
-    if KB is not None:
-        KB.close()
-    KB = K530Sim(firmware=FIRMWARE)
-    KB_OPENED = time.monotonic()
+def check_isp_entry_state(tc, kb):
+    """At the stop at 0xFF00: the stock ISP entry's A/B key, EA clear, the
+    regulator on and the system clock on the running PLL."""
+    tc.assertEqual(kb.get_sfr(ACC), 0x5A)
+    tc.assertEqual(kb.get_sfr(B), 0xA5)
+    tc.assertEqual(kb.get_sfr(IEN0) & 0x80, 0, "EA must be clear")
+    tc.assertEqual(kb.get_sfr(REGCON), REGCON_ENABLE, "regulator must be on")
+    tc.assertEqual(kb.get_sfr(CLKCON), HFON | FS, "system clock must run from the PLL")
+    # PLLSTA is the chip's read-only lock flag (the simulator sets it with PLLON).
+    tc.assertEqual(kb.get_sfr(PLLCON) & ~PLLSTA, PLLON | PLLFS, "PLL must be on and selected")
 
 
 def setUpModule():
+    global KB
     if FIRMWARE is None:
         raise unittest.SkipTest("no redragon-k530-pro firmware .hex "
                                 "(build it: meson compile -C build redragon-k530-pro_default_smk.hex)")
     reason = Sim(firmware=FIRMWARE).available()
     if reason:
         raise unittest.SkipTest(reason)
-    open_session()
+    KB = K530Sim(firmware=FIRMWARE)
 
 
 def tearDownModule():
@@ -84,8 +79,6 @@ def tearDownModule():
 
 class TestK530EarlyIsp(unittest.TestCase):
     def power_on(self, pressed=(), **kw):
-        if time.monotonic() - KB_OPENED > SESSION_MAX_AGE:
-            open_session()
         result, _ = power_on(pressed, sess=KB, **kw)
         return result
 
@@ -105,13 +98,7 @@ class TestK530EarlyIsp(unittest.TestCase):
             self.assertEqual(KB.get_sfr(pcr) & mask, 0, f"{where}: row pull-ups (0x{pcr:02x}) not back to reset")
 
     def assert_isp_entry_state(self):
-        self.assertEqual(KB.get_sfr(ACC), 0x5A)
-        self.assertEqual(KB.get_sfr(B), 0xA5)
-        self.assertEqual(KB.get_sfr(IEN0) & 0x80, 0, "EA must be clear")
-        self.assertEqual(KB.get_sfr(REGCON), REGCON_ENABLE, "regulator must be on")
-        self.assertEqual(KB.get_sfr(CLKCON), HFON | FS, "system clock must run from the PLL")
-        # PLLSTA is the chip's read-only lock flag (the simulator sets it with PLLON).
-        self.assertEqual(KB.get_sfr(PLLCON) & ~PLLSTA, PLLON | PLLFS, "PLL must be on and selected")
+        check_isp_entry_state(self, KB)
 
     def test_key_list(self):
         self.assertEqual(len(KEYS), 61)

@@ -12,14 +12,24 @@ without the Fn2 LED keys (layouts/minimal/layout.c). It must never write flash:
   helpers of test_k530_leds.py): no commit, and the whole code memory is
   unchanged.
 
-The other K530 modules (test_k530_boot.py, test_k530_early_isp.py,
-test_k530_stock_boot.py) cover the rest of this image when SMK_K530_FIRMWARE
-points at it.
+Both ways back to ISP are tested on this image too, so the standard
+`meson test` run covers the first image flashed:
+
+- TestMinimalEscape: a key held at power-on reaches the stock ISP entry 0xFF00
+  with the entry state test_k530_early_isp.py checks; no key starts the app.
+  HID feature report 5 [05 75] jumps to 0xFF00; a wrong payload does not.
+- TestMinimalStockBoot: test_k530_stock_boot.py's tests (cold boot to main,
+  key held and report 5 to boot_isp_loop 0xFC03 with the clocks on) against
+  the real stock bootloader. Runs only with SMK_STOCK_BOOTLOADER set.
+
+tests/run_k530_images.sh also runs test_k530_boot.py, test_k530_early_isp.py
+and test_k530_stock_boot.py with SMK_K530_FIRMWARE pointed at this image.
 
 Run from the repo root (inside `nix develop`, after building firmware):
 
     meson compile -C build redragon-k530-pro_minimal_smk.hex
-    python3 -m unittest discover -s tests -p test_k530_minimal.py -v
+    SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex \\
+        python3 -m unittest discover -s tests -p test_k530_minimal.py -v
 
 Override the image with SMK_K530_MINIMAL_FIRMWARE. Row/col are smk matrix
 indices (stock row - 1).
@@ -29,9 +39,12 @@ import re
 import unittest
 from pathlib import Path
 
-from sim import Sim, find_board_firmware, read_intel_hex
-from devices import K530Sim
-from test_k530_leds import flash_log, flash_ops
+from sim import Sim, find_board_firmware
+from devices import K530Sim, power_on
+from test_k530_leds import code_refs_to, flash_log, flash_ops
+# Modules, not classes: importing a TestCase class would run it here as well.
+import test_k530_early_isp as early_isp
+import test_k530_stock_boot as stock_boot
 
 MINIMAL = find_board_firmware("redragon-k530-pro", "minimal")
 
@@ -51,6 +64,7 @@ KEYS = ([(c, 0) for c in range(14)] + [(c, 1) for c in range(14)]
 assert len(KEYS) == 61
 
 FN1, FN2 = (9, 4), (12, 4)
+ESC, ENTER, SPACE = (0, 0), (13, 2), (5, 4)
 # Fn2 positions that are LED keys in the default image: KC_NO here.
 LED_KEY_POSITIONS = [(8, 0), (9, 0), (10, 0), (11, 0), (12, 0), (11, 1), (12, 1)]
 
@@ -92,14 +106,10 @@ class TestMinimalLink(unittest.TestCase):
 
     def test_settings_never_marked_dirty(self):
         """settings.c is always linked, but no code may call or take the
-        address of settings_mark_dirty(): LCALL / LJMP / MOV DPTR,#addr.
-        (SDCC emits ACALL/AJMP only with --acall-ajmp, which smk does not use.)"""
-        addr = self.syms["settings_mark_dirty"][0]
-        mem = read_intel_hex(MINIMAL)
-        hi, lo = addr >> 8, addr & 0xFF
-        refs = [hex(a) for a in mem
-                if mem[a] in (0x12, 0x02, 0x90) and mem.get(a + 1) == hi and mem.get(a + 2) == lo]
-        self.assertEqual(refs, [], f"code refers to settings_mark_dirty (0x{addr:04x})")
+        address of settings_mark_dirty() (test_k530_leds.code_refs_to)."""
+        self.assertIn("settings_mark_dirty", self.syms)
+        self.assertEqual(code_refs_to(MINIMAL, "settings_mark_dirty"), [],
+                         "code refers to settings_mark_dirty()")
 
 
 class TestMinimalNoFlashWrite(unittest.TestCase):
@@ -145,9 +155,72 @@ class TestMinimalNoFlashWrite(unittest.TestCase):
                     self.assertEqual(sent, [], f"Fn2+{key} is KC_NO in this image")
             kb.matrix.clear()
             self.drive(ops)
-            kb.run_main_loops(5)     # settings_task() runs once per main loop
+            # settings_task() runs once per main loop. The commit log is off
+            # during these loops (run_main_loops deletes every breakpoint):
+            # the ROM compare below covers them.
+            kb.run_main_loops(5)
         self.assertEqual(ops, [], "flash erase/program commits")
         self.assertEqual(kb.cmd("dump rom 0x0 0xffff"), self.rom_before, "code memory changed")
+
+
+class TestMinimalEscape(unittest.TestCase):
+    """The two ways back to the stock ISP on the first image flashed. One
+    simulator session; each power-on resets it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kb = K530Sim(firmware=MINIMAL)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.kb.close()
+
+    def power_on(self, pressed=(), **kw):
+        result, _ = power_on(pressed, sess=self.kb, **kw)
+        return result
+
+    def test_no_key_boots_app(self):
+        self.assertEqual(self.power_on(), "app")
+        self.assertEqual(self.kb.early_reads, early_isp.SAMPLES)
+
+    def test_no_key_from_stock_boot_clock_boots_app(self):
+        self.assertEqual(self.power_on(stage_sfr=early_isp.STOCK_ENTRY_SFRS), "app")
+
+    def test_key_held_enters_isp(self):
+        """Esc, Enter and Space: three rows and three column ports."""
+        for key in (ESC, ENTER, SPACE):
+            with self.subTest(key=key):
+                self.assertEqual(self.power_on([key]), "isp")
+                early_isp.check_isp_entry_state(self, self.kb)
+
+    def test_key_held_from_stock_boot_clock(self):
+        """From the clock the stock bootloader hands over (24 MHz RC, PLL off)."""
+        self.assertEqual(self.power_on([ESC], stage_sfr=early_isp.STOCK_ENTRY_SFRS), "isp")
+        early_isp.check_isp_entry_state(self, self.kb)
+
+    def test_report5_jumps(self):
+        sim = Sim(firmware=MINIMAL)
+        out = sim.trigger_isp_jump()
+        self.assertEqual(sim.stopped_at(out), sim.ISP_BOOTLOADER, out)
+        self.assertEqual((sim.acc(out), sim.reg_b(out)), (sim.ISP_MAGIC_ACC, sim.ISP_MAGIC_B))
+
+    def test_report5_wrong_payload_no_jump(self):
+        sim = Sim(firmware=MINIMAL)
+        out = sim.trigger_isp_jump(confirm=(0x05, 0x00))
+        self.assertEqual(sim.stopped_at(out), sim.SLED_END, "usb_task() must return without a jump")
+
+
+class TestMinimalStockBoot(stock_boot.TestK530StockBoot):
+    """test_k530_stock_boot.py's tests on the `minimal` image: cold boot to
+    main through the stock bootloader, the app's clock start, a key held and
+    report 5 each reaching boot_isp_loop (0xFC03) with the clocks on. Skips
+    without SMK_STOCK_BOOTLOADER."""
+
+    firmware = MINIMAL
+
+    def test_session_runs_minimal(self):
+        self.assertEqual(self.kb.firmware, MINIMAL)
+        self.assertNotIn("led_enable_sink", self.kb.sym, "not the minimal image")
 
 
 if __name__ == "__main__":

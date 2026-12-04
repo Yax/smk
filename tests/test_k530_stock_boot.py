@@ -18,7 +18,10 @@ path comes only from the environment; without it the module skips:
 
 The .hex may hold the bootloader at 0x0000-0x0FFF (as a sinowisp dump of the
 bootloader region does) or at 0xF000-0xFFFF. Build the application first:
-`meson compile -C build redragon-k530-pro_default_smk.hex`.
+`meson compile -C build redragon-k530-pro_default_smk.hex`. With
+SMK_STOCK_BOOTLOADER set, a missing application image fails the tests (it
+never skips them). test_k530_minimal.py runs the same tests on the `minimal`
+image.
 
 Row/col are smk matrix indices (stock row - 1).
 """
@@ -56,7 +59,6 @@ SLED, SLED_END = 0x9000, 0x900E
 
 ESC = (0, 0)
 
-KB = None
 
 
 def stock_bootloader_bytes(path):
@@ -111,83 +113,87 @@ def rom_bytes(sess, start, end):
     return [cells.get(a) for a in range(start, end + 1)]
 
 
-def setUpModule():
-    global KB
-    if not STOCK_BOOTLOADER:
-        raise unittest.SkipTest("SMK_STOCK_BOOTLOADER not set (path to the stock K530 Pro bootloader .hex)")
-    if not Path(STOCK_BOOTLOADER).exists():
-        raise FileNotFoundError(f"SMK_STOCK_BOOTLOADER={STOCK_BOOTLOADER}: no such file")
-    if FIRMWARE is None:
-        raise unittest.SkipTest("no redragon-k530-pro firmware .hex "
-                                "(build it: meson compile -C build redragon-k530-pro_default_smk.hex)")
-    reason = Sim(firmware=FIRMWARE).available()
-    if reason:
-        raise unittest.SkipTest(reason)
-    KB = K530Sim(firmware=FIRMWARE)
-    try:
-        load_stock_image(KB, STOCK_BOOTLOADER, FIRMWARE)
-    except BaseException:
-        KB.close()
-        KB = None
-        raise
-
-
-def tearDownModule():
-    if KB is not None:
-        KB.close()
-
-
-def sfrs(*addrs):
-    return {a: KB.get_sfr(a) for a in addrs}
-
-
 class TestK530StockBoot(unittest.TestCase):
+    """The stock bootloader and one application image in one simulator
+    session per class. `firmware` is the image under test; test_k530_minimal
+    subclasses this class for the `minimal` image."""
+
+    firmware = FIRMWARE
+
+    @classmethod
+    def setUpClass(cls):
+        if not STOCK_BOOTLOADER:
+            raise unittest.SkipTest("SMK_STOCK_BOOTLOADER not set (path to the stock K530 Pro bootloader .hex)")
+        if not Path(STOCK_BOOTLOADER).exists():
+            raise FileNotFoundError(f"SMK_STOCK_BOOTLOADER={STOCK_BOOTLOADER}: no such file")
+        if cls.firmware is None:
+            # SMK_STOCK_BOOTLOADER set is an explicit request to run these
+            # tests: a missing image fails, it never skips.
+            raise FileNotFoundError(f"{cls.__name__}: SMK_STOCK_BOOTLOADER is set but its redragon-k530-pro "
+                                    "image is not built (meson compile -C build redragon-k530-pro_<layout>_smk.hex)")
+        reason = Sim(firmware=cls.firmware).available()
+        if reason:
+            raise unittest.SkipTest(reason)
+        cls.kb = K530Sim(firmware=cls.firmware)
+        try:
+            load_stock_image(cls.kb, STOCK_BOOTLOADER, cls.firmware)
+        except BaseException:
+            cls.kb.close()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.kb.close()
+
+    def sfrs(self, *addrs):
+        return {a: self.kb.get_sfr(a) for a in addrs}
+
     def power_on(self, pressed=(), until=None, max_stops=64):
         """Reset the combined image with `pressed` keys held and run until one
         of `until` (default: ISP_LOOP or `main`). Row reads of the early ISP
         check are answered from the test-side matrix. Returns the list of stops other than row
         reads (APP_VECTOR, ISP_ENTRY, ISP_LOOP, main, ...); the session stays
         at the last one. Sets self.handover: SFRs at the first APP_VECTOR stop."""
-        rr, main = KB.sym["early_isp_read_rows"], KB.sym["main"]
+        rr, main = self.kb.sym["early_isp_read_rows"], self.kb.sym["main"]
         until = set(until or (ISP_LOOP, main))
-        KB.cmd("delete")
-        KB.matrix.clear()
+        self.kb.cmd("delete")
+        self.kb.matrix.clear()
         for k in pressed:
-            KB.matrix.press(*k)
-        KB.cmd("reset")
-        KB.matrix.inject(KB)                  # no column driven yet: rows idle
+            self.kb.matrix.press(*k)
+        self.kb.cmd("reset")
+        self.kb.matrix.inject(self.kb)        # no column driven yet: rows idle
         for addr in (rr, APP_VECTOR, ISP_ENTRY, ISP_LOOP, main) + tuple(until):
-            KB.brk(addr)
+            self.kb.brk(addr)
         path = []
         self.handover = None
         try:
             for _ in range(max_stops):
-                out = KB.run()
-                pc = KB.stopped_at(out)
+                out = self.kb.run()
+                pc = self.kb.stopped_at(out)
                 if pc == rr:
-                    KB.matrix.inject(KB)
+                    self.kb.matrix.inject(self.kb)
                     continue
                 if pc is None:
                     self.fail(f"simulator stopped without a breakpoint after {path}: {out!r}")
                 path.append(pc)
                 if pc == APP_VECTOR and self.handover is None:
-                    self.handover = sfrs(SP, IEN0, REGCON, CLKCON, PLLCON)
+                    self.handover = self.sfrs(SP, IEN0, REGCON, CLKCON, PLLCON)
                 if pc in until:
                     return path
             self.fail(f"no stop in {sorted(until)} after {max_stops} stops: {[hex(p) for p in path]}")
         finally:
-            KB.cmd("delete")
+            self.kb.cmd("delete")
 
     def assert_clock_on(self, where):
-        self.assertEqual(KB.get_sfr(REGCON), REGCON_ENABLE, f"{where}: regulator must be on")
-        self.assertEqual(KB.get_sfr(CLKCON), HFON | FS, f"{where}: system clock must run from the PLL")
+        self.assertEqual(self.kb.get_sfr(REGCON), REGCON_ENABLE, f"{where}: regulator must be on")
+        self.assertEqual(self.kb.get_sfr(CLKCON), HFON | FS, f"{where}: system clock must run from the PLL")
         # PLLSTA is the chip's read-only lock flag (the simulator sets it with PLLON).
-        self.assertEqual(KB.get_sfr(PLLCON) & ~PLLSTA, PLLON | PLLFS, f"{where}: PLL must be on and selected")
+        self.assertEqual(self.kb.get_sfr(PLLCON) & ~PLLSTA, PLLON | PLLFS, f"{where}: PLL must be on and selected")
 
     def test_cold_boot_reaches_app(self):
         """No key: the bootloader hands over at 0xEFFB, the app reaches main
         and never jumps to the ISP entry."""
-        main = KB.sym["main"]
+        main = self.kb.sym["main"]
         self.assertEqual(self.power_on(), [APP_VECTOR, main])
         # The hand-over state the app starts from (re/NOTES.md "Cold boot"):
         # 24 MHz RC, regulator and PLL off, EA = 0, SP = 0x70.
@@ -201,8 +207,8 @@ class TestK530StockBoot(unittest.TestCase):
     def test_cold_boot_app_starts_clock(self):
         """From that hand-over state, the app's own init turns the regulator
         and PLL on and moves the system clock to the PLL."""
-        post_init = find_post_init(KB.sym, FIRMWARE)
-        self.assertEqual(self.power_on(until=(ISP_LOOP, post_init)), [APP_VECTOR, KB.sym["main"], post_init])
+        post_init = find_post_init(self.kb.sym, self.firmware)
+        self.assertEqual(self.power_on(until=(ISP_LOOP, post_init)), [APP_VECTOR, self.kb.sym["main"], post_init])
         self.assert_clock_on("after init() from the stock hand-over")
 
     def test_key_held_reaches_isp_loop(self):
@@ -215,40 +221,40 @@ class TestK530StockBoot(unittest.TestCase):
         the stock entry does not touch them and needs them for USB."""
         self.assertEqual(self.power_on([ESC]), [APP_VECTOR, ISP_ENTRY, ISP_LOOP])
         self.assert_clock_on("at 0xFC03")
-        self.assertEqual(KB.get_sfr(IEN0) & EA, 0, "EA must be clear in the ISP loop")
-        self.assertEqual(KB.get_sfr(SP), 0x70 + 2, "SP: the entry's 0x70 plus the lcall to 0xFC03")
+        self.assertEqual(self.kb.get_sfr(IEN0) & EA, 0, "EA must be clear in the ISP loop")
+        self.assertEqual(self.kb.get_sfr(SP), 0x70 + 2, "SP: the entry's 0x70 plus the lcall to 0xFC03")
 
     def test_report5_reaches_isp_loop(self):
         """Boot the app through the bootloader, then the host sends feature
         report 5 [05 75]: usb_task() jumps to the ISP entry and the stock
         bootloader reaches boot_isp_loop."""
-        post_init = find_post_init(KB.sym, FIRMWARE)
-        self.assertEqual(self.power_on(until=(ISP_LOOP, post_init)), [APP_VECTOR, KB.sym["main"], post_init])
-        self.assertLess(max(read_intel_hex(FIRMWARE)), SLED, "NOP sled would overwrite application code")
+        post_init = find_post_init(self.kb.sym, self.firmware)
+        self.assertEqual(self.power_on(until=(ISP_LOOP, post_init)), [APP_VECTOR, self.kb.sym["main"], post_init])
+        self.assertLess(max(read_intel_hex(self.firmware)), SLED, "NOP sled would overwrite application code")
         setup = set_report_isp_setup()
         out_data = [0x05, 0x75] + [0] * 6
-        KB.cmd(f"set mem rom 0x{SLED:x} " + " ".join(["0x00"] * 16))     # NOP sled
-        KB.cmd(f"pc 0x{SLED:x}")
+        self.kb.cmd(f"set mem rom 0x{SLED:x} " + " ".join(["0x00"] * 16))     # NOP sled
+        self.kb.cmd(f"pc 0x{SLED:x}")
         # SETUP stage: SET_REPORT(Feature, 5), the ISR waits for the data stage.
-        KB.cmd(f"set mem xram 0x{EP0_OUT_BUF:x} " + " ".join(f"0x{b:02x}" for b in setup))
-        KB.set_sfr(USBIF1, SETUPIF)
-        KB.brk(SLED_END)
-        self.assertEqual(KB.stopped_at(KB.run()), SLED_END)
+        self.kb.cmd(f"set mem xram 0x{EP0_OUT_BUF:x} " + " ".join(f"0x{b:02x}" for b in setup))
+        self.kb.set_sfr(USBIF1, SETUPIF)
+        self.kb.brk(SLED_END)
+        self.assertEqual(self.kb.stopped_at(self.kb.run()), SLED_END)
         # OUT data stage [05 75]: the ISR records the request.
-        KB.cmd(f"set mem xram 0x{EP0_OUT_BUF:x} " + " ".join(f"0x{b:02x}" for b in out_data))
-        KB.set_sfr(OEP0CNT, setup[6])
-        KB.set_sfr(USBIF2, OEP0IF)
-        KB.cmd(f"pc 0x{SLED:x}")
-        self.assertEqual(KB.stopped_at(KB.run()), SLED_END)
-        KB.cmd("delete")
+        self.kb.cmd(f"set mem xram 0x{EP0_OUT_BUF:x} " + " ".join(f"0x{b:02x}" for b in out_data))
+        self.kb.set_sfr(OEP0CNT, setup[6])
+        self.kb.set_sfr(USBIF2, OEP0IF)
+        self.kb.cmd(f"pc 0x{SLED:x}")
+        self.assertEqual(self.kb.stopped_at(self.kb.run()), SLED_END)
+        self.kb.cmd("delete")
         # The main loop's usb_task() performs the jump.
-        KB.cmd(f"pc 0x{KB.sym['usb_task']:x}")
+        self.kb.cmd(f"pc 0x{self.kb.sym['usb_task']:x}")
         for addr in (APP_VECTOR, ISP_ENTRY, ISP_LOOP):
-            KB.brk(addr)
+            self.kb.brk(addr)
         try:
-            stops = [KB.stopped_at(KB.run()) for _ in range(2)]
+            stops = [self.kb.stopped_at(self.kb.run()) for _ in range(2)]
         finally:
-            KB.cmd("delete")
+            self.kb.cmd("delete")
         self.assertEqual(stops, [ISP_ENTRY, ISP_LOOP])
         self.assert_clock_on("at 0xFC03 after report 5")
 
