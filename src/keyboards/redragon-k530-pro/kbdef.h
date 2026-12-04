@@ -147,6 +147,9 @@
 #define WIN_LOCK_LED P7_7 // output, active low: low while Win-lock is on
 
 #define CABLE_DETECT_P7_5 _P7_5
+// K1 mode switch (2.4G / BT1 / BT2), inputs with pull-up as stock; position map: re/NOTES.md
+#define MODE_SW_A_P1_0 _P1_0
+#define MODE_SW_B_P5_6 _P5_6
 #define LDO_CTRL_P7_6     _P7_6
 #define WIN_LOCK_LED_P7_7 _P7_7
 

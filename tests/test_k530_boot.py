@@ -298,6 +298,16 @@ class TestK530Power(K530Case):
         self.kb.run_main_loops(3)
         self.assertEqual(self.p7_latch() & 0x40, 0x40, "no cable: P7.6 high")
 
+    def test_mode_switch_pullups(self):
+        """K1 mode switch: P1.0 and P5.6 are inputs with pull-up, as stock
+        (without them an open switch position floats), also after key scans."""
+        self.kb.run_main_loops(10)
+        P1CR, P1PCR, P5CR, P5PCR = 0xE2, 0xEA, 0xE6, 0xEE
+        self.assertEqual(self.kb.get_sfr(P1CR) & 0x01, 0, "P1.0 must be an input")
+        self.assertEqual(self.kb.get_sfr(P5CR) & 0x40, 0, "P5.6 must be an input")
+        self.assertEqual(self.kb.get_sfr(P1PCR) & 0x01, 0x01, "P1.0 pull-up off")
+        self.assertEqual(self.kb.get_sfr(P5PCR) & 0x40, 0x40, "P5.6 pull-up off")
+
 
 if __name__ == "__main__":
     unittest.main()

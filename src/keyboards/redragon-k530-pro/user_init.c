@@ -53,12 +53,12 @@ void user_gpio_init()
     GPIO_DIR_WRITE(0, LED_SINKS_P0);
     GPIO_PULLUP_WRITE(0, (uint8_t)(RF_BB_SPI_MOT_P0_5 | RF_BB_SPI_MOSI_P0_7));
 
-    // P1: CR 0x3E, PCR 0x00 (stock 0x3E / 0x3F / latch 0x00).
-    // P1.1-P1.5 out low (unused reference-design columns). P1.0 (K1 switch) stays
-    // an input without pull-up until the wireless plan reads it.
+    // P1: CR 0x3E, PCR 0x01 (stock 0x3E / 0x3F / latch 0x00).
+    // P1.1-P1.5 out low (unused reference-design columns). P1.0 (K1 switch) input
+    // with pull-up, as stock: without it an open switch position floats.
     GPIO_LOW(1, UNUSED_OUT_P1_MASK);
     GPIO_DIR_WRITE(1, UNUSED_OUT_P1_MASK);
-    GPIO_PULLUP_WRITE(1, 0);
+    GPIO_PULLUP_WRITE(1, MODE_SW_A_P1_0);
 
     // P2: CR 0x3F, PCR 0x00 (stock 0x3F / 0x3F / latch 0x00).
     // Columns C9-C13 and unused P2.0 out low. Column pull-ups are only switched on
@@ -82,14 +82,13 @@ void user_gpio_init()
     GPIO_DIR_WRITE(4, LED_SINKS_P4);
     GPIO_PULLUP_WRITE(4, RF_BB_SPI_SCK_P4_7);
 
-    // P5: CR 0x87, PCR 0x18 (stock 0x87 / 0xDF / latch 0x00).
+    // P5: CR 0x87, PCR 0x58 (stock 0x87 / 0xDF / latch 0x00).
     // Columns C0-C2 and the P5.7 sink out low. Rows P5.3/P5.4 pull-up. P5.5
-    // (charge status) no pull-up, as stock. P5.6 (K1) no pull-up until the
-    // wireless plan reads it (stock: pull-up). No pull-ups on C0-C2 outside the
-    // scan, none on the P5.7 sink.
+    // (charge status) no pull-up, as stock. P5.6 (K1) pull-up, as stock. No
+    // pull-ups on C0-C2 outside the scan, none on the P5.7 sink.
     GPIO_LOW(5, (uint8_t)(KB_C_P5_MASK | LED_SINKS_P5));
     GPIO_DIR_WRITE(5, (uint8_t)(KB_C_P5_MASK | LED_SINKS_P5));
-    GPIO_PULLUP_WRITE(5, (uint8_t)(KB_R3_P5_3 | KB_R4_P5_4));
+    GPIO_PULLUP_WRITE(5, (uint8_t)(KB_R3_P5_3 | KB_R4_P5_4 | MODE_SW_B_P5_6));
 
     // P6: CR 0xFF, PCR 0x00 (stock 0xFF / 0xFF / latch 0x00). All LED sinks out
     // low; no pull-ups on outputs.
