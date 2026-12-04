@@ -23,6 +23,9 @@
 #ifdef RF_ENABLED
 #    include "rf_controller.h"
 #endif
+#ifdef RFBRIDGE_ENABLE
+#    include "rfbridge.h"
+#endif
 void init(void)
 {
     reset_init();
@@ -102,6 +105,9 @@ void main(void)
         indicators_render();
 
         usb_task();
+#ifdef RFBRIDGE_ENABLE
+        rfbridge_task();
+#endif
         settings_task();
         sleep_task();
 

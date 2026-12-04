@@ -360,6 +360,7 @@ foreach keyboard, board : keyboards
         endif
 
         src_main += board['src'] + variant['src']
+        cc_args += variant.get('cc_args', [])  # extra flags for this layout's image only
         inc_dirs += [board['dir'], variant['dir']]
 
         prefix = '@0@_@1@_'.format(keyboard, layout)
