@@ -1,0 +1,144 @@
+# Redragon K530 RGB PRO
+
+Status: **simulator-tested only.** No SMK image has run on a real board yet.
+
+## Specs
+
+- MCU: BYK916 ([SH68F90A](../platforms/sh68f90.md)), 8051 core, 64 KiB flash.
+- USB ID of the stock firmware: `258a:0049` ("SINO WEALTH Gaming KB").
+- Layout: 61-key ANSI, 14 columns × 5 rows.
+- Backlight: per-key RGB LEDs, driven by the MCU (same scheme as the NuPhy Air60 v1).
+- Wireless: Beken BK3632 (BT + 2.4 GHz). Not used by SMK yet.
+- Switches: K1 = 3-position slide switch (2.4G / BT1 / BT2), K2 = power. There is no "wired" position: the stock firmware goes wired when the cable is in and a host talks USB.
+- Board LEDs LD1 (mode), LD2 (battery) and CAP: the stock MCU firmware does not drive them. They are probably driven by the BK3632.
+
+The PCB follows the same reference design as the NuPhy Air60 v1: same key rows and columns, same LED PWM columns, same LED row pins (LED row 4 has red and blue swapped), same BK3632 pins.
+
+## SMK Supported Features
+
+- [x] Key scan, base layer, Fn1 layer, Menu/Fn2 key, Win-lock
+- [x] RGB matrix (layout `default`; colours not yet checked on hardware)
+- [x] Two ways back to the stock ISP bootloader (key held at power-on, HID report 5)
+- [ ] Wireless (BK3632), K1 mode switch, battery, sleep
+- [ ] Caps Lock LED (needs the BK3632, see below)
+
+## Layouts
+
+| Layout | Purpose | LEDs | Writes flash |
+| --- | --- | --- | --- |
+| `minimal` | First image for a new board: keymap and layers only | off | never |
+| `ledwalk` | Wiring test: lights one LED position at a time | one LED | never |
+| `default` | Daily use: keymap, layers, RGB matrix and LED keys | RGB effects | only the settings sector, only after an LED key |
+
+`minimal` is `layouts/default/layout.c` compiled with `K530_LED_KEYS 0`: the same keymap and layer logic, the Fn2 LED keys become `KC_NO`, and there is no `indicators.c`, so the core's no-op LED hooks are linked.
+
+All three images use USB ID `258a:0049`, manufacturer `SMK`, product `K530 Pro SMK`. The product string is how `lsusb -v` tells SMK from the stock firmware.
+
+## Keymap
+
+Base layer (`c` = column, `r` = SMK row; `--` = no switch):
+
+```
+        c0    c1   c2   c3  c4  c5   c6  c7  c8    c9   c10  c11  c12  c13
+r0      Esc   1    2    3   4   5    6   7   8     9    0    -    =    Bsp
+r1      Tab   Q    W    E   R   T    Y   U   I     O    P    [    ]    \
+r2      Caps  A    S    D   F   G    H   J   K     L    ;    '    --   Ent
+r3      LSft  Z    X    C   V   B    N   M   ,     .    /    --   --   RSft
+r4      LCtl  LGui LAlt --  --  Spc  --  --  RAlt  Fn1  --   --   Fn2  RCtl
+```
+
+- **Fn1** (hold): Esc → `` ` ``; 1…0, -, = → F1…F12; W/A/S/D → arrows; P → PrtSc; `[` → Home; `]` → End; `;` → PgUp; `'` → PgDn; `.` → Ins; `/` → Del; LGui → Win-lock toggle (both GUI keys send nothing, P7.7 goes low).
+- **Fn2** (Menu/Fn2): hold for the Fn2 layer. Release without pressing another key: one Menu (`KC_APP`) tap. Fn2 layer in `default`: 8/9 previous/next effect, 0 LEDs off/on, `-`/`=` brightness, `[`/`]` speed. These are `KC_NO` in `minimal`.
+- On both layers a key without a mapping sends nothing. Only the modifiers pass through.
+
+## Pins
+
+Rows (input, pull-up, active low):
+
+| Row | R0 | R1 | R2 | R3 | R4 |
+| --- | --- | --- | --- | --- | --- |
+| Pin | P7.1 | P7.2 | P7.3 | P5.3 | P5.4 |
+
+Columns (driven low one at a time, input when not selected; also the LED PWM columns):
+
+| Col | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Pin | P5.0 | P5.1 | P5.2 | P3.5 | P3.4 | P3.3 | P3.2 | P3.1 | P3.0 | P2.5 | P2.4 | P2.3 | P2.2 | P2.1 |
+| PWM | 40 | 41 | 42 | 05 | 04 | 03 | 02 | 01 | 00 | 15 | 14 | 13 | 12 | 11 |
+
+LED row sinks (high = on). The LED under key (c, r) is LED row r, column c. R/G/B per plane is a strong guess from the stock firmware, not yet seen on the board.
+
+| LED row | R | G | B |
+| --- | --- | --- | --- |
+| X (extra stock row) | P4.1 | P6.0 | P4.0 |
+| 0 | P0.4 | P6.1 | P0.3 |
+| 1 | P6.7 | P6.2 | P6.6 |
+| 2 | P0.2 | P6.3 | P5.7 |
+| 3 | P4.5 | P6.4 | P4.6 |
+| 4 | P4.3 | P6.5 | P4.4 |
+
+Row X has no keys. Only `ledwalk` drives it; `default` keeps it low.
+
+Other pins:
+
+| Pin | Use in SMK |
+| --- | --- |
+| P7.5 | Input, no pull-up: cable power present |
+| P7.6 | Output = !P7.5, as stock (probably a battery-only supply enable) |
+| P7.7 | Output, active low: Win-lock indicator |
+| P7.4, P4.7, P0.7, P0.5 | BK3632 CS, SCK, MOSI, MOT: latch high, pull-up, never outputs |
+| P0.6, P4.2 | BK3632 MISO / ACK on the reference design (never read by stock): untouched |
+| P1.0 + P5.6 | K1 switch: untouched |
+| P5.5 | Charge status on the reference design: untouched |
+| P1.1–P1.5, P2.0 | Unused reference-design columns: outputs low |
+| P0.0, P0.1 | USB D−, D+: never used as GPIO |
+
+## Bootloader and flashing
+
+The board keeps its **stock Sinowealth bootloader** (0xF000–0xFFFF). SMK's own bootloader is not built for this board (no `boot_src`), and there is no ICP target. SMK images are written over USB with [sinowisp](https://github.com/karstx/sinowisp), device spec `redragon-k530-draconic-pro` (the same `258a:0049` ID):
+
+```
+sudo sinowisp write -d redragon-k530-draconic-pro --force build-release/redragon-k530-pro_minimal_smk.hex
+```
+
+- `--force` only skips sinowisp's question about the size: the `.hex` ends far below 61440 bytes, so sinowisp pads it with 0x00 to 61440 and asks first.
+- sinowisp enters ISP by itself: it sends HID feature report 5 (`05 75`) to the running SMK firmware, which jumps to the stock ISP entry. If the board is already in ISP (`0603:1020`), sinowisp uses it directly.
+- The stock bootloader relocates the reset vector. In flash, 0x0000 holds `LJMP 0xF000` (the bootloader) and 0xEFFB holds `LJMP <app reset target>`. A `sinowisp read` shows the app's own vector at 0x0000 and zeros at 0xEFFB–0xEFFD. `sinowisp convert --direction to_jtag` shows the real flash layout.
+- Settings (`default` only) live in the sector 0xEC00–0xEDFF. A `sinowisp write` erases the whole application area, so the settings go back to the defaults after each write.
+- Keep a dump of the stock firmware (`sinowisp read`) before the first write. Writing it back restores the stock keyboard.
+
+### Power-on ISP escape
+
+Hold **any key** while plugging the keyboard in: the board starts the stock ISP bootloader and enumerates as `0603:1020`. Then write with sinowisp as above.
+
+How it works (`early_isp.c`): the stock bootloader hands over at the reset vector. The very first code of the application (`startup_early_hook`, called before crt0 initialises RAM and before USB, matrix or LED setup) drives all 14 columns low, waits, takes 8 row samples and puts every pin back as it was. If a key is seen in all 8 samples it turns on the regulator and the PLL (the stock ISP entry does neither) and jumps to the stock ISP entry `0xFF00` with `A = 0x5A`, `B = 0xA5`. Otherwise the normal firmware starts.
+
+- The settle delays before the samples are chosen, not measured on hardware. The first hardware session checks that a held key is detected.
+- In ISP the stock bootloader sets every port register to 0, so all pins float (the stock firmware does the same).
+- `EARLY_ISP_ANY_KEY` in `kbdef.h` selects "any key" (1) or "Esc only" (0).
+
+## Simulator tests
+
+The K530 tests run the images in the patched uCsim (`nix develop`):
+
+```
+meson compile -C build redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_minimal_smk.hex
+SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex meson test -C build --suite sim-tests -j 2
+```
+
+| Module | Covers |
+| --- | --- |
+| `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, Win-lock, report-5 ISP jump, stack headroom, P7.6 |
+| `test_k530_early_isp.py` | power-on escape: every key, release and late press, pins restored, clock state at the jump |
+| `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths |
+| `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED keys, settings sector) |
+| `test_k530_minimal.py` | `minimal`: no RGB code linked, no flash erase or program on any Fn1/Fn2 key |
+
+Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_MINIMAL_FIRMWARE`. A release image has no `.cdb` and no debug console: the banner test then skips with that reason, everything else runs.
+
+## Not supported yet
+
+- BK3632 wireless (2.4G and Bluetooth), K1 mode switch, pairing (stock Fn2 + Esc).
+- Caps Lock LED: on the stock firmware the BK3632 drives CAP, told by the MCU over the bit-banged link. SMK sends nothing to the BK3632 yet.
+- Battery, charge status, sleep (`USER_SLEEP_NONE`).
+- Stock extras: factory reset, EMI test, fixed-colour and per-key record modes.
