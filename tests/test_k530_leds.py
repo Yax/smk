@@ -619,10 +619,11 @@ class TestRgb(unittest.TestCase):
         fails. indicators_render() is made a RET for the test so the effect
         does not repaint the staged frame."""
         kb = self.kb
-        try:
-            fb = kb._xdata_static("indicators", "led_fb")
-        except KeyError:
+        if not Path(kb.firmware).with_suffix(".cdb").exists():
+            # A release build (no --debug, so no .cdb) has no static symbols
+            # in its .map. In a debug build a missing led_fb fails below.
             self.skipTest("release image: the .map has no static symbols (led_fb); the debug run covers the map")
+        fb = kb._xdata_static("indicators", "led_fb")
         value = lambda r, p, c: 1 + r * 3 * COLS + p * COLS + c       # 1..210, all different
         self.set_settings(effect=FX_SOLID)
         render = kb._a("indicators_render")

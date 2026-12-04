@@ -208,6 +208,7 @@ class TestMinimalEscape(unittest.TestCase):
         sim = Sim(firmware=MINIMAL)
         out = sim.trigger_isp_jump(confirm=(0x05, 0x00))
         self.assertEqual(sim.stopped_at(out), sim.SLED_END, "usb_task() must return without a jump")
+        self.assertNotEqual(sim.acc(out), sim.ISP_MAGIC_ACC, "isp_jump()'s A = 0x5A must not have run")
 
 
 class TestMinimalStockBoot(stock_boot.TestK530StockBoot):
