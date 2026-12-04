@@ -1,0 +1,388 @@
+import io
+import json
+
+import pytest
+
+from fakes import BRIDGE_NODE, BT_NODE, FakeBridge, FakeListener, nodes
+from rfbridge import cli
+from rfbridge import device as d
+from rfbridge.protocol import Op, Status, build_frame
+
+
+def run(argv, bridge=None, listener=None, **kw):
+    out, err = io.StringIO(), io.StringIO()
+    bridge = bridge if bridge is not None else FakeBridge()
+    kw.setdefault("config_dir", "/nonexistent/rfbridge-test")
+    rc = cli.main(
+        argv,
+        bridge=bridge,
+        listener_factory=(lambda: listener) if listener is not None else FakeListener,
+        scan=nodes,
+        out=out,
+        err=err,
+        **kw,
+    )
+    return rc, out.getvalue(), err.getvalue(), bridge
+
+
+def session(bridge=None, listener=None, **kw):
+    out, err = io.StringIO(), io.StringIO()
+    s = cli.Session(
+        bridge=bridge if bridge is not None else FakeBridge(),
+        listener_factory=(lambda: listener) if listener is not None else FakeListener,
+        scan=nodes, out=out, err=err, config_dir="/nonexistent/rfbridge-test", **kw,
+    )
+    return s, out, err
+
+
+# ------------------------------------------------------------------ frame
+
+
+def test_frame_by_name_sends_load_then_frame():
+    rc, out, err, b = run(["frame", "status-query"])
+    assert rc == 0, err
+    assert b.calls == [("load", bytes([0x0A, 0, 0])), (Op.FRAME, (3,))]
+    assert build_frame(0x0A, b"\0\0").hex(" ").upper() in out
+    assert b.opens == [BRIDGE_NODE]
+
+
+def test_frame_by_number_with_payload():
+    rc, out, err, b = run(["frame", "0x07", "02", "00"])
+    assert rc == 0, err
+    assert b.calls == [("load", bytes([0x07, 2, 0])), (Op.FRAME, (3,))]
+
+
+@pytest.mark.parametrize("argv", [
+    ["frame", "clear-pairings"],
+    ["frame", "emi-test"],
+    ["frame", "maintenance", "02", "00"],
+    ["frame", "0x03", "03", "00"],
+    ["frame", "0x03"],  # bare 0x03: the dangerous "maintenance" entry
+    ["frame", "3"],
+    ["frame", "0x01", "AA", "03", "03", "02"],  # hidden in the payload
+    ["recv", "4", "--query", "clear-pairings"],
+])
+def test_dangerous_frame_refused_without_force(argv):
+    rc, out, err, b = run(argv)
+    assert rc == 2
+    assert b.calls == []  # nothing loaded, nothing sent
+    name = argv[3] if argv[0] == "recv" else argv[1]
+    assert name in err and "--force" in err
+
+
+def test_dangerous_frame_allowed_with_force():
+    rc, out, err, b = run(["--force", "frame", "clear-pairings"])
+    assert rc == 0, err
+    assert b.calls == [("load", bytes([0x03, 0x02, 0x00])), (Op.FRAME, (3,))]
+
+
+def test_dangerous_frame_allowed_with_line_force():
+    rc, out, err, b = run(["frame", "--force", "emi-test"])
+    assert rc == 0, err
+    assert b.calls[0] == ("load", bytes([0x03, 0x03, 0x00]))
+
+
+def test_harmless_cmd03_mode_allowed():
+    rc, out, err, b = run(["frame", "test-2g4"])
+    assert rc == 0, err
+    assert b.calls[0] == ("load", bytes([0x03, 0x00, 0x00]))
+
+
+def test_frame_without_needed_payload_is_an_error():
+    rc, out, err, b = run(["frame", "bt-name"])
+    assert rc != 0 and b.calls == []
+    assert "payload" in err
+
+
+def test_unknown_command_name():
+    rc, out, err, b = run(["frame", "no-such-cmd"])
+    assert rc != 0 and b.calls == []
+
+
+KEY_PAYLOAD = ["00"] * 10
+
+
+def test_key_frame_refused_without_grab():
+    rc, out, err, b = run(["frame", "consumer", *KEY_PAYLOAD])
+    assert rc == 2 and b.calls == []
+    assert "consumer" in err and "--no-grab" in err
+
+
+def test_key_frame_refused_when_grab_fails():
+    lis = FakeListener(grab_ok=False)
+    rc, out, err, b = run(["--bt", "frame", "consumer", *KEY_PAYLOAD], listener=lis)
+    assert rc == 2 and b.calls == []
+
+
+def test_key_frame_refused_when_nothing_was_grabbed():
+    lis = FakeListener(has_events=False)
+    rc, out, err, b = run(["--bt", "frame", "consumer", *KEY_PAYLOAD], listener=lis)
+    assert rc == 2 and b.calls == []
+
+
+def test_key_frame_allowed_with_no_grab():
+    rc, out, err, b = run(["--no-grab", "frame", "consumer", *KEY_PAYLOAD])
+    assert rc == 0, err
+    assert b.calls == [("load", bytes([0x05] + [0] * 10)), (Op.FRAME, (11,))]
+
+
+def test_key_frame_allowed_with_grabbed_listener():
+    lis = FakeListener()
+    rc, out, err, b = run(["--bt", "frame", "consumer", *KEY_PAYLOAD], listener=lis)
+    assert rc == 0, err
+    assert lis.opened == [(BT_NODE, True)]
+    assert lis.closed >= 1  # grab released at exit
+    assert b.ops()[-1] == Op.FRAME
+
+
+def test_key_bytes_in_xfer_refused_without_grab():
+    rc, out, err, b = run(["xfer", "--mot", "--cs", "--release", "AA", "03", "02", "00", "00", "A6"])
+    assert rc == 2 and b.calls == []
+    assert "--no-grab" in err
+
+
+# ------------------------------------------------------------------- xfer
+
+
+def test_xfer_sends_load_then_flags():
+    rc, out, err, b = run(["xfer", "--mot", "--cs", "--release", "--critical", "01", "0203"])
+    assert rc == 0, err
+    assert b.calls == [("load", bytes([1, 2, 3])), (Op.XFER, (3, 0x0F))]
+    assert "FF FF FF" in out
+
+
+def test_xfer_reads_rest_of_rxbuf():
+    rc, out, err, b = run(["xfer", "--release", *(["00"] * 30)])
+    assert rc == 0, err
+    assert b.calls[-1] == (Op.RXREAD, (26,))
+    assert ("FF " * 30).strip() in out
+
+
+def test_xfer_raw_dangerous_refused():
+    rc, out, err, b = run(["xfer", "--mot", "--cs", "--release", "AA", "03", "03", "02", "00", "A3"])
+    assert rc == 2 and b.calls == []
+    assert "xfer" in err and "clear-pairings" in err
+
+
+def test_xfer_trailing_prefix_refused_with_reason():
+    s, out, err = session()
+    assert s.execute(["xfer", "--mot", "--cs", "AA", "03", "03"]) == 2
+    assert ("ends with the start of a frame (AA…); a following xfer could complete "
+            "a dangerous command; use --force") in err.getvalue()
+
+
+def test_xfer_split_frame_refused():
+    b = FakeBridge()
+    s, out, err = session(bridge=b)
+    assert s.execute(["xfer", "--force", "--mot", "--cs", "AA", "03", "03"]) == 0
+    assert s.execute(["xfer", "02", "00", "A3", "--release"]) == 2
+    assert "clear-pairings" in err.getvalue()
+    assert b.ops() == ["load", Op.XFER]  # the second xfer sent nothing
+
+
+def test_xfer_accumulator_cleared_by_release_and_frame():
+    b = FakeBridge()
+    s, out, err = session(bridge=b)
+    assert s.execute(["xfer", "--force", "--mot", "--cs", "AA", "03", "03"]) == 0
+    assert s.execute(["drive", "cs", "high"]) == 0  # re-drives the lines
+    assert s.execute(["xfer", "02", "00", "A3", "--release"]) == 0
+    assert s.execute(["xfer", "--force", "--cs", "AA"]) == 0
+    assert s.execute(["xfer", "--release", "01", "07", "00"]) == 0  # AA 01 07: harmless
+    assert s.execute(["xfer", "03", "03", "02"]) == 0  # released: a fresh sequence
+
+
+def test_xfer_length_checked():
+    rc, out, err, b = run(["xfer", *(["00"] * 33)])
+    assert rc != 0 and b.calls == []
+
+
+# -------------------------------------------------------------- other ops
+
+
+def test_ping():
+    rc, out, err, b = run(["ping"])
+    assert rc == 0 and b.calls == [(Op.PING, ())]
+    assert "version 1" in out
+
+
+def test_pins_prints_levels():
+    rc, out, err, b = run(["pins"])
+    assert rc == 0 and b.calls == [(Op.PINS, ())]
+    assert "MISO=1" in out and "P0CR=A0" in out
+
+
+def test_pullup_and_drive():
+    rc, out, err, b = run(["pullup", "ack", "on"])
+    assert rc == 0 and b.calls == [(Op.PULLUP, (1, 1))]
+    rc, out, err, b = run(["drive", "mosi", "low"])
+    assert rc == 0 and b.calls == [(Op.DRIVE, (3, 0))]
+
+
+def test_config_set_and_read():
+    rc, out, err, b = run(["config", "drive_mode=pushpull", "mot_cs_us=300"])
+    assert rc == 0, err
+    assert b.calls == [(Op.CONFIG, (0, 1, 0)), (Op.CONFIG, (2, 0x2C, 0x01))]
+    rc, out, err, b = run(["config"])
+    assert b.calls == [(Op.CONFIG, (0xFF,))]
+    assert "query_read_us = 200" in out and "drive_mode = opendrain" in out
+
+
+def test_config_bad_key():
+    rc, out, err, b = run(["config", "nope=1"])
+    assert rc != 0 and b.calls == []
+
+
+def test_recv_with_query():
+    rc, out, err, b = run(["recv", "4", "--query", "status-query"])
+    assert rc == 0, err
+    assert b.calls == [("load", bytes([0x0A, 0, 0])), (Op.RECV, (4, 1, 3))]
+    assert "FF FF FF FF" in out
+
+
+def test_recv_plain():
+    rc, out, err, b = run(["recv", "4"])
+    assert rc == 0 and b.calls == [(Op.RECV, (4, 0, 0))]
+
+
+def test_watch_uses_mask_and_generous_timeout():
+    rc, out, err, b = run(["watch", "500", "miso", "ack"])
+    assert rc == 0, err
+    assert b.calls == [(Op.WATCH, (0xF4, 0x01, 0x03))]
+    assert b.timeouts == [d.watch_timeout(500)]
+    assert "≥ 65535" in out  # saturated ack edge count
+    assert "0.12 ms" in out and "mot" not in out  # only the watched lines
+
+
+def test_watch_ms_range():
+    rc, out, err, b = run(["watch", "2001"])
+    assert rc != 0 and b.calls == []
+
+
+def test_bad_arg_status_is_a_clear_error():
+    b = FakeBridge(handler=lambda br, op, p: (Status.BAD_ARG, b"") if op == Op.PINS else None)
+    rc, out, err, _ = run(["pins"], bridge=b)
+    assert rc == 1
+    assert "BAD_ARG" in err
+
+
+def test_device_gone_one_shot():
+    b = FakeBridge()
+    b.fail_next = [d.DeviceGone("/dev/hidraw10: device gone")]
+    rc, out, err, _ = run(["pins"], bridge=b)
+    assert rc == 1 and "device gone" in err
+
+
+def test_bridge_not_found():
+    out, err = io.StringIO(), io.StringIO()
+    rc = cli.main(["pins"], bridge=FakeBridge(), scan=lambda: [BT_NODE], out=out, err=err,
+                  config_dir="/nonexistent/x")
+    assert rc == 1 and "no rfbridge" in err.getvalue()
+
+
+def test_explicit_bridge_path():
+    rc, out, err, b = run(["--hidraw", "/dev/hidraw99", "ping"])
+    assert rc == 0 and b.opens[0].path == "/dev/hidraw99"
+
+
+# ------------------------------------------------------------------ config
+
+
+def test_dongle_id_saved_and_used(tmp_path):
+    rc, out, err, b = run(["--dongle-id", "1a2b:3c4d", "--save"], config_dir=str(tmp_path))
+    assert rc == 0, err
+    assert json.loads((tmp_path / "config.json").read_text()) == {"dongle_id": "1a2b:3c4d"}
+    dongle = d.HidNode("/dev/hidraw7", d.BUS_USB, 0x1A2B, 0x3C4D, "dongle", 0)
+    lis = FakeListener([KeyboardInterrupt()])
+    out, err = io.StringIO(), io.StringIO()
+    rc = cli.main(["listen", "--dongle"], bridge=FakeBridge(), listener_factory=lambda: lis,
+                  scan=lambda: [BRIDGE_NODE, dongle], out=out, err=err, config_dir=str(tmp_path))
+    assert rc == 0, err.getvalue()
+    assert lis.opened == [(dongle, True)]
+
+
+def test_dongle_without_id_is_an_error():
+    rc, out, err, b = run(["listen", "--dongle"])
+    assert rc != 0 and "--dongle-id" in err
+
+
+def test_config_dir_from_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("RFBRIDGE_CONFIG_DIR", str(tmp_path / "x"))
+    assert cli.default_config_dir() == str(tmp_path / "x")
+
+
+# ------------------------------------------------------------------ listen
+
+
+def test_listen_prints_timestamped_hex():
+    lis = FakeListener([(100.25, b"\x01\x02"), (100.5, b"\xAA"), KeyboardInterrupt()])
+    b = FakeBridge()
+    rc, out, err, _ = run(["listen", "--bt"], bridge=b, listener=lis, clock=lambda: 100.0)
+    assert rc == 0, err
+    lines = [ln for ln in out.splitlines() if "01 02" in ln or ln.rstrip().endswith("AA")]
+    assert len(lines) == 2
+    assert "0.250" in lines[0] and "01 02" in lines[0]
+    assert "0.500" in lines[1] and "AA" in lines[1]
+    assert lis.opened == [(BT_NODE, True)]
+    assert lis.closed == 1  # grab released on Ctrl-C
+    assert b.opens == []  # listen never touches the bridge
+
+
+def test_listen_grab_failure():
+    lis = FakeListener(grab_ok=False)
+    rc, out, err, _ = run(["listen", "--bt"], listener=lis)
+    assert rc == 1 and "--no-grab" in err
+
+
+def test_listen_no_grab():
+    lis = FakeListener([KeyboardInterrupt()])
+    rc, out, err, _ = run(["--no-grab", "listen", "--hidraw", "/dev/hidraw3"], listener=lis)
+    assert rc == 0
+    assert lis.opened[0][0].path == "/dev/hidraw3" and lis.opened[0][1] is False
+
+
+def test_global_bt_before_subcommand_is_not_a_name():
+    lis = FakeListener([KeyboardInterrupt()])
+    rc, out, err, _ = run(["--bt", "listen"], listener=lis)
+    assert rc == 0, err
+    assert lis.opened[0][0] == BT_NODE
+
+
+# -------------------------------------------------------------------- repl
+
+
+def test_repl_reopens_after_device_gone():
+    b = FakeBridge()
+    s, out, err = session(bridge=b)
+    r = cli.Repl(s, history_file=None)
+    b.fail_next = [d.DeviceGone("/dev/hidraw10: device gone (No such device)")]
+    r.onecmd("pins")
+    msgs = [ln for ln in err.getvalue().splitlines() if ln.strip()]
+    assert len(msgs) == 1 and "device gone" in msgs[0]
+    assert len(b.opens) == 1 and not b.is_open
+    r.onecmd("pins")
+    assert len(b.opens) == 2
+    assert b.ops() == [Op.PINS]
+    assert "MISO=1" in out.getvalue()
+
+
+def test_repl_survives_argparse_errors():
+    s, out, err = session()
+    r = cli.Repl(s, history_file=None)
+    assert not r.onecmd("drive nowhere high")
+    assert not r.onecmd("nosuchcommand")
+    assert not r.onecmd("pins")
+    assert "MISO=1" in out.getvalue()
+
+
+def test_repl_refuses_nested_repl_and_quits():
+    s, out, err = session()
+    r = cli.Repl(s, history_file=None)
+    assert not r.onecmd("repl")
+    assert r.onecmd("quit")
+
+
+def test_help_works(capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--help"])
+    assert e.value.code == 0
+    assert "misotest" in capsys.readouterr().out

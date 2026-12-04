@@ -1,0 +1,153 @@
+"""Fakes of the Task 7 interfaces (device.Bridge, device.Listener) for the CLI tests.
+
+No real device is ever opened: the CLI gets these through its injection points.
+"""
+
+from __future__ import annotations
+
+from rfbridge import device as d
+from rfbridge.protocol import BUF_SIZE, Op, Response, Status
+
+BRIDGE_NODE = d.HidNode("/dev/hidraw10", d.BUS_USB, d.BRIDGE_VID, d.BRIDGE_PID,
+                        "SINO WEALTH K530 Pro SMK", d.BRIDGE_IFACE)
+BT_NODE = d.HidNode("/dev/hidraw3", d.BUS_BLUETOOTH, 0x258A, 0x0049, "K530 Pro BT", None,
+                    ["/dev/input/event7"], ["/dev/input/event7"])
+
+
+def nodes():
+    return [BRIDGE_NODE, BT_NODE]
+
+
+def pins_bytes(**lv) -> bytes:
+    """PINS data with the given line levels (default: every line high)."""
+    names = ("mot", "cs", "sck", "mosi", "miso", "ack", "cable", "charge")
+    lvl = 0
+    for i, n in enumerate(names):
+        if lv.get(n, 1):
+            lvl |= 1 << i
+    lvl2 = (lv.get("miso_pullup", 0) << 2) | (lv.get("ack_pullup", 0) << 3)
+    return bytes([lvl, lvl2, 0xA0, 0x00, 0x80, 0x00, 0x10, 0x10])
+
+
+class FakeBridge:
+    """Answers like the firmware. ``handler(bridge, op, params) -> (status, data)``
+    overrides the default answers; return None from it to fall back to them."""
+
+    def __init__(self, handler=None):
+        self.handler = handler
+        self.calls: list[tuple] = []  # ("load", bytes) or (Op, params)
+        self.timeouts: list[float] = []
+        self.opens: list[d.HidNode] = []
+        self.closes = 0
+        self.fail_next: list[BaseException] = []
+        self.txbuf = bytearray(BUF_SIZE)
+        self.rxbuf = bytearray(BUF_SIZE)
+        self.pullup = {"miso": 0, "ack": 0}
+        self._open = False
+
+    @property
+    def is_open(self) -> bool:
+        return self._open
+
+    def open(self, node):
+        self.opens.append(node)
+        self._open = True
+
+    def close(self):
+        self.closes += 1
+        self._open = False
+
+    def load(self, data: bytes):
+        if not self._open:
+            raise d.DeviceGone("fake: not open")
+        data = bytes(data)
+        self.calls.append(("load", data))
+        self.txbuf[: len(data)] = data
+
+    def ops(self):
+        return [c[0] for c in self.calls]
+
+    def transact(self, op, *params, timeout=d.DEFAULT_TIMEOUT):
+        if not self._open:
+            raise d.DeviceGone("fake: not open")
+        if self.fail_next:
+            raise self.fail_next.pop(0)
+        op = Op(op)
+        self.calls.append((op, params))
+        self.timeouts.append(timeout)
+        ans = self.handler(self, op, params) if self.handler else None
+        if ans is None:
+            ans = self.default(op, params)
+        status, data = ans
+        return Response(seq=1, status=Status(status), op=op, data=bytes(data))
+
+    def default(self, op, params):
+        if op == Op.PING:
+            return Status.OK, bytes([1, 32]) + b"rfb"
+        if op == Op.PULLUP:
+            line = ("miso", "ack")[params[0]]
+            self.pullup[line] = params[1]
+        if op in (Op.PINS, Op.PULLUP, Op.DRIVE):
+            return Status.OK, pins_bytes(miso_pullup=self.pullup["miso"],
+                                         ack_pullup=self.pullup["ack"])
+        if op == Op.LOAD:
+            self.txbuf[params[0]: params[0] + 4] = bytes(params[1:5])
+            return Status.OK, b""
+        if op == Op.XFER:
+            n = params[0]
+            self.rxbuf[:n] = bytes([0xFF] * n)
+            return Status.OK, bytes([1, 1]) + bytes(self.rxbuf[: min(n, 26)])
+        if op == Op.FRAME:
+            n = params[0]
+            ln = n + 3
+            self.rxbuf[:ln] = bytes([0xFF] * ln)
+            return Status.OK, bytes([0, 1, ln, 0x00]) + bytes(self.rxbuf[: min(ln, 24)])
+        if op == Op.RECV:
+            c = params[0]
+            self.rxbuf[:c] = bytes([0xFF] * c)
+            return Status.OK, bytes([c]) + bytes(self.rxbuf[: min(c, 27)])
+        if op == Op.RXREAD:
+            off = params[0]
+            return Status.OK, bytes(self.rxbuf[off: off + 28])
+        if op == Op.WATCH:
+            return Status.OK, bytes([0x03, 2, 0, 0xFF, 0xFF, 0, 0, 1, 0, 0x0C, 0x00])
+        if op == Op.CONFIG:
+            return Status.OK, bytes([0, 0, 3, 0, 100, 0, 200, 0, 0])
+        return Status.BAD_OP, b""
+
+
+class FakeListener:
+    """``reports``: list of (t, bytes), or an exception instance to raise."""
+
+    def __init__(self, reports=(), grab_ok=True, has_events=True):
+        self.reports = list(reports)
+        self.grab_ok = grab_ok
+        self.has_events = has_events
+        self.grabbed = False
+        self.opened: list[tuple] = []
+        self.closed = 0
+        self.reads: list[float] = []
+        self.path = None
+        self._open = False
+
+    def open(self, node, grab=True):
+        self.opened.append((node, grab))
+        self.path = node.path
+        if grab and not self.grab_ok:
+            raise d.GrabFailed("EVIOCGRAB on /dev/input/event7 failed: busy")
+        self._open = True
+        self.grabbed = grab and self.has_events
+
+    def read(self, timeout):
+        self.reads.append(timeout)
+        if not self.reports:
+            return None
+        r = self.reports.pop(0)
+        if isinstance(r, BaseException):
+            raise r
+        return r
+
+    def close(self):
+        self.closed += 1
+        self.grabbed = False
+        self._open = False

@@ -1,0 +1,836 @@
+"""Command line, REPL and listener of the rfbridge host tool.
+
+Exit codes: 0 OK, 1 device or request error (or a failed ``expect``),
+2 usage error or a refused command (dangerous or key-carrying frame).
+"""
+
+from __future__ import annotations
+
+import argparse
+import cmd
+import json
+import os
+import re
+import shlex
+import sys
+import time
+
+from . import device
+from .commands import COMMANDS, KEY_CMDS, carries_keys, dangerous_reason, dangerous_staged, lookup
+from .device import (
+    Bridge,
+    DeviceError,
+    DeviceGone,
+    HidNode,
+    Listener,
+    RequestFailed,
+    timeout_for,
+)
+from .protocol import (
+    BUF_SIZE,
+    CFG_READ,
+    CONFIG_KEYS,
+    DRIVE_MODES,
+    FRAME_MAGIC,
+    FRAME_N_MAX,
+    IDLE_MODES,
+    LINES,
+    PINS_REGS,
+    PULLS,
+    RECV_SEND_FRAME,
+    WATCH_LINES,
+    WATCH_MASK,
+    WATCH_MS_MAX,
+    XFER_CRITICAL,
+    XFER_CS,
+    XFER_MOT,
+    XFER_RELEASE,
+    Op,
+    Status,
+    build_frame,
+    decode_config,
+    decode_pins,
+    decode_watch,
+)
+
+SUBCOMMANDS = ("ping", "pins", "pullup", "drive", "config", "xfer", "frame", "recv", "watch",
+               "misotest", "listen", "run", "repl")
+WIRELESS_CMDS = ("listen", "run", "repl")
+DRAIN_S = 0.5  # after a key-carrying frame: read the wireless side this long before ungrab
+LISTEN_POLL_S = 0.5
+
+_STATUS_HELP = {
+    Status.BAD_OP: "the firmware does not know this op (an older image?)",
+    Status.BAD_ARG: "a parameter is out of range; the firmware changed nothing",
+}
+
+PARTIAL_FRAME_MSG = ("ends with the start of a frame (AA…); a following xfer could complete "
+                     "a dangerous command; use --force")
+
+
+class Refused(Exception):
+    """A command the tool will not send without --force / --no-grab (exit 2)."""
+
+
+class UsageError(Exception):
+    """Bad arguments (exit 2)."""
+
+
+# ------------------------------------------------------------------ config
+
+
+def default_config_dir() -> str:
+    """$RFBRIDGE_CONFIG_DIR, else $XDG_CONFIG_HOME/rfbridge, else ~/.config/rfbridge."""
+    env = os.environ.get("RFBRIDGE_CONFIG_DIR")
+    if env:
+        return env
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "rfbridge")
+
+
+def load_config(config_dir: str) -> dict:
+    try:
+        with open(os.path.join(config_dir, "config.json")) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_config(config_dir: str, data: dict) -> str:
+    os.makedirs(config_dir, exist_ok=True)
+    path = os.path.join(config_dir, "config.json")
+    with open(path, "w") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    return path
+
+
+_VID_PID = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
+
+
+def check_vid_pid(s: str) -> str:
+    if not _VID_PID.match(s):
+        raise UsageError(f"--dongle-id must be VID:PID in hex (e.g. 1a2b:3c4d), got {s!r}")
+    return s.lower()
+
+
+# ------------------------------------------------------------------ parsing
+
+
+def parse_hex(tokens) -> bytes:
+    """``AA 03``, ``aa03``, ``0xAA``, ``AA:03`` -> bytes."""
+    out = bytearray()
+    for tok in tokens:
+        t = tok.strip().replace(":", "").replace(",", "")
+        if t.lower().startswith("0x"):
+            t = t[2:]
+        if len(t) == 1:
+            t = "0" + t
+        try:
+            if not t or len(t) % 2:
+                raise ValueError
+            out += bytes.fromhex(t)
+        except ValueError:
+            raise UsageError(f"not hex bytes: {tok!r}") from None
+    return bytes(out)
+
+
+def _int(s: str, what: str) -> int:
+    try:
+        return int(s, 0)
+    except ValueError:
+        raise UsageError(f"{what}: not a number: {s!r}") from None
+
+
+class LineParser(argparse.ArgumentParser):
+    """For REPL and script lines: errors raise UsageError instead of exiting."""
+
+    def error(self, message):
+        raise UsageError(f"{self.prog}: {message}")
+
+
+def _add_wireless(p: argparse.ArgumentParser, what: str) -> None:
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--bt", dest="w_bt", nargs="?", const="", metavar="NAME",
+                   help=f"{what}: the Bluetooth HID node (NAME: part of its name)")
+    g.add_argument("--dongle", dest="w_dongle", action="store_true",
+                   help=f"{what}: the USB dongle (id from --dongle-id or the config file)")
+    g.add_argument("--hidraw", dest="w_hidraw", metavar="PATH",
+                   help=f"{what}: this hidraw node")
+
+
+def _add_line_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--force", action="store_true", default=argparse.SUPPRESS,
+                   help="send it even if it is a dangerous BK3632 command")
+    p.add_argument("--no-grab", dest="no_grab", action="store_true", default=argparse.SUPPRESS,
+                   help="allow key-carrying frames without a grabbed wireless node")
+
+
+def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None:
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND",
+                                parser_class=LineParser if line else argparse.ArgumentParser)
+    sub.add_parser("ping", help="protocol version and buffer size")
+    sub.add_parser("pins", help="line levels and port registers")
+    p = sub.add_parser("pullup", help="MISO/ACK pull-up on or off")
+    p.add_argument("line", choices=sorted(PULLS))
+    p.add_argument("state", choices=("on", "off"))
+    p = sub.add_parser("drive", help="set MOT/CS/SCK/MOSI by hand")
+    p.add_argument("line", choices=list(LINES))
+    p.add_argument("level", choices=("low", "high"))
+    p = sub.add_parser("config", help="read, or set KEY=VALUE then read, the link config")
+    p.add_argument("settings", nargs="*", metavar="KEY=VALUE",
+                   help="keys: " + ", ".join(CONFIG_KEYS) + "; drive_mode: "
+                   + "/".join(DRIVE_MODES) + "; idle_mode: " + "/".join(IDLE_MODES))
+    p = sub.add_parser("xfer", help="raw SPI transfer (writes HEX, reads MISO)")
+    p.add_argument("--mot", action="store_true", help="assert MOT first")
+    p.add_argument("--cs", action="store_true", help="assert CS first")
+    p.add_argument("--release", action="store_true", help="release the lines after")
+    p.add_argument("--critical", action="store_true", help="interrupts off during the bytes")
+    _add_line_flags(p)
+    p.add_argument("hex", nargs="+", metavar="HEX")
+    p = sub.add_parser("frame", help="send one BK3632 frame AA n cmd payload chk")
+    _add_line_flags(p)
+    p.add_argument("cmd", metavar="NAME|CMD",
+                   help="a name (" + ", ".join(c.name for c in COMMANDS) + ") or a number")
+    p.add_argument("payload", nargs="*", metavar="HEX")
+    p = sub.add_parser("recv", help="read N bytes (clocks out 0xFF)")
+    _add_line_flags(p)
+    p.add_argument("count", type=int, metavar="N")
+    p.add_argument("--query", nargs="+", metavar="NAME|CMD [HEX]",
+                   help="send this frame first, then wait query_read_us")
+    p = sub.add_parser("watch", help="count MISO/ACK/MOT edges for MS milliseconds")
+    p.add_argument("ms", type=int, metavar="MS")
+    p.add_argument("lines", nargs="*", choices=list(WATCH_LINES), metavar="LINE",
+                   help="miso, ack, mot (default: all)")
+    sub.add_parser("misotest", help="is MISO/ACK floating, driven, or driven by the BK3632?")
+    p = sub.add_parser("listen", help="print the wireless side's input reports (Ctrl-C stops)")
+    _add_wireless(p, "listen to")
+    p = sub.add_parser("run", help="run a script of commands, sleep and expect lines")
+    p.add_argument("script", metavar="SCRIPT")
+    _add_wireless(p, "expect reads")
+    p = sub.add_parser("repl", help="interactive prompt over the same commands")
+    _add_wireless(p, "hold open and grab")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="rfbridge",
+        description="Host tool for the K530 Pro rfbridge image (BK3632 link bench). "
+                    "Needs hidraw access (sudo).",
+        epilog="Exit codes: 0 OK, 1 device/request error, 2 usage error or refused command.",
+    )
+    p.add_argument("--hidraw", metavar="PATH", help="the rfbridge hidraw node (default: scan)")
+    p.add_argument("--bt", nargs="?", const="", metavar="NAME",
+                   help="also open and grab the Bluetooth HID node (NAME: part of its name)")
+    p.add_argument("--dongle-id", metavar="VID:PID", help="the USB dongle's id")
+    p.add_argument("--save", action="store_true", help="save --dongle-id in the config file")
+    p.add_argument("--force", action="store_true",
+                   help="allow dangerous BK3632 commands (cmd 0x03 clear pairings / EMI test)")
+    p.add_argument("--no-grab", dest="no_grab", action="store_true",
+                   help="allow key-carrying frames without a grabbed wireless node")
+    add_subcommands(p)
+    return p
+
+
+def build_line_parser() -> LineParser:
+    p = LineParser(prog="", add_help=False)
+    add_subcommands(p, line=True)
+    return p
+
+
+def _fix_bt(argv: list[str]) -> list[str]:
+    """``--bt listen``: the subcommand is not a NAME."""
+    out = []
+    for i, tok in enumerate(argv):
+        if tok == "--bt" and i + 1 < len(argv) and argv[i + 1] in SUBCOMMANDS:
+            tok = "--bt="
+        out.append(tok)
+    return out
+
+
+# ------------------------------------------------------------------ output
+
+
+def _hex(b: bytes) -> str:
+    return bytes(b).hex(" ").upper() if b else "(none)"
+
+
+def format_pins(p: dict) -> str:
+    lines = " ".join(f"{n.upper() if n in ('mot', 'cs', 'sck', 'mosi', 'miso', 'ack') else n}"
+                     f"={p[n]}" for n in ("mot", "cs", "sck", "mosi", "miso", "ack",
+                                          "cable", "charge"))
+    pulls = f"pull-ups: MISO {'on' if p['miso_pullup'] else 'off'}, " \
+            f"ACK {'on' if p['ack_pullup'] else 'off'}"
+    regs = " ".join(f"{r}={p[r]:02X}" for r in PINS_REGS)
+    return f"{lines}  K1a={p['k1a']} K1b={p['k1b']}  {pulls}\n{regs}"
+
+
+def format_config(c: dict) -> str:
+    names = {"drive_mode": {v: k for k, v in DRIVE_MODES.items()},
+             "idle_mode": {v: k for k, v in IDLE_MODES.items()}}
+    return "\n".join(f"{k} = {names.get(k, {}).get(v, v)}" for k, v in c.items())
+
+
+def _key_cmd_in(raw: bytes) -> int | None:
+    """A key-carrying cmd in an ``AA n cmd`` at any offset, or None."""
+    for i in range(len(raw) - 2):
+        if raw[i] == FRAME_MAGIC and raw[i + 2] in KEY_CMDS:
+            return raw[i + 2]
+    return None
+
+
+# ----------------------------------------------------------------- session
+
+
+class Session:
+    """One tool run: the bridge (opened on first use, reopened after
+    ``DeviceGone``), the optional wireless listener, the open-XFER state."""
+
+    def __init__(self, *, bridge=None, listener_factory=None, scan=None, out=None, err=None,
+                 config_dir=None, force=False, no_grab=False, hidraw=None, dongle_id=None,
+                 clock=None, sleep=None):
+        self.bridge = bridge if bridge is not None else Bridge()
+        self.listener_factory = listener_factory or Listener
+        self.scan = scan or device.scan
+        self.out = out or sys.stdout
+        self.err = err or sys.stderr
+        self.config_dir = config_dir or default_config_dir()
+        self.force = force
+        self.no_grab = no_grab
+        self.hidraw = hidraw
+        self.dongle_id = dongle_id
+        self.clock = clock or time.monotonic
+        self.sleep = sleep or time.sleep
+        self.listener = None  # held for the whole session (global --bt, run, repl)
+        self.open_xfer = b""  # bytes of the XFER sequence not released yet
+        self.keys_sent = False
+        self._line_parser = build_line_parser()
+
+    # -- output
+    def say(self, *parts):
+        print(*parts, file=self.out, flush=True)
+
+    def warn(self, msg):
+        print(msg, file=self.err, flush=True)
+
+    # -- devices
+    def _need_bridge(self):
+        if not self.bridge.is_open:
+            nodes = self.scan()
+            if self.hidraw:
+                node = next((n for n in nodes if n.path == self.hidraw), None) \
+                    or HidNode(self.hidraw, 0, 0, 0, "", None)
+            else:
+                node = device.find_bridge(nodes)
+            self.open_xfer = b""
+            self.bridge.open(node)
+        return self.bridge
+
+    def close_bridge(self):
+        self.open_xfer = b""
+        try:
+            self.bridge.close()
+        except Exception:
+            pass
+
+    def req(self, op, *params) -> bytes:
+        bridge = self._need_bridge()
+        resp = bridge.transact(op, *params, timeout=timeout_for(op, *params))
+        if resp.status != Status.OK:
+            st = getattr(resp.status, "name", f"status {resp.status}")
+            why = _STATUS_HELP.get(resp.status, "unexpected status")
+            raise RequestFailed(f"{Op(op).name} {list(params)}: firmware answered {st} ({why})",
+                                resp)
+        return resp.data
+
+    def load(self, data: bytes):
+        self._need_bridge().load(data)
+
+    def _rx(self, data: bytes, head: int, count: int) -> bytes:
+        rx = bytes(data[head:head + count])
+        if len(rx) < count:
+            more = self.req(Op.RXREAD, len(rx))
+            rx += bytes(more[:count - len(rx)])
+        return rx
+
+    def _dongle(self) -> str:
+        vid_pid = self.dongle_id or load_config(self.config_dir).get("dongle_id")
+        if not vid_pid:
+            raise UsageError("no dongle id: pass --dongle-id VID:PID "
+                             "(add --save to remember it)")
+        return vid_pid
+
+    def wireless_node(self, sel) -> HidNode:
+        kind, arg = sel
+        nodes = self.scan()
+        if kind == "hidraw":
+            return next((n for n in nodes if n.path == arg), None) or HidNode(arg, 0, 0, 0, "", None)
+        if kind == "bt":
+            return device.find_bt(nodes, arg or None)
+        return device.find_dongle(nodes, self._dongle())
+
+    def open_listener(self, sel):
+        """Open a listener (grabbed unless --no-grab). GrabFailed propagates."""
+        node = self.wireless_node(sel)
+        lis = self.listener_factory()
+        lis.open(node, grab=not self.no_grab)
+        if not self.no_grab and not lis.grabbed:
+            self.warn(f"{node.path}: no evdev node found to grab; key-carrying frames stay "
+                      "refused, and keys sent may type on this host")
+        return lis
+
+    def hold_listener(self, sel) -> None:
+        """Open the session listener; a failed grab is a warning, not an error."""
+        try:
+            self.listener = self.open_listener(sel)
+        except device.GrabFailed as e:
+            self.warn(f"warning: {e}; key-carrying frames are refused")
+            self.listener = None
+
+    def close(self):
+        try:
+            if self.listener is not None:
+                if self.keys_sent:
+                    self._drain()
+                self.listener.close()
+        finally:
+            self.listener = None
+            self.close_bridge()
+
+    def _drain(self):
+        """Show what the wireless side sent after a key frame, before the ungrab."""
+        deadline = self.clock() + DRAIN_S
+        while (left := deadline - self.clock()) > 0:
+            try:
+                r = self.listener.read(left)
+            except DeviceError:
+                return
+            if r is None:
+                return
+            self.say(f"wireless: {_hex(r[1])}")
+
+    # -- checks
+    def _check_wire(self, label: str, raw: bytes, force: bool, no_grab: bool,
+                    staged: tuple[int, bytes] | None = None, continues: bool = False):
+        """Refuse dangerous bytes and key frames before anything is sent.
+
+        ``raw``: the bytes this op clocks out. They follow the open XFER
+        sequence (CS still asserted), so the check runs on both together.
+        ``continues``: the lines stay asserted after this op (xfer without
+        --release), so a frame start at the very end is refused too: the
+        next xfer could complete a dangerous command."""
+        stream = self.open_xfer + raw
+        # Zero padding completes a trailing partial prefix harmlessly, so this
+        # finds only whole dangerous frames.
+        reason = (dangerous_staged(*staged) if staged else None) \
+            or dangerous_reason(stream + b"\0\0\0")
+        if reason is None and continues and dangerous_reason(stream):
+            reason = PARTIAL_FRAME_MSG
+        if reason and not force:
+            raise Refused(f"refused: {label}: {reason}")
+        key = staged[0] if staged and carries_keys(staged[0]) else _key_cmd_in(stream)
+        if key is not None and not (no_grab or (self.listener is not None
+                                                and self.listener.grabbed)):
+            raise Refused(
+                f"refused: {label}: cmd {key:#04x} carries key data and would type on the "
+                "paired host. Open the wireless side with a grab (--bt / run|repl --bt, "
+                "--dongle, --hidraw) or pass --no-grab")
+        if key is not None:
+            self.keys_sent = True
+
+    def _resolve(self, tokens: list[str], force: bool) -> tuple[str, int, bytes]:
+        """NAME|CMD [HEX…] -> (label, cmd, payload)."""
+        name, hex_tokens = tokens[0], tokens[1:]
+        entry = lookup(name)
+        if entry is None:
+            try:
+                cmd_no = int(name, 0)
+            except ValueError:
+                raise UsageError(f"unknown BK3632 command {name!r}; known: "
+                                 + ", ".join(c.name for c in COMMANDS)) from None
+            if not 0 <= cmd_no <= 0xFF:
+                raise UsageError(f"cmd must be 0..255, got {name}")
+        else:
+            cmd_no = entry.cmd
+        label = name if entry is None or entry.name == name.lower() else f"{name} ({entry.name})"
+        label = f"{label} (cmd {cmd_no:#04x})"
+        if hex_tokens:
+            payload = parse_hex(hex_tokens)
+        elif entry is not None and entry.default_payload is not None:
+            payload = entry.default_payload
+        elif entry is not None and entry.dangerous and not force:
+            raise Refused(f"refused: {label}: no payload given ({entry.payload_hint}); "
+                          f"{entry.meaning}: give the payload, and --force for those")
+        elif entry is not None:
+            raise UsageError(f"{entry.name} needs a payload: {entry.payload_hint}")
+        else:
+            payload = b""
+        if 1 + len(payload) > FRAME_N_MAX:
+            raise UsageError(f"payload too long: {len(payload)} bytes, at most {FRAME_N_MAX - 1}")
+        return label, cmd_no, payload
+
+    # -- execution
+    def execute(self, argv: list[str]) -> int:
+        """Parse and run one command line (REPL / script form)."""
+        return self.execute_msg(argv)[0]
+
+    def execute_msg(self, argv: list[str]) -> tuple[int, str]:
+        try:
+            args = self.parse_line(argv)
+        except UsageError as e:
+            self.warn(str(e))
+            return 2, str(e)
+        return self.dispatch(args)
+
+    def parse_line(self, argv: list[str]) -> argparse.Namespace:
+        try:
+            args = self._line_parser.parse_args(argv)
+        except SystemExit as e:  # --help in a line
+            raise UsageError("") from e
+        if args.command is None:
+            raise UsageError("no command")
+        return args
+
+    def dispatch(self, args) -> tuple[int, str]:
+        """Run parsed args; map every failure to (exit code, message)."""
+        handler = getattr(self, "cmd_" + args.command)
+        try:
+            return handler(args) or 0, ""
+        except (Refused, UsageError) as e:
+            self.warn(str(e))
+            return 2, str(e)
+        except DeviceGone as e:
+            self.close_bridge()
+            msg = f"error: {e}"
+            self.warn(msg)
+            return 1, msg
+        except (DeviceError, ValueError, OSError) as e:
+            msg = f"error: {e}"
+            self.warn(msg)
+            return 1, msg
+
+    def _flags(self, args) -> tuple[bool, bool]:
+        return (self.force or getattr(args, "force", False),
+                self.no_grab or getattr(args, "no_grab", False))
+
+    # -- commands
+    def cmd_ping(self, args):
+        data = self.req(Op.PING)
+        magic = bytes(data[2:5]).decode("ascii", "replace")
+        self.say(f"rfbridge protocol version {data[0]}, txbuf {data[1]} bytes, magic {magic!r}")
+
+    def cmd_pins(self, args):
+        self.say(format_pins(decode_pins(self.req(Op.PINS))))
+
+    def cmd_pullup(self, args):
+        data = self.req(Op.PULLUP, PULLS[args.line], 1 if args.state == "on" else 0)
+        self.say(format_pins(decode_pins(data)))
+
+    def cmd_drive(self, args):
+        data = self.req(Op.DRIVE, LINES[args.line], 1 if args.level == "high" else 0)
+        self.open_xfer = b""
+        self.say(format_pins(decode_pins(data)))
+
+    def cmd_config(self, args):
+        sets = []
+        for s in args.settings:
+            key, sep, value = s.partition("=")
+            key = key.strip().lower()
+            if not sep or key not in CONFIG_KEYS:
+                raise UsageError(f"config: expected KEY=VALUE with KEY in "
+                                 f"{', '.join(CONFIG_KEYS)}, got {s!r}")
+            names = {"drive_mode": DRIVE_MODES, "idle_mode": IDLE_MODES}.get(key, {})
+            v = names[value] if value in names else _int(value, key)
+            if not 0 <= v <= 0xFFFF:
+                raise UsageError(f"config: {key} value out of range: {value}")
+            sets.append((CONFIG_KEYS[key], v))
+        data = None
+        for k, v in sets:
+            data = self.req(Op.CONFIG, k, v & 0xFF, v >> 8)
+        if data is None:
+            data = self.req(Op.CONFIG, CFG_READ)
+        self.say(format_config(decode_config(data)))
+
+    def cmd_xfer(self, args):
+        force, no_grab = self._flags(args)
+        raw = parse_hex(args.hex)
+        if not 1 <= len(raw) <= BUF_SIZE:
+            raise UsageError(f"xfer: 1..{BUF_SIZE} bytes, got {len(raw)}")
+        flags = ((XFER_MOT if args.mot else 0) | (XFER_CS if args.cs else 0)
+                 | (XFER_RELEASE if args.release else 0) | (XFER_CRITICAL if args.critical else 0))
+        assert flags <= 0x0F
+        self._check_wire("xfer", raw, force, no_grab, continues=not args.release)
+        self.load(raw)
+        data = self.req(Op.XFER, len(raw), flags)
+        self.open_xfer = b"" if args.release else self.open_xfer + raw
+        rx = self._rx(data, 2, len(raw))
+        self.say(f"sent {_hex(raw)}  ACK before={data[0]} after={data[1]}"
+                 + ("" if args.release else "  (lines held: the next xfer continues)"))
+        self.say(f"MISO {_hex(rx)}")
+
+    def cmd_frame(self, args):
+        force, no_grab = self._flags(args)
+        label, cmd_no, payload = self._resolve([args.cmd, *args.payload], force)
+        frame = build_frame(cmd_no, payload)
+        self._check_wire(f"frame {label}", frame, force, no_grab, staged=(cmd_no, payload))
+        staged = bytes([cmd_no]) + payload
+        self.load(staged)
+        data = self.req(Op.FRAME, len(staged))
+        self.open_xfer = b""
+        rx = self._rx(data, 4, data[2])
+        self.say(f"sent {_hex(frame)}")
+        self.say(f"ACK before={data[1]} toggled={data[0]}  frame_len={data[2]} chk={data[3]:02X}")
+        self.say(f"MISO {_hex(rx)}")
+
+    def cmd_recv(self, args):
+        force, no_grab = self._flags(args)
+        if not 1 <= args.count <= BUF_SIZE:
+            raise UsageError(f"recv: N must be 1..{BUF_SIZE}, got {args.count}")
+        flags, n = 0, 0
+        if args.query:
+            label, cmd_no, payload = self._resolve(args.query, force)
+            frame = build_frame(cmd_no, payload)
+            self._check_wire(f"recv --query {label}", frame + b"\xff" * args.count, force,
+                             no_grab, staged=(cmd_no, payload))
+            staged = bytes([cmd_no]) + payload
+            self.load(staged)
+            flags, n = RECV_SEND_FRAME, len(staged)
+        else:
+            self._check_wire("recv", b"\xff" * args.count, force, no_grab)
+        assert flags <= 0x01
+        data = self.req(Op.RECV, args.count, flags, n)
+        self.open_xfer = b""
+        self.say(f"MISO {_hex(self._rx(data, 1, data[0]))}")
+
+    def cmd_watch(self, args):
+        if not 1 <= args.ms <= WATCH_MS_MAX:
+            raise UsageError(f"watch: MS must be 1..{WATCH_MS_MAX}, got {args.ms}")
+        lines = args.lines or list(WATCH_LINES)
+        mask = 0
+        for ln in lines:
+            mask |= WATCH_MASK[ln]
+        data = self.req(Op.WATCH, args.ms & 0xFF, args.ms >> 8, mask)
+        w = decode_watch(data, mask)
+        watched = [ln for ln in WATCH_LINES if mask & WATCH_MASK[ln]]
+        self.say("first levels: " + " ".join(f"{k}={v}" for k, v in w.first_levels.items()))
+        self.say("edges: " + ", ".join(
+            f"{ln} {'≥ ' if w.edges_saturated[ln] else ''}{w.edges[ln]}" for ln in watched))
+        for ev in w.events:
+            self.say(f"  {ev.time_str():>12}  {ev.line}")
+        if not w.events:
+            self.say("  (no edges)")
+
+    def cmd_misotest(self, args):
+        from . import misotest
+
+        result = misotest.run(self._need_bridge())
+        self.open_xfer = b""  # its FRAME/RECV released the lines
+        self.say(misotest.format_report(result))
+
+    def _selection(self, args):
+        if getattr(args, "w_bt", None) is not None:
+            return ("bt", args.w_bt)
+        if getattr(args, "w_dongle", False):
+            return ("dongle", None)
+        if getattr(args, "w_hidraw", None):
+            return ("hidraw", args.w_hidraw)
+        return None
+
+    def cmd_listen(self, args):
+        sel = self._selection(args)
+        own = sel is not None or self.listener is None
+        if sel is None and self.listener is None:
+            raise UsageError("listen: pick the wireless side: --bt [NAME], --dongle "
+                             "or --hidraw PATH")
+        try:
+            lis = self.open_listener(sel) if own else self.listener
+        except device.GrabFailed as e:
+            hint = "" if "--no-grab" in str(e) else \
+                "; pass --no-grab to listen without a grab (keys sent then type on this host)"
+            raise device.GrabFailed(f"{e}{hint}") from e
+        try:
+            grab = "grabbed" if lis.grabbed else "not grabbed"
+            self.warn(f"listening on {lis.path} ({grab}); Ctrl-C stops")
+            t0 = self.clock()
+            try:
+                while True:
+                    r = lis.read(LISTEN_POLL_S)
+                    if r is None:
+                        continue
+                    t, data = r
+                    self.say(f"{t - t0:10.3f} s  {_hex(data)}")
+            except KeyboardInterrupt:
+                self.warn("stopped")
+        finally:
+            if own:
+                lis.close()
+
+    def _hold_for(self, args):
+        sel = self._selection(args)
+        if sel is not None:
+            if self.listener is not None:
+                self.listener.close()
+                self.listener = None
+            self.hold_listener(sel)
+
+    def cmd_run(self, args):
+        from . import script
+
+        with open(args.script) as f:
+            lines = f.read().splitlines()
+        self._hold_for(args)
+        results = script.run(lines, None, self.listener, session=self)
+        failed = [r for r in results if not r.ok]
+        if failed:
+            r = failed[0]
+            self.warn(f"{args.script}:{r.lineno}: {r.line.strip()}: failed")
+            return r.code or 1
+        self.warn(f"{args.script}: {len(results)} steps OK")
+        return 0
+
+    def cmd_repl(self, args):
+        self._hold_for(args)
+        Repl(self).run()
+
+
+# -------------------------------------------------------------------- repl
+
+
+class Repl(cmd.Cmd):
+    """Each line goes through the same argparse subcommands."""
+
+    prompt = "rfbridge> "
+    intro = "rfbridge REPL: the CLI commands without 'rfbridge'; help, quit. Ctrl-D exits."
+
+    def __init__(self, session: Session, history_file: str | None = "default"):
+        super().__init__(stdout=session.out)
+        self.session = session
+        if history_file == "default":
+            history_file = os.path.join(session.config_dir, "history")
+        self.history_file = history_file
+        self._readline = None
+
+    def preloop(self):
+        if not self.history_file or self._readline is not None:
+            return
+        try:
+            import readline
+        except ImportError:
+            return
+        self._readline = readline
+        try:
+            readline.read_history_file(self.history_file)
+        except OSError:
+            pass
+
+    def postloop(self):
+        if self._readline and self.history_file:
+            try:
+                os.makedirs(os.path.dirname(self.history_file), exist_ok=True)
+                self._readline.set_history_length(1000)
+                self._readline.write_history_file(self.history_file)
+            except OSError as e:
+                self.session.warn(f"history not saved: {e}")
+
+    def run(self):
+        while True:
+            try:
+                self.cmdloop()
+                return
+            except KeyboardInterrupt:
+                self.session.say("^C")
+                self.intro = None
+
+    def emptyline(self):
+        return False
+
+    def onecmd(self, line: str) -> bool:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            return False
+        if line == "EOF":
+            self.session.say("")
+            return True
+        try:
+            tokens = shlex.split(line)
+        except ValueError as e:
+            self.session.warn(f"error: {e}")
+            return False
+        head = tokens[0]
+        if head in ("quit", "exit", "q"):
+            return True
+        if head in ("help", "?"):
+            self._help(tokens[1:])
+            return False
+        if head == "repl":
+            self.session.warn("already in the REPL")
+            return False
+        try:
+            self.session.execute(tokens)
+        except SystemExit:  # argparse must never end the REPL
+            pass
+        return False
+
+    def _help(self, topic):
+        parser = self.session._line_parser
+        if topic:
+            try:
+                parser.parse_args([topic[0], "--help"])
+            except (SystemExit, UsageError):
+                pass
+            return
+        self.session.say("commands: " + ", ".join(c for c in SUBCOMMANDS if c != "repl")
+                         + "; help COMMAND; quit")
+
+
+# -------------------------------------------------------------------- main
+
+
+def main(argv=None, *, bridge=None, listener_factory=None, scan=None, out=None, err=None,
+         config_dir=None, clock=None, sleep=None) -> int:
+    argv = _fix_bt(list(sys.argv[1:] if argv is None else argv))
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    err = err or sys.stderr
+    try:
+        dongle_id = check_vid_pid(args.dongle_id) if args.dongle_id else None
+    except UsageError as e:
+        print(e, file=err)
+        return 2
+    s = Session(bridge=bridge, listener_factory=listener_factory, scan=scan, out=out, err=err,
+                config_dir=config_dir, force=args.force, no_grab=args.no_grab,
+                hidraw=args.hidraw, dongle_id=dongle_id, clock=clock, sleep=sleep)
+    try:
+        if args.save:
+            if not dongle_id:
+                s.warn("--save needs --dongle-id VID:PID")
+                return 2
+            cfg = load_config(s.config_dir)
+            cfg["dongle_id"] = dongle_id
+            s.warn(f"saved dongle id {dongle_id} in {save_config(s.config_dir, cfg)}")
+        if args.command is None:
+            if args.save:
+                return 0
+            parser.print_usage(err)
+            return 2
+        if args.bt is not None:
+            if args.command in WIRELESS_CMDS and s._selection(args) is None:
+                args.w_bt = args.bt  # the global --bt is their wireless side
+            elif args.command not in WIRELESS_CMDS:
+                try:
+                    s.hold_listener(("bt", args.bt))
+                except (DeviceError, OSError) as e:
+                    s.warn(f"error: {e}")
+                    return 1
+        code, _ = s.dispatch(args)
+        return code
+    except KeyboardInterrupt:
+        s.warn("interrupted")
+        return 130
+    finally:
+        s.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
