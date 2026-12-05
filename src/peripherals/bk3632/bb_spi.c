@@ -57,6 +57,96 @@ static void bb_spi_burst(uint8_t *data, int len, bool lock)
     MOT_RELEASE_HIGH();
 }
 
+#ifdef RF_BB_SPI_PUSHPULL
+// Transmit-only frames in push-pull drive (boards that define
+// RF_BB_SPI_PUSHPULL in kbdef.h). The sequence and timing are the ones proven
+// on the Redragon K530 Pro with the rfbridge image (redragon re/NOTES.md,
+// "Hardware results with the rfbridge image"): SCK and MOSI driven high, MOT
+// low, 3 us, CS low, RF_BB_SPI_CS_SETUP_US, the bytes MSB first, CS high, MOT
+// high, then MOT/CS/SCK/MOSI back to inputs with pull-up and latch 1 (the
+// board's idle state). MISO and ACK are never read.
+
+#    ifndef RF_BB_SPI_CS_SETUP_US
+#        define RF_BB_SPI_CS_SETUP_US 53 // the SDK's Send_Module_Data value
+#    endif
+
+// Padding per half bit (loop passes). Measured with redragon
+// re/scripts/cycles.py on bb_spi_tx_byte of the K530 release image, 24 MHz:
+// SCK low 2.75 us (MOSI set 0.46 us after the falling edge), high 2.58 us,
+// bit 5.33 us (~188 kHz); the bridge's proven push-pull bit was 2.9 / 2.25 /
+// 5.1 us. Retune after any change to the loop.
+#    define PAD_LOW()       _pad(BB_SPI_PAD_LOW)
+#    define PAD_HIGH()      _pad(BB_SPI_PAD_HIGH)
+#    define BB_SPI_PAD_LOW  4
+#    define BB_SPI_PAD_HIGH 3
+#    define _pad(n)           \
+        do {                  \
+            uint8_t _n = (n); \
+            while (_n) {      \
+                _nop_();      \
+                _n--;         \
+            }                 \
+        } while (0)
+
+// One byte, MSB first: SCK low, MOSI = bit, SCK high (the BK3632 latches on
+// the rising edge). Not static, not inline: the simulator tests break here and
+// read the byte from the argument.
+void bb_spi_tx_byte(uint8_t data)
+{
+    for (uint8_t i = 0; i < 8; i++) {
+        RF_BB_SPI_SCK  = 0;
+        RF_BB_SPI_MOSI = (data & 0x80) ? 1 : 0;
+        PAD_LOW();
+        RF_BB_SPI_SCK = 1;
+        PAD_HIGH();
+        data = data << 1;
+    }
+}
+
+void bb_spi_send(uint8_t *data, uint8_t len)
+{
+    // Latch before direction: no line ever drives a stale level.
+    RF_BB_SPI_SCK  = 1;
+    RF_BB_SPI_MOSI = 1;
+    GPIO_OUTPUT(4, RF_BB_SPI_SCK_P4_7);
+    GPIO_OUTPUT(0, RF_BB_SPI_MOSI_P0_7);
+
+    RF_BB_SPI_MOT = 0;
+    GPIO_OUTPUT(0, RF_BB_SPI_MOT_P0_5);
+    delay_us(3); // wakeup
+    RF_BB_SPI_CS = 0;
+    GPIO_OUTPUT(7, RF_BB_SPI_CS_P7_4);
+    delay_us(RF_BB_SPI_CS_SETUP_US);
+
+    // Interrupts off for the bytes only (~44 us per byte, ~265 us for a
+    // 6-byte frame), so the timer interrupt's key sweep cannot stretch a bit.
+    __critical
+    {
+        for (uint8_t i = 0; i < len; i++) {
+            bb_spi_tx_byte(data[i]);
+        }
+    }
+
+    RF_BB_SPI_CS  = 1;
+    RF_BB_SPI_MOT = 1;
+
+    // Idle: inputs, pull-up on, latch 1 (as user_gpio_init leaves them).
+    GPIO_PULLUP_ON(0, RF_BB_SPI_MOT_P0_5 | RF_BB_SPI_MOSI_P0_7);
+    GPIO_PULLUP_ON(4, RF_BB_SPI_SCK_P4_7);
+    GPIO_PULLUP_ON(7, RF_BB_SPI_CS_P7_4);
+    GPIO_INPUT(7, RF_BB_SPI_CS_P7_4);
+    GPIO_INPUT(0, RF_BB_SPI_MOT_P0_5 | RF_BB_SPI_MOSI_P0_7);
+    GPIO_INPUT(4, RF_BB_SPI_SCK_P4_7);
+}
+#else
+// Open-drain boards (nuphy-air60): the same burst as bb_spi_xfer, without the
+// ACK poll.
+void bb_spi_send(uint8_t *data, uint8_t len)
+{
+    bb_spi_burst(data, len, false);
+}
+#endif
+
 bool bb_spi_xfer(uint8_t *data, int len)
 {
     bool ack_initial = RF_BB_SPI_ACK;

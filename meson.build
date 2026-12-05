@@ -337,7 +337,8 @@ foreach keyboard, board : keyboards
             endif
         endforeach
 
-        wireless = options.get('wireless', '')
+        # A layout may set its own 'wireless' (e.g. only one image of a board).
+        wireless = variant.get('wireless', options.get('wireless', ''))
         if wireless != ''
             if not wireless_modules.has_key(wireless)
                 error('unsupported wireless module: @0@'.format(wireless))

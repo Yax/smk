@@ -21,7 +21,10 @@ keyboards += {
         'layouts' : {
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
-                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c'),
+                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/host_leds.c'),
+                # BK3632 driver for the host LEDs only (CAP is lit by the BK3632): transmit-only
+                # frames, no link; reports stay USB-only (kb.c).
+                'wireless' : 'bk3632-usb-leds',
             },
             # Wired-only first image: the default keymap and layers, no LEDs, no LED keys, never writes flash.
             'minimal' : {

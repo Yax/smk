@@ -553,6 +553,33 @@ void rf_cmd_06(uint8_t param) // 0x00 or 0x01
     bb_spi_xfer(rf_tx_buf, len);
 }
 
+static void rf_send_short(uint8_t cmd, uint8_t p0, uint8_t p1)
+{
+    const uint8_t len = 6;
+
+    rf_tx_buf[0] = MAGIC_BYTE;
+    rf_tx_buf[1] = len - 3;
+    rf_tx_buf[2] = cmd;
+    rf_tx_buf[3] = p0;
+    rf_tx_buf[4] = p1;
+
+    rf_tx_buf[len - 1] = checksum(rf_tx_buf, len - 1);
+
+    bb_spi_send(rf_tx_buf, len);
+}
+
+void rf_send_usb_mode(void)
+{
+    rf_send_short(0x06, 0x01, 0x00);
+}
+
+void rf_send_host_leds(uint8_t leds)
+{
+    rf_send_short(0x07, leds & 0x07, 0x00);
+}
+
+// cmd 0x07. On the K530 Pro's BK3632 this frame sets the host lock LEDs
+// (rf_send_host_leds); the NuPhy driver uses it as sleep.
 void rf_sleep(uint8_t param)
 {
     const uint8_t len = 6;

@@ -27,6 +27,13 @@ void rf_set_link(rf_mode_t link);
 void rf_set_link_pairing(rf_mode_t link, __xdata keyboard_state_t *keyboard);
 void rf_reassert_link(rf_mode_t link);
 void rf_apply_usb_mode(void);
+
+// Transmit-only frames (bb_spi_send: sent once, no ACK or MISO wait).
+// cmd 0x06 [1, 0]: USB mode, as the stock K530 firmware sends on USB entry.
+void rf_send_usb_mode(void);
+// cmd 0x07 [leds & 7, 0]: host lock LEDs (bit 0 Num, 1 Caps, 2 Scroll); the
+// BK3632 drives the CAP LED (verified on the K530 Pro).
+void rf_send_host_leds(uint8_t leds);
 void rf_factory_reset_bonds(void);
 
 void rf_set_mac_mode_compat(bool is_mac);
