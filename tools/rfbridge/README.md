@@ -52,6 +52,10 @@ One example each.
 | `watch` | `rfbridge watch 2000 miso ack mot` | count edges on MISO, ACK and MOT for MS ms (1..2000); default: all three |
 | `lpd` | `rfbridge lpd` | one sweep of the MCU low-voltage detector (LPD, 16 levels 2.40–4.65 V in 0.15 V steps): mask (bit n = VDD below level n), k, cable (P7.5), and "VDD ≥ x V and < y V" |
 | `lpdlog` | `rfbridge lpdlog start` | background LPD sampler: `start` (resets the stats and runs), `read`, `stop` (keeps the stats); prints the stats every time |
+| `p76` | `rfbridge p76 pulse 1000 --every 5000` | P7.6 (LDO_CTRL): `low`, `high`, `mirror` (= !cable, the boot default), `read`, or `pulse LOW_MS [--every MS] [--count N]` timed by the firmware |
+| `tlog` | `rfbridge tlog start --period 10 --probe 50 --bt --link-once` | time series in the keyboard's RAM (480 records), optional BT telemetry; also `read`, `stop`, `sample`, `btcfg`, `dump` |
+| `leds` | `rfbridge leds on 255` | LED drain: all key LEDs static white (default layout driver, FX_SOLID), or `off` |
+| `telemetry` | `rfbridge telemetry --seconds 3600` | grab the BLE keyboard ("BT5.0 KB"), decode telemetry records to CSV; needs no USB bridge |
 | `info` | `rfbridge info` | read-only: the 8 code option bytes and the chip IDs from the flash info block, raw, plus a best-effort decode |
 | `misotest` | `rfbridge misotest` | is MISO / ACK floating, driven, or driven by the BK3632? |
 | `listen` | `rfbridge listen --bt` | print the wireless side's input reports with time stamps (Ctrl-C stops). Also `--dongle` or `--hidraw PATH` |
@@ -71,6 +75,24 @@ The LPD watches the MCU's supply pin (VUSB, 2.0–5.5 V). A sweep selects each o
 `lpdlog start` runs a sweep about every 100 ms in the firmware's main loop. It needs no host: it keeps going while the USB 5 V is cut, as long as the battery keeps the MCU up, and across re-enumeration (no MCU reset). The period is paced by the main loop (98 passes of a 1 ms wait), not a timer: estimated ~100 ms, ±50 %; a long op such as `watch` stretches it. The stats count samples, not time. Stats: sample count; min and max k; the same split by the cable-detect level P7.5 at the sample (0 = no USB 5 V); the last mask, k and cable level; the non-monotonic count. Counts stop at 65535 (~1.8 h). While the sampler runs, each main loop pass waits 1 ms, so ops answer about 1 ms later.
 
 Battery test: `rfbridge lpdlog start`, cut the USB 5 V for ~60 s, restore it, wait for the bridge to enumerate, then `rfbridge lpdlog read` (the `cable 0` line holds the battery-only samples) and `rfbridge lpdlog stop`.
+
+`lpdlog buckets` splits the same samples by (cable, P7.6): count, k range and mean k per bucket. `read` also shows the P7.6 level of the last sample.
+
+### p76
+
+P7.6 (kbdef `LDO_CTRL`, probably the battery boost enable). At boot it mirrors stock: P7.6 = !P7.5 (1 on battery, 0 with cable power), written once per main loop pass. `low` holds 0 with no auto-restore (the tool warns). `pulse LOW_MS` drives 0 for LOW_MS (100 ms ticks of the background pacer, approximate), then mirror again; with `--every MS` it repeats (`--count N`, 0 = until changed). The firmware runs the schedule itself, so a pulse always ends without USB. Any reset (brown-out included) restarts in mirror.
+
+### tlog
+
+One record every `--period` seconds (counted in ~100 ms main-loop ticks, so approximate): `k_now` (LPD k with P7.6 as driven), `k_probe` (with `--probe MS`: P7.6 = 0 for MS ms, a second sweep, P7.6 restored at once; blocking), and flags (cable, P7.6, LED drain, pulse mode, BT sent, ACK, non-monotonic sweep). Ring of 480 records (80 min at 10 s). It runs on without USB (suspend, bus reset, cable cut) until `stop`, a new `start` or a reset. `tlog start` stores the host start time in the out dir (`tlog-state.json`); `tlog dump` reads the whole ring, estimates each record's time from it (ticks since start vs wall time) and writes `tlog-<time>.csv`. `tlog sample` takes one record now.
+
+BT telemetry (`--bt`; only while the cable bit is 0 unless `--always`): after each record the firmware sends three cmd 0x02 key frames and the empty one, 20 ms apart. Frame i: k1 = base + 13 + i, k2..k5 = base + one nibble each of the telemetry bytes `[seq u16, k_now, k_probe, rflags, chk]`. Base 0x68 (F13..F24, Execute..Select) by default, `tlog btcfg --base USAGE --link N` changes it and the BT link for `--link-once` / `--link-each` (link-mode `[0, N]`, never pairing). `--wake` sends cmd 0x0B first. These keys type on a host that does not grab the device: run `telemetry` first.
+
+`telemetry` finds the Bluetooth HID node by name, grabs its event nodes, decodes the records into `telemetry-<date>.csv` and logs every raw report in `telemetry-<date>.raw.log`. It rescans every 2 s while the device is away. Output directory: `$RFBRIDGE_OUT_DIR`, else `<project>/tmp/rfb-hw`; files made under sudo are given back to the sudo user.
+
+### leds
+
+`leds on [B]` turns on the LED drain: the default layout's RGB matrix driver (verified on the board) with FX_SOLID white at brightness B (firmware cap `RFB_LEDS_BRIGHTNESS_MAX` = 255, the default layout's maximum; stock's maximum white measures the same). It starts the timer 2 tick (LED subframes and an unused key sweep). While it is on, every link burst (xfer, frame, recv, telemetry) runs with interrupts off; `watch` timing is stretched by the tick. `leds off` stops the tick, parks the PWMs and clears every sink. Off at boot.
 
 ### info
 
@@ -95,7 +117,7 @@ CONFIG never moves a pin. A new `idle_mode` takes effect at the next op that rel
 
 ### Values the firmware refuses
 
-The firmware answers BAD_ARG and changes no pin for: a LOAD offset over 28, XFER length 0 or over 32, FRAME n 0 or over 29, RECV count 0 or over 32, WATCH 0 or over 2000 ms, an LPDLOG action over 2, an unknown config key or an out-of-range value, and extra flag bits (XFER flags over 0x0F, RECV flags over 0x01). An unknown op gives BAD_OP. The tool checks these before it sends, so you normally see a usage error instead.
+The firmware answers BAD_ARG and changes no pin for: a LOAD offset over 28, XFER length 0 or over 32, FRAME n 0 or over 29, RECV count 0 or over 32, WATCH 0 or over 2000 ms, an LPDLOG action over 3, a P76 mode other than 0-3/0xFF or a bad pulse, a bad TLOG action/period/probe/flag/base/link, a LEDS state over 1, an unknown config key or an out-of-range value, and extra flag bits (XFER flags over 0x0F, RECV flags over 0x01). An unknown op gives BAD_OP. The tool checks these before it sends, so you normally see a usage error instead.
 
 ### watch output
 

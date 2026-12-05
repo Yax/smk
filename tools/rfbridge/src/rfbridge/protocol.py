@@ -32,9 +32,41 @@ WATCH_SATURATED = 0xFFFF  # edge counts and time stamps stop here
 
 LPD_LEVELS = 16
 LPD_LEN = 4
-LPDLOG_LEN = 19
+LPDLOG_LEN = 20
+LPDLOG_LEN_V1 = 19  # before last_p76 (images without the P76 op)
+LPDLOG_BKT_LEN = 26
+LPDLOG_BUCKETS_N = 4
 LPDLOG_PERIOD_MS = 100  # nominal; the firmware paces it with its main loop
-LPDLOG_ACTIONS = {"read": 0, "start": 1, "stop": 2}
+LPDLOG_ACTIONS = {"read": 0, "start": 1, "stop": 2, "buckets": 3}
+
+# P76 (P7.6 LDO_CTRL control)
+P76_MODES = {"low": 0, "high": 1, "mirror": 2, "pulse": 3, "read": 0xFF}
+P76_LEN = 9
+
+# TLOG (time series + BT telemetry)
+TLOG_ACTIONS = {"read": 0, "start": 1, "stop": 2, "records": 3, "btcfg": 4, "sample": 5}
+TLOG_FLAGS = {"bt": 0x01, "always": 0x02, "link_once": 0x04, "link_each": 0x08, "wake": 0x10}
+TLOG_F_ALL = 0x1F
+TLOG_RFLAGS = {"cable": 0x01, "p76": 0x02, "leds": 0x04, "pulse": 0x08, "bt": 0x10,
+               "ack": 0x20, "nonmon": 0x40}
+TLOG_CAP = 480
+TLOG_REC_LEN = 3
+TLOG_READ_MAX = 8
+TLOG_HDR_LEN = 22
+TLOG_PROBE_MAX = 200
+TLOG_PERIOD_DEF = 100  # ticks
+TLOG_BASE_DEF = 0x68
+TLOG_BASE_MIN = 0x04
+TLOG_BASE_MAX = 0xF0
+TLOG_LINK_DEF = 2
+TLOG_GAP_MS = 20
+TLOG_MARK = 13
+
+# LEDS (LED drain)
+LEDS_OFF = 0
+LEDS_ON = 1
+LEDS_LEN = 3
+LEDS_BRIGHTNESS_MAX = 255
 INFO_LEN = 28
 
 FRAME_MAGIC = 0xAA
@@ -56,6 +88,9 @@ class Op(IntEnum):
     LPD = 0x0B
     LPDLOG = 0x0C
     INFO = 0x0D
+    P76 = 0x0E
+    TLOG = 0x0F
+    LEDS = 0x10
 
 
 class Status(IntEnum):
@@ -304,10 +339,11 @@ class LpdLog:
     k_min_c1: int
     k_max_c1: int
     nonmono: int
+    last_p76: int = 0xFF  # P7.6 during the last sweep; 0xFF before it (or an older image)
 
 
 def decode_lpdlog(data: bytes) -> LpdLog:
-    _need(data, LPDLOG_LEN, "LPDLOG")
+    _need(data, LPDLOG_LEN_V1, "LPDLOG")
 
     def u16(i: int) -> int:
         return data[i] | (data[i + 1] << 8)
@@ -316,8 +352,178 @@ def decode_lpdlog(data: bytes) -> LpdLog:
         running=data[0], count=u16(1), k_min=data[3], k_max=data[4], last_mask=u16(5),
         last_k=data[7], last_cable=data[8], count_c0=u16(9), count_c1=u16(11),
         k_min_c0=data[13], k_max_c0=data[14], k_min_c1=data[15], k_max_c1=data[16],
-        nonmono=u16(17),
+        nonmono=u16(17), last_p76=data[19] if len(data) > 19 else 0xFF,
     )
+
+
+@dataclass(frozen=True)
+class LpdBucket:
+    cable: int
+    p76: int
+    count: int
+    k_min: int  # 0xFF while empty
+    k_max: int
+    k_sum: int  # stops at 0xFFFF
+
+    @property
+    def k_mean(self) -> float | None:
+        if not self.count or self.k_sum >= 0xFFFF:
+            return None
+        return self.k_sum / self.count
+
+
+def decode_lpdlog_buckets(data: bytes) -> tuple[int, int, list[LpdBucket]]:
+    """BUCKETS data -> (running, last_p76, buckets cable x 2 + p76)."""
+    _need(data, LPDLOG_BKT_LEN, "LPDLOG buckets")
+    out = []
+    for b in range(LPDLOG_BUCKETS_N):
+        o = 2 + 6 * b
+        out.append(LpdBucket(cable=b >> 1, p76=b & 1, count=data[o] | data[o + 1] << 8,
+                             k_min=data[o + 2], k_max=data[o + 3],
+                             k_sum=data[o + 4] | data[o + 5] << 8))
+    return data[0], data[1], out
+
+
+# ------------------------------------------------------------------ P76
+
+
+@dataclass(frozen=True)
+class P76State:
+    mode: int
+    level: int
+    cable: int
+    low: int
+    period: int
+    count_left: int
+    done: int
+    tick: int
+
+    @property
+    def mode_name(self) -> str:
+        return next((k for k, v in P76_MODES.items() if v == self.mode), f"mode {self.mode}")
+
+
+def decode_p76(data: bytes) -> P76State:
+    _need(data, P76_LEN, "P76")
+    return P76State(mode=data[0], level=data[1], cable=data[2], low=data[3], period=data[4],
+                    count_left=data[5], done=data[6] | data[7] << 8, tick=data[8])
+
+
+# ------------------------------------------------------------------ TLOG
+
+
+@dataclass(frozen=True)
+class TlogHeader:
+    running: int
+    flags: int
+    probe_ms: int
+    period: int  # ticks
+    total: int
+    cap: int
+    ticks: int
+    next_in: int
+    base: int
+    link: int
+    bursts: int
+    acks: int
+    rec_len: int
+
+    @property
+    def oldest(self) -> int:
+        return max(0, self.total - self.cap)
+
+
+def decode_tlog_header(data: bytes) -> TlogHeader:
+    _need(data, TLOG_HDR_LEN, "TLOG")
+
+    def u16(i: int) -> int:
+        return data[i] | data[i + 1] << 8
+
+    return TlogHeader(running=data[0], flags=data[1], probe_ms=data[2], period=u16(3),
+                      total=u16(5), cap=u16(7), ticks=u16(9) | u16(11) << 16, next_in=u16(13),
+                      base=data[15], link=data[16], bursts=u16(17), acks=u16(19),
+                      rec_len=data[21])
+
+
+@dataclass(frozen=True)
+class TlogRecord:
+    seq: int
+    k_now: int
+    k_probe: int  # 0xFF: no probe
+    rflags: int
+
+    def flag(self, name: str) -> int:
+        return 1 if self.rflags & TLOG_RFLAGS[name] else 0
+
+
+def decode_tlog_records(data: bytes) -> list[TlogRecord]:
+    _need(data, 3, "TLOG records")
+    seq, k = data[0] | data[1] << 8, data[2]
+    _need(data, 3 + k * TLOG_REC_LEN, "TLOG records")
+    return [TlogRecord(seq + i, *data[3 + 3 * i: 6 + 3 * i]) for i in range(k)]
+
+
+def telemetry_bytes(seq: int, k_now: int, k_probe: int, rflags: int) -> bytes:
+    """The 6 telemetry bytes of one record (rfbridge_proto.h TLOG)."""
+    b = [seq & 0xFF, seq >> 8 & 0xFF, k_now, k_probe, rflags]
+    c = 0x5A
+    for x in b:
+        c ^= x
+    return bytes(b + [c])
+
+
+def telemetry_keys(seq: int, k_now: int, k_probe: int, rflags: int,
+                   base: int = TLOG_BASE_DEF) -> list[bytes]:
+    """The k1..k5 of the three telemetry key frames (as the firmware sends)."""
+    b = telemetry_bytes(seq, k_now, k_probe, rflags)
+    return [bytes([base + TLOG_MARK + f, base + (b[2 * f] >> 4), base + (b[2 * f] & 15),
+                   base + (b[2 * f + 1] >> 4), base + (b[2 * f + 1] & 15)]) for f in range(3)]
+
+
+def find_telemetry_keys(report: bytes, base: int = TLOG_BASE_DEF) -> tuple[int, bytes] | None:
+    """(frame index 0..2, its two data bytes) if ``report`` (a raw input
+    report from the wireless side) holds a telemetry key frame, else None.
+    The five keys are searched at any offset (report ID and layout of the
+    BLE report are not assumed)."""
+    for o in range(len(report) - 4):
+        f = report[o] - base - TLOG_MARK
+        if f not in (0, 1, 2):
+            continue
+        nib = [x - base for x in report[o + 1: o + 5]]
+        if all(0 <= x < 16 for x in nib):
+            return f, bytes([nib[0] << 4 | nib[1], nib[2] << 4 | nib[3]])
+    return None
+
+
+class TelemetryDecoder:
+    """Feeds raw reports; returns a TlogRecord (or a ValueError text) when the
+    three frames of one record are complete. A frame out of order restarts."""
+
+    def __init__(self, base: int = TLOG_BASE_DEF):
+        self.base = base
+        self._parts: list[bytes] = []
+
+    def feed(self, report: bytes) -> TlogRecord | str | None:
+        hit = find_telemetry_keys(report, self.base)
+        if hit is None:
+            return None
+        f, two = hit
+        if f == 0:
+            self._parts = [two]
+        elif f == len(self._parts):
+            self._parts.append(two)
+        else:
+            self._parts = []
+            return f"frame {f} out of order"
+        if len(self._parts) < 3:
+            return None
+        b, self._parts = b"".join(self._parts), []
+        c = 0x5A
+        for x in b[:5]:
+            c ^= x
+        if c != b[5]:
+            return f"checksum mismatch in {b.hex()}"
+        return TlogRecord(seq=b[0] | b[1] << 8, k_now=b[2], k_probe=b[3], rflags=b[4])
 
 
 # ------------------------------------------------------------------ INFO

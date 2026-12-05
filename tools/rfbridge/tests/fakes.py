@@ -116,10 +116,31 @@ class FakeBridge:
         if op == Op.LPD:
             return Status.OK, bytes([0x80, 0xFF, 7, 1])
         if op == Op.LPDLOG:
-            if params[0] > 2:
+            if params[0] == 3:
+                return Status.OK, bytes([1, 1, 0, 0, 0xFF, 0, 0, 0, 2, 0, 5, 6, 11, 0,
+                                         1, 0, 7, 7, 7, 0, 0, 0, 0xFF, 0, 0, 0])
+            if params[0] > 3:
                 return Status.BAD_ARG, b""
             return Status.OK, bytes([1 if params[0] != 2 else 0, 3, 0, 5, 7, 0x40, 0x10, 6, 0,
                                      2, 0, 1, 0, 5, 6, 7, 7, 1, 0])
+        if op == Op.P76:
+            mode = params[0]
+            if mode == 3:
+                return Status.OK, bytes([3, 0, 0, params[1], params[2], params[3], 0, 0, 0])
+            return Status.OK, bytes([2 if mode == 0xFF else mode, 1 if mode != 0 else 0, 0, 0, 0, 0, 0, 0, 0])
+        if op == Op.TLOG:
+            self.tlog = getattr(self, "tlog", None)
+            if params[0] == 3:   # RECORDS: 10 records seq 0..9, 8 per answer
+                seq = params[1] | params[2] << 8
+                k = max(0, min(8, 10 - seq))
+                recs = b"".join(bytes([15, 3 if i % 2 else 0xFF, 0x02]) for i in range(k))
+                return Status.OK, bytes([seq & 0xFF, seq >> 8, k]) + recs
+            hdr = bytes([1 if params[0] in (1, 4, 5) else 0, params[4] if params[0] == 1 else 0,
+                         params[3] if params[0] == 1 else 0, 100, 0, 10, 0, 0xE0, 0x01,
+                         0xE8, 0x03, 0, 0, 0, 0, 0x68, 2, 0, 0, 0, 0, 3])
+            return Status.OK, hdr
+        if op == Op.LEDS:
+            return Status.OK, bytes([params[0], min(params[1], 255), params[0]])
         if op == Op.INFO:
             return Status.OK, bytes.fromhex("A4E063C00F000088") + bytes(range(1, 21))
         return Status.BAD_OP, b""

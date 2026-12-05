@@ -14,6 +14,7 @@ import re
 import shlex
 import sys
 import time
+from pathlib import Path
 
 from . import device
 from .commands import COMMANDS, KEY_CMDS, carries_keys, dangerous_reason, dangerous_staged, lookup
@@ -59,10 +60,24 @@ from .protocol import (
     decode_lpdlog,
     lpd_monotonic,
     lpd_range_str,
+    LEDS_BRIGHTNESS_MAX,
+    P76_MODES,
+    TLOG_ACTIONS,
+    TLOG_BASE_DEF,
+    TLOG_BASE_MAX,
+    TLOG_BASE_MIN,
+    TLOG_FLAGS,
+    TLOG_LINK_DEF,
+    TLOG_PROBE_MAX,
+    decode_lpdlog_buckets,
+    decode_p76,
+    decode_tlog_header,
+    decode_tlog_records,
 )
 
 SUBCOMMANDS = ("ping", "pins", "pullup", "drive", "config", "xfer", "frame", "recv", "watch",
-               "lpd", "lpdlog", "info", "misotest", "listen", "run", "repl")
+               "lpd", "lpdlog", "info", "p76", "tlog", "leds", "telemetry", "misotest", "listen",
+               "run", "repl")
 WIRELESS_CMDS = ("listen", "run", "repl")
 DRAIN_S = 0.5  # after a key-carrying frame: read the wireless side this long before ungrab
 LISTEN_POLL_S = 0.5
@@ -220,6 +235,43 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
     p = sub.add_parser("lpdlog", help="background LPD sampler (~100 ms): start, read or stop")
     p.add_argument("action", choices=list(LPDLOG_ACTIONS))
     sub.add_parser("info", help="read-only: code options and IDs from the flash info block")
+    p = sub.add_parser("p76", help="P7.6 (LDO_CTRL): low, high, mirror (!cable, boot default), "
+                                   "read, or a firmware-timed pulse")
+    p.add_argument("mode", choices=list(P76_MODES))
+    p.add_argument("low_ms", nargs="?", type=int, metavar="LOW_MS",
+                   help="pulse: P7.6 = 0 for this long (100..25500 ms, 100 ms ticks)")
+    p.add_argument("--every", type=int, metavar="MS",
+                   help="pulse: repeat with this period (> LOW_MS, at most 25500); default: one pulse")
+    p.add_argument("--count", type=int, default=0, metavar="N",
+                   help="pulse with --every: N pulses (1..255), 0 = until changed (default)")
+    p = sub.add_parser("tlog", help="time series in the keyboard's RAM (+ BT telemetry)")
+    p.add_argument("action", choices=[a for a in TLOG_ACTIONS if a != "records"] + ["dump"])
+    p.add_argument("--period", type=float, default=10.0, metavar="S",
+                   help="start: one record every S seconds (0.1..6553, ~100 ms ticks; default 10)")
+    p.add_argument("--probe", type=int, default=0, metavar="MS",
+                   help=f"start: per record, P7.6 = 0 for MS ms then a second LPD sweep (0..{TLOG_PROBE_MAX})")
+    for flag, name in (("--bt", "bt"), ("--always", "always"), ("--link-once", "link_once"),
+                       ("--link-each", "link_each"), ("--wake", "wake")):
+        p.add_argument(flag, dest="tf_" + name, action="store_true",
+                       help={"bt": "start: send each record as BT key frames (cable 0 only)",
+                             "always": "start: with --bt, also while the cable bit is 1",
+                             "link_once": "start: link-mode [0, LINK] before the first burst",
+                             "link_each": "start: link-mode [0, LINK] before every burst",
+                             "wake": "start: wake frame (cmd 0x0B) before every burst"}[name])
+    p.add_argument("--base", type=lambda x: int(x, 0), default=TLOG_BASE_DEF, metavar="USAGE",
+                   help=f"btcfg: HID usage of nibble 0 (default {TLOG_BASE_DEF:#04x} = F13)")
+    p.add_argument("--link", type=int, default=TLOG_LINK_DEF, metavar="N",
+                   help="btcfg: BT link for link-mode (1..3, default 2 = BT2)")
+    p.add_argument("--csv", metavar="PATH", help="dump: CSV file (default: out dir tlog-<time>.csv)")
+    p = sub.add_parser("leds", help=f"LED drain: all key LEDs white (brightness 0..{LEDS_BRIGHTNESS_MAX}) or off")
+    p.add_argument("state", choices=("on", "off"))
+    p.add_argument("brightness", nargs="?", type=int, default=LEDS_BRIGHTNESS_MAX)
+    p = sub.add_parser("telemetry", help="grab the BLE keyboard and log the BT telemetry records")
+    p.add_argument("--name", default=None, metavar="NAME",
+                   help="part of the BT HID name (default 'BT5.0 KB')")
+    p.add_argument("--base", type=lambda x: int(x, 0), default=TLOG_BASE_DEF, metavar="USAGE")
+    p.add_argument("--csv", metavar="PATH", help="default: out dir telemetry-<date>.csv")
+    p.add_argument("--seconds", type=float, metavar="S", help="stop after S seconds (default: Ctrl-C)")
     sub.add_parser("misotest", help="is MISO/ACK floating, driven, or driven by the BK3632?")
     p = sub.add_parser("listen", help="print the wireless side's input reports (Ctrl-C stops)")
     _add_wireless(p, "listen to")
@@ -309,10 +361,38 @@ def format_lpdlog(s) -> str:
         lines.append(f"all:     {_k_span(s.k_min, s.k_max)}")
         lines.append(f"cable 0: {s.count_c0} samples, {_k_span(s.k_min_c0, s.k_max_c0)}")
         lines.append(f"cable 1: {s.count_c1} samples, {_k_span(s.k_min_c1, s.k_max_c1)}")
-        lines.append(f"last:    mask {s.last_mask:04X} k={s.last_k} cable={s.last_cable}  "
+        p76 = "" if s.last_p76 == 0xFF else f" P7.6={s.last_p76}"
+        lines.append(f"last:    mask {s.last_mask:04X} k={s.last_k} cable={s.last_cable}{p76}  "
                      f"{lpd_range_str(s.last_k)}")
         lines.append(f"non-monotonic masks: {s.nonmono}")
     return "\n".join(lines)
+
+
+def format_buckets(running: int, last_p76: int, buckets) -> str:
+    lines = [f"{'running' if running else 'stopped'}; per (cable, P7.6):"]
+    for b in buckets:
+        mean = "" if b.k_mean is None else f", mean k {b.k_mean:.2f}"
+        lines.append(f"cable {b.cable} P7.6 {b.p76}: {b.count} samples, {_k_span(b.k_min, b.k_max)}{mean}")
+    lines.append(f"last P7.6: {'-' if last_p76 == 0xFF else last_p76}")
+    return "\n".join(lines)
+
+
+def format_p76(st) -> str:
+    out = f"P7.6 mode {st.mode_name}, level {st.level}, cable {st.cable}"
+    if st.mode_name == "pulse" or st.done:
+        out += (f"; pulse low {st.low * 100} ms, period {st.period * 100 or st.low * 100} ms, "
+                f"left {st.count_left or ('endless' if st.mode_name == 'pulse' else 0)}, "
+                f"done {st.done}, tick {st.tick}")
+    return out
+
+
+def format_tlog_header(h) -> str:
+    fl = " ".join(n for n, v in TLOG_FLAGS.items() if h.flags & v) or "-"
+    return (f"{'running' if h.running else 'stopped'}: {h.total} records (ring {h.cap}, "
+            f"oldest held {h.oldest}), one per {h.period} ticks (~{h.period / 10:g} s), "
+            f"probe {h.probe_ms} ms, flags {fl}\n"
+            f"ticks {h.ticks}, next in {h.next_in}; BT base {h.base:#04x} link {h.link}, "
+            f"bursts {h.bursts}, all-ACK bursts {h.acks}")
 
 
 def format_info(info: dict) -> str:
@@ -802,8 +882,92 @@ class Session:
                  + ("" if lpd_monotonic(r.mask) else "  (levels disagree: not monotonic)"))
 
     def cmd_lpdlog(self, args):
-        s = decode_lpdlog(self.req(Op.LPDLOG, LPDLOG_ACTIONS[args.action]))
-        self.say(format_lpdlog(s))
+        data = self.req(Op.LPDLOG, LPDLOG_ACTIONS[args.action])
+        if args.action == "buckets":
+            self.say(format_buckets(*decode_lpdlog_buckets(data)))
+        else:
+            self.say(format_lpdlog(decode_lpdlog(data)))
+
+    def cmd_p76(self, args):
+        mode = P76_MODES[args.mode]
+        params = [mode]
+        if args.mode == "pulse":
+            if args.low_ms is None:
+                raise UsageError("p76 pulse: give LOW_MS")
+            low = round(args.low_ms / 100)
+            period = 0 if args.every is None else round(args.every / 100)
+            if not 1 <= low <= 255 or (period and not low < period <= 255):
+                raise UsageError("p76 pulse: LOW_MS 100..25500, --every > LOW_MS and at most 25500 "
+                                 "(100 ms ticks)")
+            count = 1 if not period else args.count
+            if not 0 <= count <= 255:
+                raise UsageError("p76 pulse: --count 0..255")
+            if not period and args.count not in (0, 1):
+                raise UsageError("p76 pulse: --count needs --every")
+            params += [low, period, count]
+        elif args.low_ms is not None or args.every is not None:
+            raise UsageError("p76: LOW_MS and --every are for 'pulse' only")
+        if args.mode == "low":
+            self.warn("warning: P7.6 stays 0 until you change it (no auto-restore); "
+                      "use 'p76 pulse' for a self-ending test")
+        self.say(format_p76(decode_p76(self.req(Op.P76, *params))))
+
+    def cmd_tlog(self, args):
+        from . import telemetry as tm
+
+        a = args.action
+        if a == "start":
+            period = round(args.period * 10)
+            if not 1 <= period <= 0xFFFF or not 0 <= args.probe <= TLOG_PROBE_MAX:
+                raise UsageError(f"tlog start: --period 0.1..6553.5 s, --probe 0..{TLOG_PROBE_MAX} ms")
+            flags = 0
+            for name, v in TLOG_FLAGS.items():
+                if getattr(args, "tf_" + name):
+                    flags |= v
+            h = decode_tlog_header(self.req(Op.TLOG, TLOG_ACTIONS["start"], period & 0xFF,
+                                            period >> 8, args.probe, flags))
+            self.say(format_tlog_header(h))
+            st = tm.save_state(tm.out_dir(), time.time(), period)
+            self.warn(f"start time saved in {st}")
+        elif a == "btcfg":
+            if not TLOG_BASE_MIN <= args.base <= TLOG_BASE_MAX or not 1 <= args.link <= 3:
+                raise UsageError(f"tlog btcfg: --base {TLOG_BASE_MIN:#04x}..{TLOG_BASE_MAX:#04x}, --link 1..3")
+            self.say(format_tlog_header(decode_tlog_header(
+                self.req(Op.TLOG, TLOG_ACTIONS["btcfg"], args.base, args.link))))
+        elif a == "dump":
+            h = decode_tlog_header(self.req(Op.TLOG, TLOG_ACTIONS["read"]))
+            now = time.time()
+            self.say(format_tlog_header(h))
+            recs, seq = [], h.oldest
+            while seq < h.total:
+                got = decode_tlog_records(self.req(Op.TLOG, TLOG_ACTIONS["records"], seq & 0xFF, seq >> 8))
+                if not got:
+                    break
+                recs += got
+                seq = got[-1].seq + 1
+            times, _, how = tm.estimate_times(h, recs, now, tm.load_state(tm.out_dir()))
+            self.say(f"times: {how}")
+            for r, t in zip(recs, times):
+                self.say(tm.format_record(r, tm.iso(t)))
+            path = Path(args.csv) if args.csv else \
+                tm.out_dir() / f"tlog-{time.strftime('%Y%m%d-%H%M%S')}.csv"
+            tm.write_csv(path, [tm.record_row(r, est_time=tm.iso(t)) for r, t in zip(recs, times)])
+            self.warn(f"{len(recs)} records -> {path}")
+        else:
+            self.say(format_tlog_header(decode_tlog_header(self.req(Op.TLOG, TLOG_ACTIONS[a]))))
+
+    def cmd_leds(self, args):
+        if not 0 <= args.brightness <= 255:
+            raise UsageError("leds: brightness 0..255")
+        d = self.req(Op.LEDS, 1 if args.state == "on" else 0, args.brightness)
+        clamp = " (clamped by the firmware)" if args.state == "on" and d[1] != args.brightness else ""
+        self.say(f"LED drain {'on' if d[0] else 'off'}, brightness {d[1]}{clamp}, tick {'on' if d[2] else 'off'}")
+
+    def cmd_telemetry(self, args):
+        from . import telemetry as tm
+
+        path = Path(args.csv) if args.csv else tm.out_dir() / f"telemetry-{time.strftime('%Y%m%d')}.csv"
+        return tm.listen(self, args.name or tm.BT_NAME_DEFAULT, args.base, path, args.seconds)
 
     def cmd_info(self, args):
         info = decode_info(self.req(Op.INFO))

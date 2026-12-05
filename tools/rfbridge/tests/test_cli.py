@@ -588,3 +588,115 @@ def test_info_old_firmware_bad_op():
     rc, out, err, _ = run(["info"], bridge=b)
     assert rc == 1
     assert "BAD_OP" in err
+
+
+# ------------------------------------------------------------------ p76 / tlog / leds / telemetry
+
+
+def test_lpdlog_buckets():
+    rc, out, err, b = run(["lpdlog", "buckets"])
+    assert rc == 0, err
+    assert b.calls == [(Op.LPDLOG, (3,))]
+    assert "cable 0 P7.6 1: 2 samples, k=5..6" in out and "mean k 5.50" in out
+    assert "cable 1 P7.6 0: 1 samples, k=7" in out
+    assert "last P7.6: 1" in out
+
+
+@pytest.mark.parametrize("argv,params", [
+    (["p76", "high"], (1,)), (["p76", "mirror"], (2,)), (["p76", "read"], (0xFF,)),
+    (["p76", "low"], (0,)),
+    (["p76", "pulse", "1000"], (3, 10, 0, 1)),
+    (["p76", "pulse", "1000", "--every", "5000"], (3, 10, 50, 0)),
+    (["p76", "pulse", "300", "--every", "2000", "--count", "6"], (3, 3, 20, 6)),
+])
+def test_p76_params(argv, params):
+    rc, out, err, b = run(argv)
+    assert rc == 0, err
+    assert b.calls == [(Op.P76, params)]
+    assert "P7.6 mode" in out
+    assert ("no auto-restore" in err) == (argv[1] == "low")
+
+
+@pytest.mark.parametrize("argv", [
+    ["p76", "pulse"], ["p76", "pulse", "0"], ["p76", "pulse", "30000"],
+    ["p76", "pulse", "1000", "--every", "1000"], ["p76", "pulse", "1000", "--count", "3"],
+    ["p76", "high", "1000"],
+])
+def test_p76_usage_errors(argv):
+    rc, out, err, b = run(argv)
+    assert rc == 2 and b.calls == []
+
+
+def test_tlog_start_flags_and_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["tlog", "start", "--period", "10", "--probe", "50", "--bt", "--link-once"])
+    assert rc == 0, err
+    assert b.calls == [(Op.TLOG, (1, 100, 0, 50, 0x05))]
+    assert "flags bt link_once" in out
+    assert json.loads((tmp_path / "tlog-state.json").read_text())["period_ticks"] == 100
+
+
+def test_tlog_start_bad_period():
+    rc, out, err, b = run(["tlog", "start", "--period", "0"])
+    assert rc == 2 and b.calls == []
+
+
+def test_tlog_btcfg():
+    rc, out, err, b = run(["tlog", "btcfg", "--base", "0xA0", "--link", "3"])
+    assert rc == 0, err
+    assert b.calls == [(Op.TLOG, (4, 0xA0, 3))]
+    assert run(["tlog", "btcfg", "--link", "0"])[0] == 2
+
+
+def test_tlog_dump_reads_all_and_writes_csv(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    csv_path = tmp_path / "d.csv"
+    rc, out, err, b = run(["tlog", "dump", "--csv", str(csv_path)])
+    assert rc == 0, err
+    assert b.calls == [(Op.TLOG, (0,)), (Op.TLOG, (3, 0, 0)), (Op.TLOG, (3, 8, 0))]
+    rows = csv_path.read_text().splitlines()
+    assert len(rows) == 11 and rows[0].startswith("host_time,seq,est_time,k_now")
+    assert "nominal 100 ms/tick" in out
+    assert "k_probe  3 (2.70-2.85 V)" in out
+
+
+def test_leds_on_off():
+    rc, out, err, b = run(["leds", "on", "64"])
+    assert rc == 0, err
+    assert b.calls == [(Op.LEDS, (1, 64))]
+    assert "LED drain on, brightness 64, tick on" in out
+    rc, out, err, b = run(["leds", "off"])
+    assert b.calls[0][1][0] == 0
+
+
+def test_telemetry_listen_decodes_and_survives_gone(tmp_path):
+    from rfbridge import protocol as p
+
+    keys = p.telemetry_keys(7, 15, 3, 0x12)
+    reports = [(0.0, bytes([1, 0, 0]) + keys[0] + b"\0"), d.DeviceGone("/dev/hidraw3: gone")]
+    later = [(0.0, bytes([1, 0, 0]) + k + b"\0") for k in keys] + [(0.0, bytes(9))]
+    lis = [FakeListener(reports), FakeListener(later)]
+    made = []
+
+    def factory():
+        made.append(lis[len(made)])
+        return made[-1]
+
+    out, err = io.StringIO(), io.StringIO()
+    t = [0.0]
+
+    def clock():
+        t[0] += 0.3
+        return t[0]
+
+    s = cli.Session(bridge=FakeBridge(), listener_factory=factory, scan=nodes, out=out, err=err,
+                    config_dir="/nonexistent", clock=clock, sleep=lambda x: None)
+    path = tmp_path / "t.csv"
+    rc = s.execute(["telemetry", "--name", "K530", "--csv", str(path), "--seconds", "6"])
+    assert rc == 0, err.getvalue()
+    assert len(made) == 2 and all(x.opened[0][1] for x in made)   # grabbed, reopened
+    rows = path.read_text().splitlines()
+    assert len(rows) == 2 and ",7," in rows[1]
+    assert "gone" in err.getvalue()
+    assert (tmp_path / "t.raw.log").read_text().count("\n") >= 6
+    assert s.bridge.calls == []      # the USB bridge is not needed
