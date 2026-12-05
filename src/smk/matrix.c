@@ -40,14 +40,9 @@ static matrix_col_t matrix_raw[MATRIX_COLS];
 static uint8_t      debounce_countdown; // scans left until matrix_raw[] is accepted; 0 = idle
 #endif
 
-uint8_t action_layer;
-
-uint8_t default_layer;
-
 void matrix_init()
 {
-    action_layer   = 0;
-    default_layer  = 0;
+    layer_init(); // before kb_init(), which may set the default layer
     matrix_updated = false;
 
     for (int i = 0; i < MATRIX_COLS; i++) {
@@ -62,28 +57,12 @@ void matrix_init()
 #endif
 }
 
-void set_default_layer(uint8_t layer)
-{
-    default_layer = layer;
-}
-
-void set_action_layer(uint8_t layer)
-{
-    action_layer = layer;
-}
-
-static uint16_t resolve_keycode(uint16_t base, uint8_t row, uint8_t col)
-{
-    if (!action_layer) {
-        return base;
-    }
-
-    const uint16_t overlay = keymaps[action_layer][row][col];
-    return (overlay == KC_TRANSPARENT) ? base : overlay;
-}
-
 static void send_keycode(uint16_t qcode, bool pressed)
 {
+    if (qcode == KC_TRANSPARENT) {
+        return; // transparent on every active layer down to layer 0: no key
+    }
+
     if (IS_MODIFIER_KEYCODE(qcode)) {
         if (pressed) {
             add_mods(MOD_BIT((uint8_t)(qcode & 0xFF)));
@@ -115,27 +94,68 @@ static void send_keycode(uint16_t qcode, bool pressed)
     }
 }
 
-static void process_key_state(uint8_t row, uint8_t col, bool pressed)
+// The layer keys, after the hooks (QMK order). Returns true if qcode is a
+// layer key. MO acts on press and release, TO on press, TG and DF on release
+// (QMK timing). A layer number above 7 does nothing.
+static bool process_layer_key(uint16_t qcode, bool pressed)
 {
-    const uint16_t base = keymaps[default_layer][row][col];
+    uint8_t layer;
 
-    if (IS_QK_MOMENTARY(base)) {
-        if (pressed) {
-            action_layer = QK_MOMENTARY_GET_LAYER(base);
-        } else {
-            clear_keys();
-            action_layer = 0;
+    if (IS_QK_MOMENTARY(qcode)) {
+        layer = QK_MOMENTARY_GET_LAYER(qcode);
+        if (layer < MAX_LAYER) {
+            if (pressed) {
+                layer_on(layer);
+            } else {
+                layer_off(layer);
+            }
         }
-        return;
+        return true;
     }
 
-    const uint16_t qcode = resolve_keycode(base, row, col);
+    if (IS_QK_TOGGLE_LAYER(qcode)) {
+        layer = QK_TOGGLE_LAYER_GET_LAYER(qcode);
+        if (layer < MAX_LAYER && !pressed) {
+            layer_invert(layer);
+        }
+        return true;
+    }
+
+    if (IS_QK_TO(qcode)) {
+        layer = QK_TO_GET_LAYER(qcode);
+        if (layer < MAX_LAYER && pressed) {
+            layer_move(layer);
+        }
+        return true;
+    }
+
+    if (IS_QK_DEF_LAYER(qcode)) {
+        layer = QK_DEF_LAYER_GET_LAYER(qcode);
+        if (layer < MAX_LAYER && !pressed) {
+            default_layer_set((uint8_t)1 << layer);
+        }
+        return true;
+    }
+
+    return false;
+}
+
+// One key event: keycode (layer lookup at press, the stored layer at
+// release), board hook, layout hook, layer key, send. A held key keeps the
+// keycode of its press until its release; a layer change releases nothing.
+void process_key_event(uint8_t row, uint8_t col, bool pressed)
+{
+    const uint16_t qcode = layer_get_keycode(row, col, pressed);
 
     if (!kb_process_record(qcode, pressed)) {
         return;
     }
 
     if (!layout_process_record(qcode, pressed)) {
+        return;
+    }
+
+    if (process_layer_key(qcode, pressed)) {
         return;
     }
 
@@ -231,7 +251,7 @@ uint8_t matrix_task()
         for (uint8_t row = 0; row < MATRIX_ROWS; row++, row_mask <<= 1) {
             if (col_changes & row_mask) {
                 const bool key_pressed = current_col & row_mask;
-                process_key_state(row, col, key_pressed);
+                process_key_event(row, col, key_pressed);
             }
         }
 

@@ -103,6 +103,11 @@ bool kb_process_record(uint16_t keycode, bool key_pressed)
             break;
     }
 
+    // the layer keys pass the lock, so the Fn layer with KB_LOCK stays reachable
+    if (IS_QK_MOMENTARY(keycode) || IS_QK_TOGGLE_LAYER(keycode) || IS_QK_TO(keycode) || IS_QK_DEF_LAYER(keycode)) {
+        return true;
+    }
+
     if (keyboard_locked) {
         return false;
     }

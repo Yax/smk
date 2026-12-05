@@ -35,7 +35,7 @@ void kb_init()
     user_keyboard_state.conn_mode = CONN_MODE_SWITCH;
     user_keyboard_state.os_mode   = OS_MODE_SWITCH;
 
-    set_default_layer(layout_os_base_layer(user_keyboard_state.os_mode == KEYBOARD_OS_MODE_MAC));
+    default_layer_set(1 << layout_os_base_layer(user_keyboard_state.os_mode == KEYBOARD_OS_MODE_MAC));
 
 #ifdef RF_ENABLED
     rf_set_mac_mode_compat(user_keyboard_state.os_mode == KEYBOARD_OS_MODE_MAC);
@@ -70,7 +70,7 @@ static void kb_apply_os_mode(user_keyboard_os_mode_t mode)
     const bool is_mac = (mode == KEYBOARD_OS_MODE_MAC);
 
     user_keyboard_state.os_mode = mode;
-    set_default_layer(layout_os_base_layer(is_mac));
+    default_layer_set(1 << layout_os_base_layer(is_mac));
 
     dprintf(is_mac ? "MAC_MODE\r\n" : "WIN_MODE\r\n");
 #ifdef RF_ENABLED
