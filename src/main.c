@@ -97,7 +97,10 @@ void main(void)
 #endif
 
     usb_wait_for_enumeration();
+#ifndef RFBRIDGE_ENABLE
+    // The RF bridge image starts the LEDs only on host request (LEDS op).
     indicators_start();
+#endif
 
 #ifdef RF_ENABLED
     restore_rf_link();

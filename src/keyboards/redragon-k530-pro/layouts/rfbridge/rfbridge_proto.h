@@ -29,6 +29,8 @@
 #define RFB_OP_LPDLOG 0x0C
 #define RFB_OP_INFO   0x0D
 #define RFB_OP_P76    0x0E
+#define RFB_OP_TLOG   0x0F
+#define RFB_OP_LEDS   0x10
 
 #define RFB_ST_OK      0
 #define RFB_ST_BUSY    1
@@ -133,3 +135,81 @@
 #define RFB_P76_PULSE  3
 #define RFB_P76_READ   0xFF
 #define RFB_P76_LEN    9
+
+// TLOG: time series in XRAM, one record every `period` background ticks
+// (~100 ms each, main loop paced; host calibrates with `ticks`). It needs no
+// host: it runs on while USB is gone (suspend / bus reset / cable cut) and
+// is only stopped by STOP, a new START or a reset.
+// p0 action:
+//   READ (0): header only.
+//   START (1): p1..p2 period ticks (u16, >= 1), p3 probe_ms (0..RFB_TLOG_PROBE_MAX),
+//     p4 flags (RFB_TLOG_F_*). Clears the ring and the counters.
+//   STOP (2): header; the ring is kept.
+//   RECORDS (3): p1..p2 = first seq. Data: [seq u16, k, k x RFB_TLOG_REC_LEN
+//     bytes] for seq, seq+1, ... (k <= RFB_TLOG_READ_MAX, only records still
+//     in the ring and < total; k = 0 past the end). The oldest seq still held
+//     is max(0, total - RFB_TLOG_CAP).
+//   BTCFG (4): p1 usage base (RFB_TLOG_BASE_MIN..MAX), p2 BT link for
+//     link-mode (1..3). Header after.
+//   SAMPLE (5): take one record now (also while stopped; with the flags of
+//     the last START), then the header.
+// Header: [running, flags, probe_ms, period u16, total u16, cap u16,
+//   ticks u32 (since START), next_in u16 (ticks to the next record),
+//   usage_base, bt_link, bt_bursts u16, bt_acks u16, rec_len]
+// Record: [k_now, k_probe, rflags]. k_now = LPD k with P7.6 as driven
+//   (bit RFB_TLOG_R_P76); k_probe = LPD k after P7.6 = 0 for probe_ms
+//   (0xFF if probe_ms = 0), then P7.6 is restored at once.
+// BT telemetry (flag BT; only while cable = 0 unless ALWAYS): after each
+//   record, three cmd 0x02 key frames then the empty one (flag 1). Frame i
+//   (0..2): k1 = base + 13 + i, k2..k5 = base + nibble (high first) of
+//   telemetry bytes 2i, 2i+1. Telemetry bytes: [seq u16, k_now, k_probe,
+//   rflags, chk = 0x5A ^ the 5 before]. Frames are RFB_TLOG_GAP_MS apart.
+#define RFB_TLOG_READ    0
+#define RFB_TLOG_START   1
+#define RFB_TLOG_STOP    2
+#define RFB_TLOG_RECORDS 3
+#define RFB_TLOG_BTCFG   4
+#define RFB_TLOG_SAMPLE  5
+
+#define RFB_TLOG_F_BT        0x01 // BT telemetry frames
+#define RFB_TLOG_F_ALWAYS    0x02 // ... also while cable = 1
+#define RFB_TLOG_F_LINK_ONCE 0x04 // link-mode [0, bt_link] before the first burst
+#define RFB_TLOG_F_LINK_EACH 0x08 // link-mode [0, bt_link] before every burst
+#define RFB_TLOG_F_WAKE      0x10 // wake (cmd 0x0B [0, 0]) before every burst
+#define RFB_TLOG_F_ALL       0x1F
+
+#define RFB_TLOG_R_CABLE  0x01 // P7.5 at the record
+#define RFB_TLOG_R_P76    0x02 // P7.6 during the k_now sweep
+#define RFB_TLOG_R_LEDS   0x04 // LED drain on
+#define RFB_TLOG_R_PULSE  0x08 // P76 PULSE mode running
+#define RFB_TLOG_R_BT     0x10 // telemetry frames sent for this record
+#define RFB_TLOG_R_ACK    0x20 // ... and ACK toggled on every one of them
+#define RFB_TLOG_R_NONMON 0x40 // a sweep mask was not monotonic
+
+#define RFB_TLOG_CAP        480
+#define RFB_TLOG_REC_LEN    3
+#define RFB_TLOG_READ_MAX   8
+#define RFB_TLOG_HDR_LEN    22
+#define RFB_TLOG_PROBE_MAX  200
+#define RFB_TLOG_PERIOD_DEF 100 // ticks (~10 s)
+#define RFB_TLOG_BASE_DEF   0x68 // F13: proven to reach the host
+#define RFB_TLOG_BASE_MIN   0x04
+#define RFB_TLOG_BASE_MAX   0xF0
+#define RFB_TLOG_LINK_DEF   2    // BT2
+#define RFB_TLOG_GAP_MS     20
+#define RFB_TLOG_MARK       13   // k1 = base + 13 + frame index
+
+// LEDS: LED drain, the default layout's verified RGB matrix driver (layouts/
+// default/indicators.c) with FX_SOLID: all key LEDs static white at a
+// brightness, multiplexed by the timer 2 tick as in the default image.
+// p0: OFF (0) or ON (1); p1 brightness (ON), clamped by the firmware to
+// RFB_LEDS_BRIGHTNESS_MAX (the response holds the value used). OFF stops the tick
+// (ET2 = 0), parks the PWMs and clears every sink. Boot: off, no tick.
+// While on, every link burst runs with interrupts off (the tick ISR would
+// stretch bits by up to ~0.4 ms). Data: [on, brightness, ticks_running].
+#define RFB_LEDS_OFF 0
+#define RFB_LEDS_ON  1
+#define RFB_LEDS_LEN 3
+// Compile-time ceiling: the highest brightness the default layout allows
+// (LED_BRIGHTNESS_DEFAULT = 255, proven on the board). Lower it here only.
+#define RFB_LEDS_BRIGHTNESS_MAX 255

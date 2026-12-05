@@ -2,6 +2,8 @@
 #include "rfb_link.h"
 #include "rfb_lpd.h"
 #include "rfb_p76.h"
+#include "rfb_tlog.h"
+#include "rfb_leds.h"
 #include "flash.h"
 #include "report.h"
 #include "debug.h"
@@ -215,7 +217,21 @@ static uint8_t op_p76(uint8_t *n)
     return st;
 }
 
-// Background pacer for LPDLOG and the P76 PULSE schedule. The bridge image
+static uint8_t op_tlog(uint8_t *n)
+{
+    return rfb_tlog_op(&P(0), rfb_data, n);
+}
+
+static uint8_t op_leds(uint8_t *n)
+{
+    uint8_t st = rfb_leds_op(&P(0), rfb_data);
+    if (st == RFB_ST_OK) {
+        *n = RFB_LEDS_LEN;
+    }
+    return st;
+}
+
+// Background pacer for LPDLOG, TLOG and the P76 PULSE schedule. The bridge image
 // has no timer tick, so the main loop paces them: while either runs, every
 // rfbridge_task() call waits PACE_US, and every PACE_STEPS-th call is one
 // tick (~100 ms): an LPD sweep (~1.7 ms) if LPDLOG runs, then the P76
@@ -235,7 +251,7 @@ void rfb_pace_reset(void)
 
 static void background_task(void)
 {
-    if (!rfb_lpd_logging() && !rfb_p76_timed()) {
+    if (!rfb_lpd_logging() && !rfb_p76_timed() && !rfb_tlog_running()) {
         return;
     }
     delay_us(PACE_US);
@@ -244,6 +260,7 @@ static void background_task(void)
     }
     pace = 0;
     rfb_lpd_log_tick();
+    rfb_tlog_tick(); // before the P76 step: a record sees this tick's level
     rfb_p76_tick();
 }
 
@@ -271,6 +288,8 @@ void rfbridge_task(void)
     if (!link_ready) {
         rfb_link_init(); // idle state only: nothing goes to the BK3632
         rfb_lpd_init();
+        rfb_tlog_init();
+        rfb_leds_init();
         link_ready = true;
     }
     // Background LPD sampler and P7.6 pulses (only while they run): they need
@@ -329,6 +348,12 @@ void rfbridge_task(void)
             break;
         case RFB_OP_P76:
             st = op_p76(&n);
+            break;
+        case RFB_OP_TLOG:
+            st = op_tlog(&n);
+            break;
+        case RFB_OP_LEDS:
+            st = op_leds(&n);
             break;
         default:
             st = RFB_ST_BAD_OP;

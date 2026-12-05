@@ -80,12 +80,15 @@ class TestK530Rfbridge(unittest.TestCase):
         self.assertIn("rfbridge", KB.console_text())
 
     def test_no_key_scan(self):
-        """No code calls matrix_task() or tick_init(); timer 2 (the tick that
-        runs the key sweep and the LED subframes in its interrupt) is stopped
-        and its interrupt off; with Esc held the main loop comes round 20 times
-        without a sweep, a column select, a keymap lookup or a timer 2 interrupt."""
+        """No code calls matrix_task(); only the LED drain op (rfb_leds) calls
+        tick_init(). At boot timer 2 (the tick that runs the key sweep and the
+        LED subframes in its interrupt) is stopped and its interrupt off; with
+        Esc held the main loop comes round 20 times without a sweep, a column
+        select, a keymap lookup or a timer 2 interrupt."""
         self.assertEqual(code_refs_to(FIRMWARE, "matrix_task"), [], "code calls matrix_task()")
-        self.assertEqual(code_refs_to(FIRMWARE, "tick_init"), [], "code calls tick_init()")
+        lo, hi = map_module_code(KB, "rfb_leds")
+        refs = [int(a, 16) for a in code_refs_to(FIRMWARE, "tick_init")]
+        self.assertTrue(refs and all(lo <= a < hi for a in refs), f"tick_init() called outside rfb_leds: {refs}")
         KB.matrix.press(*ESC)
         stops = [KB._a(n) for n in ("matrix_scan_full", "user_matrix_col_select",
                                     "layout_process_record", "systick_interrupt_handler")
@@ -134,12 +137,17 @@ class TestK530RfbridgeLink(unittest.TestCase):
             raise unittest.SkipTest("no rfbridge firmware .hex")
         cls.syms = minimal.code_symbols(Path(FIRMWARE).with_suffix(".map"))
 
-    def test_no_rgb_matrix_linked(self):
+    def test_led_driver_is_the_default_layouts(self):
+        """The LED drain links layouts/default/indicators.c (module
+        `indicators`), the driver verified on the board, and no other one;
+        only rfb_leds starts it (main.c does not, in this image)."""
         ind = {n: mod for n, (_, mod) in self.syms.items() if n.startswith("indicators_")}
-        self.assertEqual(set(ind) - minimal.CORE_HOOKS, set(),
-                         "an indicators_* function beyond the core hooks is linked (RGB matrix)")
-        not_default = {n: mod for n, mod in ind.items() if mod != n}
-        self.assertEqual(not_default, {}, "every indicators_* hook must be the user.lib no-op default")
+        self.assertEqual({mod for n, mod in ind.items() if n in minimal.CORE_HOOKS
+                          and n not in ("indicators_pre_update", "indicators_post_update")},
+                         {"indicators"}, ind)
+        lo, hi = map_module_code(KB, "rfb_leds")
+        refs = [int(a, 16) for a in code_refs_to(FIRMWARE, "indicators_start")]
+        self.assertTrue(refs and all(lo <= a < hi for a in refs), f"indicators_start() called outside rfb_leds: {refs}")
 
     def test_settings_never_marked_dirty(self):
         self.assertEqual(code_refs_to(FIRMWARE, "settings_mark_dirty"), [],
@@ -1358,3 +1366,222 @@ class TestK530RfbP76(unittest.TestCase):
         self.assertEqual(b, [(2, 5, 5, 10), (2, 15, 15, 30), (0, 0xFF, 0, 0), (0, 0xFF, 0, 0)])
         KB.rfb_exec(0x6A, OP_LPDLOG, LPDLOG_STOP)
         KB.rfb_exec(0x6B, OP_P76, P76_MIRROR)
+
+
+# --- LEDS (LED drain on the default layout's driver) -------------------------
+PROTO_H = Path(__file__).resolve().parent.parent / "src/keyboards/redragon-k530-pro/layouts/rfbridge/rfbridge_proto.h"
+OP_LEDS = 0x10
+EA_BIT_IEN0 = 0x80
+
+
+class TestK530RfbLeds(unittest.TestCase):
+    """LED drain: the default layout's RGB matrix driver with FX_SOLID white
+    at a host brightness, run by the timer 2 tick. Each subframe raises
+    exactly one sink; OFF stops the tick and leaves every sink low and the
+    PWMs parked; link bursts run with interrupts off while it is on."""
+
+    def setUp(self):
+        KB.matrix.clear()
+        KB.boot()
+
+    def tearDown(self):
+        KB.cmd("delete")
+        KB.set_cable(True)
+
+    def snap(self):
+        return leds.Regs("\n".join(KB.batch(leds.SNAPSHOT.split(";"))))
+
+    def test_leds_brightness_clamped(self):
+        mx = int(re.search(r"#define RFB_LEDS_BRIGHTNESS_MAX\s+(\d+)", PROTO_H.read_text()).group(1))
+        self.assertLessEqual(mx, 255)
+        st, n, d = KB.rfb_exec(0x86, OP_LEDS, 1, 0xFF)
+        self.assertEqual((st, d[:2]), (ST_OK, [1, mx]))
+        r = leds.snapshots_after(KB, "led_enable_sink", 3)
+        self.assertTrue(all(set(x.column_duties().values()) == {mx} for x in r))
+        KB.run_main_loops(1)
+        KB.rfb_exec(0x87, OP_LEDS, 0, 0)
+
+    def test_leds_bad_arg(self):
+        self.assertEqual(KB.rfb_exec(0x80, OP_LEDS, 2, 0x40), (ST_BAD_ARG, 0, []))
+        self.assertEqual(KB.get_sfr(IEN0) & ET2_BIT, 0)
+
+    def test_leds_on_one_sink_per_subframe_then_off(self):
+        st, n, d = KB.rfb_exec(0x81, OP_LEDS, 1, 0x40)
+        self.assertEqual((st, n, d), (ST_OK, 3, [1, 0x40, 1]))
+        self.assertNotEqual(KB.get_sfr(IEN0) & ET2_BIT, 0, "tick interrupt off")
+        snaps = leds.snapshots_after(KB, "led_enable_sink", 30)
+        seen = set()
+        for i, r in enumerate(snaps):
+            high = r.sinks_high()
+            self.assertEqual(len(high), 1, f"subframe {i}: sinks high {high}")
+            seen |= high
+            self.assertEqual(set(r.column_duties().values()), {0x40}, f"subframe {i}: duties")
+        self.assertEqual(len(seen), 15, f"not every (row, plane) was lit: {sorted(seen)}")
+
+        KB.run_main_loops(1)    # out of the tick ISR, back at the main loop
+        st, n, d = KB.rfb_exec(0x82, OP_LEDS, 0, 0)
+        self.assertEqual((st, d), (ST_OK, [0, 0x40, 0]))
+        for when in ("at once", "after 20 main loops"):
+            if when != "at once":
+                KB.run_main_loops(20)
+            r = self.snap()
+            with self.subTest(when=when):
+                self.assertEqual(r.sinks_high(), set())
+                self.assertEqual(r.pwm_outputs_on(), [])
+                self.assertEqual(KB.get_sfr(IEN0) & ET2_BIT, 0)
+                self.assertEqual(KB.get_sfr(T2CON) & TR2_BIT, 0)
+
+    def test_leds_link_bursts_without_interrupts(self):
+        """While the drain is on, a FRAME runs its bits with EA = 0; off, with
+        EA = 1 again (as before)."""
+        rel = KB._a("rfb_sck_release")
+        for on, want in ((1, 0), (0, EA_BIT_IEN0)):
+            with self.subTest(on=on):
+                KB.rfb_exec(0x83, OP_LEDS, on, 0x20)
+                KB.rfb_exec(0x84, OP_LOAD, 0, 0x0A, 0, 0, 0)
+                KB.rfb_submit(0x85, OP_FRAME, 3)
+                out = KB.batch(["delete", "break 0x%x" % rel, "run"])[-1]
+                self.assertEqual(KB.stopped_at(out), rel)
+                self.assertEqual(KB.get_sfr(IEN0) & EA_BIT_IEN0, want)
+                KB.run_main_loops(1)
+                self.assertEqual(KB.rfb_result()[0], ST_OK)
+
+
+# --- TLOG (time series in XRAM, BT telemetry) ---------------------------------
+OP_TLOG = 0x0F
+TL_READ, TL_START, TL_STOP, TL_RECORDS, TL_BTCFG, TL_SAMPLE = 0, 1, 2, 3, 4, 5
+TL_F_BT, TL_F_ALWAYS, TL_F_LINK_ONCE, TL_F_LINK_EACH, TL_F_WAKE = 1, 2, 4, 8, 0x10
+R_CABLE, R_P76, R_LEDS, R_PULSE, R_BT, R_ACK = 1, 2, 4, 8, 0x10, 0x20
+TLOG_CAP = 480
+
+
+def tlog_header(d):
+    u16 = lambda i: d[i] | d[i + 1] << 8
+    return dict(running=d[0], flags=d[1], probe_ms=d[2], period=u16(3), total=u16(5), cap=u16(7),
+                ticks=u16(9) | u16(11) << 16, next_in=u16(13), base=d[15], link=d[16],
+                bursts=u16(17), acks=u16(19), rec_len=d[21])
+
+
+def tlog_records(d):
+    k = d[2]
+    return d[0] | d[1] << 8, [tuple(d[3 + 3 * i:6 + 3 * i]) for i in range(k)]
+
+
+def telemetry_frames(seq, rec, base=0x68):
+    """The MOSI bytes of one telemetry burst (rfbridge_proto.h TLOG)."""
+    b = [seq & 0xFF, seq >> 8] + list(rec)
+    c = 0x5A
+    for x in b:
+        c ^= x
+    b.append(c)
+
+    def frame(payload):
+        n = len(payload)
+        return [0xAA, n] + payload + [(0x55 - (0xAA + n + sum(payload))) & 0xFF]
+
+    out = []
+    for f in range(3):
+        nib = [b[2 * f] >> 4, b[2 * f] & 15, b[2 * f + 1] >> 4, b[2 * f + 1] & 15]
+        out += frame([0x02, 0, base + 13 + f] + [base + x for x in nib] + [0] + [0] * 21)
+    out += frame([0x02] + [0] * 6 + [1] + [0] * 21)
+    return out
+
+
+class TestK530RfbTlog(unittest.TestCase):
+    def setUp(self):
+        KB.matrix.clear()
+        KB.boot()
+
+    def tearDown(self):
+        KB.cmd("delete")
+        KB.set_cable(True)
+
+    def tl(self, seq, *params):
+        return KB.rfb_exec(seq, OP_TLOG, *params)
+
+    def test_tlog_defaults(self):
+        st, n, d = self.tl(0x90, TL_READ)
+        self.assertEqual((st, n), (ST_OK, 22))
+        self.assertEqual(tlog_header(d), dict(running=0, flags=0, probe_ms=0, period=100, total=0, cap=TLOG_CAP,
+                                              ticks=0, next_in=100, base=0x68, link=2, bursts=0, acks=0,
+                                              rec_len=3))
+
+    def test_tlog_bad_args(self):
+        for params in ((TL_START, 0, 0, 0, 0), (TL_START, 1, 0, 201, 0), (TL_START, 1, 0, 0, 0x20),
+                       (TL_BTCFG, 3, 2), (TL_BTCFG, 0xF1, 2), (TL_BTCFG, 0x68, 0), (TL_BTCFG, 0x68, 4),
+                       (6,)):
+            with self.subTest(params=params):
+                self.assertEqual(self.tl(0x91, *params), (ST_BAD_ARG, 0, []))
+        self.assertEqual(tlog_header(self.tl(0x92, TL_READ)[2])["running"], 0)
+
+    def test_tlog_records_with_probe(self):
+        """period 2 ticks, probe 5 ms, cable 0: every 2nd tick one record
+        [k with P7.6 = 1, k with P7.6 = 0, flags]; P7.6 is back to 1 after
+        each probe. USB suspend / bus reset in between change nothing."""
+        lpd = TestK530RfbLpd("test_symbols_present")
+        KB.set_cable(0)
+        self.assertEqual(self.tl(0x93, TL_START, 2, 0, 5, 0)[0], ST_OK)
+
+        def below(lvl):   # 4.65 V+ with P7.6 = 1, 2.85 V with P7.6 = 0
+            return lvl >= (15 if KB.get_sfr(P7) & P7_6 else 3)
+
+        hits = lpd.run_forced(below, 2 * LPD_PACE_STEPS)
+        self.assertEqual(len(hits), 32)
+        self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6, "P7.6 not restored after the probe")
+        _irq(KB, usbif1=SUSPIF)
+        _irq(KB, usbif1=USBRSTIF)
+        KB.cmd("pc 0x%x" % KB._a("kb_update_switches"))
+        KB.set_cable(1)
+        hits = lpd.run_forced(below, 2 * LPD_PACE_STEPS)   # cable 1: mirror P7.6 = 0
+        self.assertEqual(len(hits), 32)
+        h = tlog_header(self.tl(0x94, TL_READ)[2])
+        self.assertEqual((h["running"], h["total"], h["ticks"]), (1, 2, 4))
+        self.assertEqual(tlog_records(self.tl(0x95, TL_RECORDS, 0, 0)[2]),
+                         (0, [(15, 3, R_P76), (3, 3, R_CABLE)]))
+        self.assertEqual(tlog_records(self.tl(0x96, TL_RECORDS, 2, 0)[2]), (2, []))
+        st, _, d = self.tl(0x97, TL_STOP)
+        self.assertEqual(tlog_header(d)["running"], 0)
+        self.assertEqual(lpd.run_forced(below, 3 * LPD_PACE_STEPS), [])
+
+    def test_tlog_ring_wraps(self):
+        """SAMPLE beyond the ring: RECORDS from 0 starts at the oldest held."""
+        self.assertEqual(self.tl(0x98, TL_START, 0xFF, 0xFF, 0, 0)[0], ST_OK)
+        KB.set_cable(0)
+        for i in range(TLOG_CAP + 3):
+            if i == TLOG_CAP + 2:
+                KB.set_cable(1)
+            KB.rfb_submit(0x99, OP_TLOG, TL_SAMPLE)
+            KB.run_main_loops(1)
+        h = tlog_header(KB.rfb_result()[2])
+        self.assertEqual(h["total"], TLOG_CAP + 3)
+        seq, recs = tlog_records(self.tl(0x9A, TL_RECORDS, 0, 0)[2])
+        self.assertEqual((seq, len(recs)), (3, 8))
+        seq, recs = tlog_records(self.tl(0x9B, TL_RECORDS, (TLOG_CAP + 1) & 0xFF, (TLOG_CAP + 1) >> 8)[2])
+        self.assertEqual((seq, recs), (TLOG_CAP + 1, [(16, 0xFF, R_P76), (16, 0xFF, R_CABLE)]))
+
+    def test_tlog_bt_telemetry_frames(self):
+        """BT on: link-mode [0, 2] once, then 3 key frames and the empty one,
+        bytes as telemetry_frames(); the second record has no link frame.
+        With cable power and no ALWAYS: no frame."""
+        self.assertEqual(self.tl(0xA0, TL_BTCFG, 0x68, 2)[0], ST_OK)
+        self.assertEqual(self.tl(0xA1, TL_START, 0xFF, 0xFF, 0, TL_F_BT | TL_F_LINK_ONCE)[0], ST_OK)
+        KB.set_cable(0)
+        link = [0xAA, 3, 0x01, 0, 2, (0x55 - (0xAA + 3 + 1 + 2)) & 0xFF]
+        KB.rfb_submit(0xA2, OP_TLOG, TL_SAMPLE)
+        self.assertEqual(KB.capture_spi(), link + telemetry_frames(0, (16, 0xFF, R_P76)))
+        KB.rfb_submit(0xA3, OP_TLOG, TL_SAMPLE)
+        self.assertEqual(KB.capture_spi(), telemetry_frames(1, (16, 0xFF, R_P76)))
+        KB.set_cable(1)
+        KB.rfb_submit(0xA4, OP_TLOG, TL_SAMPLE)
+        self.assertEqual(KB.capture_spi(), [])
+        h = tlog_header(KB.rfb_result()[2])
+        self.assertEqual((h["total"], h["bursts"], h["acks"]), (3, 2, 0))
+        self.assertEqual(tlog_records(self.tl(0xA5, TL_RECORDS, 0, 0)[2])[1],
+                         [(16, 0xFF, R_P76 | R_BT), (16, 0xFF, R_P76 | R_BT), (16, 0xFF, R_CABLE)])
+
+    def test_tlog_bt_always_and_base(self):
+        self.assertEqual(self.tl(0xA6, TL_BTCFG, 0xA0, 3)[0], ST_OK)
+        self.assertEqual(self.tl(0xA7, TL_START, 0xFF, 0xFF, 0, TL_F_BT | TL_F_ALWAYS)[0], ST_OK)
+        KB.set_cable(1)
+        KB.rfb_submit(0xA8, OP_TLOG, TL_SAMPLE)
+        self.assertEqual(KB.capture_spi(), telemetry_frames(0, (16, 0xFF, R_CABLE), base=0xA0))

@@ -305,6 +305,8 @@ static void bytes_loop(const __xdata uint8_t *src, uint8_t len)
 }
 
 // src[0..len) out, MISO into rfb_rxbuf[0..len), with the RFB_XF_* flags.
+__xdata bool rfb_link_noirq;
+
 static void burst(const __xdata uint8_t *src, uint8_t len, uint8_t flags)
 {
     xf_pushpull = rfb_cfg.drive_mode == RFB_DRIVE_PUSHPULL;
@@ -323,7 +325,7 @@ static void burst(const __xdata uint8_t *src, uint8_t len, uint8_t flags)
         delay_us(rfb_cfg.cs_first_us);
     }
 
-    if (flags & RFB_XF_NOIRQ) {
+    if ((flags & RFB_XF_NOIRQ) || rfb_link_noirq) {
         __critical
         {
             bytes_loop(src, len);
