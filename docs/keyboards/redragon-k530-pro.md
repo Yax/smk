@@ -1,6 +1,6 @@
 # Redragon K530 RGB PRO
 
-Status: **simulator-tested only.** No SMK image has run on a real board yet.
+Status: **wired mode works on the real board.** The `default` image has run on the board since 2026-12-04 (keys, layers, RGB matrix, Caps Lock LED). Wireless is not supported yet.
 
 ## Specs
 
@@ -8,7 +8,7 @@ Status: **simulator-tested only.** No SMK image has run on a real board yet.
 - USB ID of the stock firmware: `258a:0049` ("SINO WEALTH Gaming KB").
 - Layout: 61-key ANSI, 14 columns × 5 rows.
 - Backlight: per-key RGB LEDs, driven by the MCU (same scheme as the NuPhy Air60 v1).
-- Wireless: Beken BK3632 (BT + 2.4 GHz). Not used by SMK yet.
+- Wireless: Beken BK3632 (BT + 2.4 GHz). SMK uses it only for the Caps Lock LED so far.
 - Switches: K1 = 3-position slide switch (2.4G / BT1 / BT2), K2 = power. There is no "wired" position: the stock firmware goes wired when the cable is in and a host talks USB.
 - Board LEDs LD1 (mode), LD2 (battery) and CAP: the stock MCU firmware does not drive them. They are probably driven by the BK3632.
 
@@ -20,7 +20,7 @@ The PCB follows the same reference design as the NuPhy Air60 v1: same key rows a
 - [x] RGB matrix (layout `default`; colours not yet checked on hardware)
 - [x] Two ways back to the stock ISP bootloader (Esc or Enter held at power-on, HID report 5)
 - [ ] Wireless (BK3632), K1 mode switch, battery, sleep
-- [ ] Caps Lock LED (needs the BK3632, see below)
+- [x] Caps Lock LED (layout `default`: the MCU sends the host LEDs to the BK3632, which drives CAP)
 
 ## Layouts
 
@@ -29,10 +29,11 @@ The PCB follows the same reference design as the NuPhy Air60 v1: same key rows a
 | `minimal` | First image for a new board: keymap and layers only | off | never |
 | `ledwalk` | Wiring test: lights one LED position at a time | one LED | never |
 | `default` | Daily use: keymap, layers, RGB matrix and LED keys | RGB effects | only the settings sector, only after an LED key |
+| `layertest` | Simulator only, never flashed: test keymap for the core layer stack (`test_k530_layers.py`) | off | never |
 
 `minimal` is `layouts/default/layout.c` compiled with `K530_LED_KEYS 0`: the same keymap and layer logic, the Fn2 LED keys become `KC_NO`, and there is no `indicators.c`, so the core's no-op LED hooks are linked.
 
-All three images use USB ID `258a:0049`, manufacturer `SMK`, product `K530 Pro SMK`. The product string is how `lsusb -v` tells SMK from the stock firmware.
+All images use USB ID `258a:0049`, manufacturer `SMK`, product `K530 Pro SMK`. The product string is how `lsusb -v` tells SMK from the stock firmware.
 
 ## Keymap
 
@@ -136,7 +137,7 @@ The time is counted in scans. A scan comes once per Timer2 cycle: the key scan (
 The K530 tests run the images in the patched uCsim (`nix develop`). The standard suite (each test module is its own meson test, selected with `--suite`):
 
 ```
-meson compile -C build redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_minimal_smk.hex
+meson compile -C build redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_minimal_smk.hex redragon-k530-pro_layertest_smk.hex
 SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex meson test -C build --suite sim-tests -j 2
 ```
 
@@ -144,11 +145,11 @@ The per-image matrix, for the images you are about to flash (here the release bu
 
 ```
 meson setup build-release -Dbuildtype=release
-ninja -C build-release redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_minimal_smk.hex
+ninja -C build-release redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_minimal_smk.hex redragon-k530-pro_layertest_smk.hex
 SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex tests/run_k530_images.sh build-release
 ```
 
-It runs each image with the modules that apply to it (`default`: boot, early ISP, stock boot, debounce, `TestRgb`; `ledwalk`: `TestLedWalk`, early ISP, stock boot, debounce and the identity, ISP, stack and P7.6 tests; `minimal`: boot, early ISP, stock boot, debounce, minimal), prints one `PASS`/`FAIL` line per image and exits non-zero on any failure. Only flash an image whose line is `PASS` with `SMK_STOCK_BOOTLOADER` set.
+It runs each image with the modules that apply to it (`default`: boot, early ISP, stock boot, debounce, `TestRgb`, host LEDs; `ledwalk`: `TestLedWalk`, early ISP, stock boot, debounce and the identity, ISP, stack and P7.6 tests; `minimal`: boot, early ISP, stock boot, debounce, minimal; `layertest`: layers), prints one `PASS`/`FAIL` line per image and exits non-zero on any failure. All four images must be built, or the run stops with `FAIL <image>: … not built`. Only flash an image whose line is `PASS` with `SMK_STOCK_BOOTLOADER` set.
 
 | Module | Covers |
 | --- | --- |
@@ -157,13 +158,14 @@ It runs each image with the modules that apply to it (`default`: boot, early ISP
 | `test_k530_early_isp.py` | power-on escape: Esc and Enter enter ISP (alone or with other keys), every other key starts the app, release and late press, pins restored, clock state at the jump |
 | `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths; skips without `SMK_STOCK_BOOTLOADER`, fails if it is set and the image is missing |
 | `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED map, LED keys, settings sector; `ledwalk` never writes flash) |
+| `test_k530_host_leds.py` | `default`: the host LEDs go to the BK3632 (cmd 0x06 once in USB mode, cmd 0x07 on each change), checked byte by byte and bit by bit on MOSI |
 | `test_k530_minimal.py` | `minimal`, the first image to flash: no RGB code linked, no flash erase or program on any Fn1/Fn2 key, the power-on escape and report 5, and the stock-bootloader tests on this image |
+| `test_k530_layers.py` | `layertest`: the core layer stack (fall-through, `KC_NO`, the layer of a held key, `MO` / `TG` / `TO` / `DF`, tri-layer and default layer hooks, a hook that blocks a layer key, layer numbers above 7) |
 
-Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_MINIMAL_FIRMWARE`. A release image has no `.cdb`, no debug console and no static symbols in its `.map`: the banner test and the LED map test then skip with that reason, everything else runs.
+Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_MINIMAL_FIRMWARE`, `SMK_K530_LAYERTEST_FIRMWARE`. A release image has no `.cdb`, no debug console and no static symbols in its `.map`: the banner test and the LED map test then skip with that reason, everything else runs.
 
 ## Not supported yet
 
 - BK3632 wireless (2.4G and Bluetooth), K1 mode switch, pairing (stock Fn2 + Esc).
-- Caps Lock LED: on the stock firmware the BK3632 drives CAP, told by the MCU over the bit-banged link. SMK sends nothing to the BK3632 yet.
 - Battery, charge status, sleep (`USER_SLEEP_NONE`). **Keep K2 off: this firmware does not support battery use.** With K2 on and no cable it keeps running on the battery (no sleep), and the `default` image keeps the LEDs on.
 - Stock extras: factory reset, EMI test, fixed-colour and per-key record modes.

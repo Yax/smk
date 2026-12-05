@@ -39,6 +39,9 @@ transparent, the key uses layer 0. The core stores the layer of the key. At
 the release it uses that layer again, so a key always releases the keycode of
 its press. A layer change releases no held key.
 
+A layer key that names a layer the keymap does not have (for example `MO(5)`
+in a keymap with 3 layers) is a layout error. The core does not check it.
+
 | Key | Press | Release |
 | --- | --- | --- |
 | `MO(n)` | `layer_on(n)` | `layer_off(n)` |
