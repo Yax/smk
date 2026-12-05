@@ -185,6 +185,7 @@ class TestK530Layers(K530Case):
     def test_to_moves(self):
         self.hold(K_MO1)
         self.tap(K_TO5)
+        self.assertEqual(self.state(), 0b100000)
         self.assertEqual(self.default(), 1)
         self.let_go(K_MO1)
         self.assertEqual(self.state(), 0b100000, "TO(5): layer 5 on, layer 1 off")
@@ -215,6 +216,7 @@ class TestK530Layers(K530Case):
         m = self.mark()
         self.scan(press=[K_FALL])
         self.tap(K_DF5)
+        self.assertEqual(self.default(), 0b100000)
         self.let_go(K_FALL)
         reports = self.since(m)
         self.assertTrue(reports, "no report")
