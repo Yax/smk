@@ -1,4 +1,6 @@
 #include "rfb_lpd.h"
+#include "rfb_p76.h"
+#include "rfbridge.h"
 #include "kbdef.h"
 #include "delay.h"
 
@@ -6,26 +8,19 @@
 // after a level switch 2 us. One wait per level covers all of these.
 #define LPD_SETTLE_US 100
 
-// Background sampler pacing. The bridge image has no timer tick, so the
-// main loop paces it: while logging, every rfb_lpd_log_task() call waits
-// LPD_PACE_US, and every LPD_PACE_STEPS-th call runs a sweep (~1.7 ms).
-// The rest of a main loop pass is a few tens of us (no key scan, no LEDs),
-// so the period is about 98 x (1.0 + 0.05) ms + 1.7 ms, ~100 ms (more while
-// a host op runs, e.g. WATCH; the stats count samples, not time).
-#define LPD_PACE_US    1000
-#define LPD_PACE_STEPS 98
-
 #define KI_ALL 0
 #define KI_C0  1
 #define KI_C1  2
 
 static __xdata struct {
     bool     running;
-    uint8_t  pace;
     uint16_t count, count_c0, count_c1, nonmono;
     uint16_t last_mask;
-    uint8_t  last_k, last_cable;
+    uint8_t  last_k, last_cable, last_p76;
     uint8_t  k_min[3], k_max[3];
+    // (cable, P7.6) buckets, index cable x 2 + p76
+    uint16_t b_count[RFB_LPDLOG_BUCKETS_N], b_ksum[RFB_LPDLOG_BUCKETS_N];
+    uint8_t  b_kmin[RFB_LPDLOG_BUCKETS_N], b_kmax[RFB_LPDLOG_BUCKETS_N];
 } lg;
 
 // Separate function: the simulator tests break here to force LPDF.
@@ -86,6 +81,11 @@ static void count_up(__xdata uint16_t *c)
     }
 }
 
+static void add_up(__xdata uint16_t *c, uint8_t v)
+{
+    *c = (*c > 0xFFFF - v) ? 0xFFFF : *c + v;
+}
+
 static void k_note(uint8_t i, uint8_t k)
 {
     if (k < lg.k_min[i]) {
@@ -98,7 +98,7 @@ static void k_note(uint8_t i, uint8_t k)
 
 static void log_reset(void)
 {
-    lg.pace       = 0;
+    rfb_pace_reset();
     lg.count      = 0;
     lg.count_c0   = 0;
     lg.count_c1   = 0;
@@ -106,9 +106,16 @@ static void log_reset(void)
     lg.last_mask  = 0;
     lg.last_k     = 0xFF;
     lg.last_cable = 0xFF;
+    lg.last_p76   = 0xFF;
     for (uint8_t i = 0; i < 3; i++) {
         lg.k_min[i] = 0xFF;
         lg.k_max[i] = 0;
+    }
+    for (uint8_t i = 0; i < RFB_LPDLOG_BUCKETS_N; i++) {
+        lg.b_count[i] = 0;
+        lg.b_ksum[i]  = 0;
+        lg.b_kmin[i]  = 0xFF;
+        lg.b_kmax[i]  = 0;
     }
 }
 
@@ -117,12 +124,23 @@ static void log_sample(void)
     uint16_t mask  = rfb_lpd_sweep();
     uint8_t  k     = rfb_lpd_k(mask);
     uint8_t  cable = cable_level();
+    uint8_t  p76   = rfb_p76_level(); // driven during the sweep
+    uint8_t  b     = (uint8_t)(cable * 2 + p76);
     uint16_t expect = (k >= RFB_LPD_LEVELS) ? 0 : (uint16_t)(0xFFFFu << k);
 
     lg.last_mask  = mask;
     lg.last_k     = k;
     lg.last_cable = cable;
+    lg.last_p76   = p76;
     count_up(&lg.count);
+    count_up(&lg.b_count[b]);
+    add_up(&lg.b_ksum[b], k);
+    if (k < lg.b_kmin[b]) {
+        lg.b_kmin[b] = k;
+    }
+    if (k > lg.b_kmax[b]) {
+        lg.b_kmax[b] = k;
+    }
     k_note(KI_ALL, k);
     if (cable) {
         count_up(&lg.count_c1);
@@ -149,6 +167,20 @@ void rfb_lpd_log(uint8_t action, __xdata uint8_t *out)
         lg.running = true;
     } else if (action == RFB_LPDLOG_STOP) {
         lg.running = false;
+    } else if (action == RFB_LPDLOG_BUCKETS) {
+        out[0] = lg.running;
+        out[1] = lg.last_p76;
+        out += 2;
+        for (uint8_t i = 0; i < RFB_LPDLOG_BUCKETS_N; i++) {
+            out[0] = (uint8_t)lg.b_count[i];
+            out[1] = (uint8_t)(lg.b_count[i] >> 8);
+            out[2] = lg.b_kmin[i];
+            out[3] = lg.b_kmax[i];
+            out[4] = (uint8_t)lg.b_ksum[i];
+            out[5] = (uint8_t)(lg.b_ksum[i] >> 8);
+            out += 6;
+        }
+        return;
     }
     out[0]  = lg.running;
     out[1]  = (uint8_t)lg.count;
@@ -169,17 +201,17 @@ void rfb_lpd_log(uint8_t action, __xdata uint8_t *out)
     out[16] = lg.k_max[KI_C1];
     out[17] = (uint8_t)lg.nonmono;
     out[18] = (uint8_t)(lg.nonmono >> 8);
+    out[19] = lg.last_p76;
 }
 
-void rfb_lpd_log_task(void)
+bool rfb_lpd_logging(void)
 {
-    if (!lg.running) {
-        return;
+    return lg.running;
+}
+
+void rfb_lpd_log_tick(void)
+{
+    if (lg.running) {
+        log_sample();
     }
-    delay_us(LPD_PACE_US);
-    if (++lg.pace < LPD_PACE_STEPS) {
-        return;
-    }
-    lg.pace = 0;
-    log_sample();
 }

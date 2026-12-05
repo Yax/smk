@@ -981,12 +981,13 @@ if __name__ == "__main__":
 
 # --- LPD (low-voltage detector) ----------------------------------------------
 OP_LPD, OP_LPDLOG = 0x0B, 0x0C
-LPDLOG_READ, LPDLOG_START, LPDLOG_STOP = 0, 1, 2
+LPDLOG_READ, LPDLOG_START, LPDLOG_STOP, LPDLOG_BUCKETS = 0, 1, 2, 3
+LPDLOG_LEN, LPDLOG_BKT_LEN = 20, 26
 LPDCON, LPDSEL = 0xB3, 0x89
 LPDEN, LPDF = 0x80, 0x40
 ELPD_BIT = 0x20               # IEN0.5
 USBRSTIF, SUSPIF = 0x01, 0x02
-LPD_PACE_STEPS = 98           # rfb_lpd.c: main loop passes per background sweep
+LPD_PACE_STEPS = 98           # rfbridge.c PACE_STEPS: main loop passes per background tick
 
 
 def lpd_k(mask):
@@ -998,7 +999,14 @@ def lpdlog_decode(d):
     return dict(running=d[0], count=u16(1), k_min=d[3], k_max=d[4], last_mask=u16(5),
                 last_k=d[7], last_cable=d[8], count_c0=u16(9), count_c1=u16(11),
                 k_min_c0=d[13], k_max_c0=d[14], k_min_c1=d[15], k_max_c1=d[16],
-                nonmono=u16(17))
+                nonmono=u16(17), last_p76=d[19])
+
+
+def lpdlog_buckets(d):
+    """BUCKETS data -> (running, last_p76, [(count, k_min, k_max, k_sum)] x 4),
+    bucket = cable x 2 + p76."""
+    u16 = lambda i: d[i] | d[i + 1] << 8
+    return d[0], d[1], [(u16(2 + 6 * b), d[4 + 6 * b], d[5 + 6 * b], u16(6 + 6 * b)) for b in range(4)]
 
 
 class TestK530RfbLpd(unittest.TestCase):
@@ -1045,7 +1053,7 @@ class TestK530RfbLpd(unittest.TestCase):
         self.assertEqual(KB.get_sfr(IEN0) & ELPD_BIT, 0, "LPD interrupt enabled")
 
     def test_symbols_present(self):
-        for name in ("rfb_lpd_sweep", "rfb_lpd_below", "rfb_lpd_log_task"):
+        for name in ("rfb_lpd_sweep", "rfb_lpd_below", "rfb_lpd_log_tick", "rfb_p76_apply"):
             self.assertTrue(name in KB.sym, f"firmware has no {name}")
 
     def test_lpd_off_at_boot(self):
@@ -1077,7 +1085,7 @@ class TestK530RfbLpd(unittest.TestCase):
                 self.assert_lpd_off()
 
     def test_lpdlog_bad_arg(self):
-        status, n, _ = KB.rfb_exec(0x50, OP_LPDLOG, 3)
+        status, n, _ = KB.rfb_exec(0x50, OP_LPDLOG, 4)
         self.assertEqual((status, n), (ST_BAD_ARG, 0))
 
     def test_lpdlog_sampler(self):
@@ -1086,15 +1094,19 @@ class TestK530RfbLpd(unittest.TestCase):
         suspend and bus reset in between change nothing; STOP keeps the stats
         and ends the sweeps; START resets them."""
         st, n, d = KB.rfb_exec(0x51, OP_LPDLOG, LPDLOG_START)
-        self.assertEqual((st, n), (ST_OK, 19))
+        self.assertEqual((st, n), (ST_OK, LPDLOG_LEN))
         s = lpdlog_decode(d)
-        self.assertEqual((s["running"], s["count"], s["k_min"], s["k_max"], s["last_k"], s["last_cable"]),
-                         (1, 0, 0xFF, 0, 0xFF, 0xFF))
+        self.assertEqual((s["running"], s["count"], s["k_min"], s["k_max"], s["last_k"], s["last_cable"],
+                          s["last_p76"]), (1, 0, 0xFF, 0, 0xFF, 0xFF, 0xFF))
+        st, n, d = KB.rfb_exec(0x5A, OP_LPDLOG, LPDLOG_BUCKETS)
+        self.assertEqual((st, n), (ST_OK, LPDLOG_BKT_LEN))
+        self.assertEqual(lpdlog_buckets(d), (1, 0xFF, [(0, 0xFF, 0, 0)] * 4))
 
         # Sample 1: cable 1, VDD below level 7 up. The sweep comes on the
         # LPD_PACE_STEPS-th pass after START, not before.
+        # (The BUCKETS request above took one of those passes.)
         self.set_cable(1)
-        self.assertEqual(self.run_forced(lambda lvl: lvl >= 7, LPD_PACE_STEPS - 1), [])
+        self.assertEqual(self.run_forced(lambda lvl: lvl >= 7, LPD_PACE_STEPS - 2), [])
         hits = self.run_forced(lambda lvl: lvl >= 7, 1)
         self.assertEqual([h[0] for h in hits], list(range(16)))
         self.assert_lpd_off()
@@ -1112,11 +1124,17 @@ class TestK530RfbLpd(unittest.TestCase):
         self.assert_lpd_off()
 
         st, n, d = KB.rfb_exec(0x52, OP_LPDLOG, LPDLOG_READ)
-        self.assertEqual((st, n), (ST_OK, 19))
+        self.assertEqual((st, n), (ST_OK, LPDLOG_LEN))
         s = lpdlog_decode(d)
+        # P7.6 mirrors !cable (boot mode): p76 = 1 for the cable 0 samples.
         self.assertEqual(s, dict(running=1, count=3, k_min=5, k_max=7, last_mask=0x1040, last_k=6,
                                  last_cable=0, count_c0=2, count_c1=1, k_min_c0=5, k_max_c0=6,
-                                 k_min_c1=7, k_max_c1=7, nonmono=1))
+                                 k_min_c1=7, k_max_c1=7, nonmono=1, last_p76=1))
+        # BUCKETS reads only: c0 p1 has samples 2 and 3, c1 p0 sample 1.
+        st, n, d = KB.rfb_exec(0x5B, OP_LPDLOG, LPDLOG_BUCKETS)
+        self.assertEqual(lpdlog_buckets(d), (1, 1, [(0, 0xFF, 0, 0), (2, 5, 6, 11), (1, 7, 7, 7),
+                                                    (0, 0xFF, 0, 0)]))
+        self.assertEqual(lpdlog_decode(KB.rfb_exec(0x5C, OP_LPDLOG, LPDLOG_READ)[2]), s)
 
         # STOP: stats kept, no more sweeps.
         st, n, d = KB.rfb_exec(0x53, OP_LPDLOG, LPDLOG_STOP)
@@ -1191,3 +1209,152 @@ class TestK530RfbInfo(unittest.TestCase):
             rom = K530Sim.parse_dump(KB.cmd("dump rom 0x%x 0x%x" % (a, a + ln - 1)))
             want += [rom[a + i] for i in range(ln)]
         self.assertEqual(data, want)
+
+
+# --- P76 (P7.6 LDO_CTRL control) ---------------------------------------------
+OP_P76 = 0x0E
+P76_LOW, P76_HIGH, P76_MIRROR, P76_PULSE, P76_READ = 0, 1, 2, 3, 0xFF
+P76_LEN = 9
+P7_6 = 0x40
+
+
+def p76_decode(d):
+    return dict(mode=d[0], level=d[1], cable=d[2], low=d[3], period=d[4], count_left=d[5],
+                done=d[6] | d[7] << 8, tick=d[8])
+
+
+class TestK530RfbP76(unittest.TestCase):
+    """P76: P7.6 driven LOW / HIGH / MIRROR (!P7.5, the boot mode) / PULSE
+    (a firmware-timed schedule that always ends in MIRROR). delay_us is
+    patched to RET: a tick is LPD_PACE_STEPS main loop passes."""
+
+    def setUp(self):
+        KB.matrix.clear()
+        KB.boot()
+
+    def tearDown(self):
+        KB.set_cable(True)
+        KB.cmd("delete")
+
+    def latch(self):
+        return 1 if KB.get_sfr(P7) & P7_6 else 0
+
+    def p76(self, seq, *params):
+        return KB.rfb_exec(seq, OP_P76, *params)
+
+    def state(self):
+        st, n, d = self.p76(0x7F, P76_READ)
+        self.assertEqual((st, n), (ST_OK, P76_LEN))
+        return p76_decode(d)
+
+    def test_p76_boot_mirrors_cable(self):
+        for cable in (1, 0, 1):
+            with self.subTest(cable=cable):
+                KB.set_cable(cable)
+                KB.run_main_loops(2)
+                self.assertEqual(self.latch(), 1 - cable)
+                s = self.state()
+                self.assertEqual((s["mode"], s["level"], s["cable"]), (P76_MIRROR, 1 - cable, cable))
+        self.assertEqual(KB.get_sfr(P7CR) & P7_6, P7_6, "P7.6 not an output")
+
+    def test_p76_low_high_mirror(self):
+        for cable in (0, 1):
+            KB.set_cable(cable)
+            for mode, want in ((P76_LOW, 0), (P76_HIGH, 1), (P76_MIRROR, 1 - cable)):
+                with self.subTest(cable=cable, mode=mode):
+                    st, n, d = self.p76(0x70 + mode, mode)
+                    self.assertEqual((st, n), (ST_OK, P76_LEN))
+                    self.assertEqual(p76_decode(d)["mode"], mode)
+                    self.assertEqual(p76_decode(d)["level"], want)
+                    self.assertEqual(self.latch(), want)
+                    KB.run_main_loops(3)    # held across main loop passes
+                    self.assertEqual(self.latch(), want)
+                    self.assertEqual(self.state()["mode"], mode)
+
+    def test_p76_bad_args_change_nothing(self):
+        KB.set_cable(0)
+        self.p76(0x60, P76_HIGH)
+        before = self.state()
+        for params in ((4,), (0xFE,), (P76_PULSE, 0, 0, 1), (P76_PULSE, 3, 3, 0),
+                       (P76_PULSE, 3, 2, 0), (P76_PULSE, 3, 0, 0), (P76_PULSE, 3, 0, 2)):
+            with self.subTest(params=params):
+                self.assertEqual(self.p76(0x61, *params), (ST_BAD_ARG, 0, []))
+                self.assertEqual(self.latch(), 1)
+                self.assertEqual(self.state(), before)
+
+    def levels_per_tick(self, ticks):
+        """P7.6 latch after each of `ticks` background ticks."""
+        out = []
+        for _ in range(ticks):
+            KB.run_main_loops(LPD_PACE_STEPS)
+            out.append(self.latch())
+        return out
+
+    def test_p76_single_pulse_restores(self):
+        KB.set_cable(0)
+        st, n, d = self.p76(0x62, P76_PULSE, 2, 0, 1)
+        self.assertEqual((st, n), (ST_OK, P76_LEN))
+        s = p76_decode(d)
+        self.assertEqual((s["mode"], s["level"], s["low"], s["period"], s["count_left"], s["done"]),
+                         (P76_PULSE, 0, 2, 0, 1, 0))
+        self.assertEqual(self.latch(), 0)
+        # Low for two whole ticks (not one pass early), then MIRROR (= 1, no cable).
+        KB.run_main_loops(LPD_PACE_STEPS - 1)
+        self.assertEqual(self.latch(), 0)
+        self.assertEqual(self.levels_per_tick(3), [0, 1, 1])
+        s = self.state()
+        self.assertEqual((s["mode"], s["done"], s["count_left"]), (P76_MIRROR, 1, 0))
+
+    def test_p76_pulse_train_without_usb(self):
+        """low 1, period 3, count 2: 0 1 1 0 1 1, then MIRROR. A USB suspend
+        and bus reset in between change nothing (the firmware runs it)."""
+        KB.set_cable(0)
+        self.assertEqual(self.p76(0x63, P76_PULSE, 1, 3, 2)[0], ST_OK)
+        lv = []
+        for t in range(7):
+            if t == 2:
+                _irq(KB, usbif1=SUSPIF)
+                _irq(KB, usbif1=USBRSTIF)
+                KB.cmd("pc 0x%x" % KB._a("kb_update_switches"))
+            lv.append(self.latch())
+            KB.run_main_loops(LPD_PACE_STEPS)
+        self.assertEqual(lv, [0, 1, 1, 0, 1, 1, 1])
+        s = self.state()
+        self.assertEqual((s["mode"], s["done"]), (P76_MIRROR, 2))
+
+    def test_p76_endless_until_mode_change(self):
+        KB.set_cable(0)
+        self.assertEqual(self.p76(0x64, P76_PULSE, 1, 2, 0)[0], ST_OK)
+        self.assertEqual(self.levels_per_tick(5), [1, 0, 1, 0, 1])
+        s = self.state()
+        self.assertEqual((s["mode"], s["done"], s["count_left"]), (P76_PULSE, 2, 0))
+        self.assertEqual(self.p76(0x65, P76_MIRROR)[0], ST_OK)
+        self.assertEqual(self.levels_per_tick(2), [1, 1])
+
+    def test_p76_pulse_with_cable_low_phase_only(self):
+        """With cable power the high phase is MIRROR = 0, so the whole train is 0."""
+        KB.set_cable(1)
+        self.assertEqual(self.p76(0x66, P76_PULSE, 1, 2, 2)[0], ST_OK)
+        self.assertEqual(self.levels_per_tick(5), [0, 0, 0, 0, 0])
+        self.assertEqual(self.state()["mode"], P76_MIRROR)
+
+    def test_lpdlog_buckets_follow_pulses(self):
+        """LPDLOG + endless pulse (low 1, period 2), cable 0: each sample sees
+        the level of the tick before it, alternating p76 0 / 1."""
+        lpd = TestK530RfbLpd("test_symbols_present")
+        KB.set_cable(0)
+        self.assertEqual(self.p76(0x67, P76_PULSE, 1, 2, 0)[0], ST_OK)
+        self.assertEqual(KB.rfb_exec(0x68, OP_LPDLOG, LPDLOG_START)[0], ST_OK)
+        # k 5 while P7.6 = 0 (tick 0 of each period), k 15 while 1.
+        seen = []
+        for _ in range(4):
+            lvl = self.latch()
+            hits = lpd.run_forced(lambda l, lvl=lvl: l >= (15 if lvl else 5), LPD_PACE_STEPS)
+            self.assertEqual(len(hits), 16)
+            seen.append(lvl)
+        self.assertEqual(seen, [0, 1, 0, 1])
+        run, last, b = lpdlog_buckets(KB.rfb_exec(0x69, OP_LPDLOG, LPDLOG_BUCKETS)[2])
+        self.assertEqual((run, last), (1, 1))
+        self.assertEqual(b, [(2, 5, 5, 10), (2, 15, 15, 30), (0, 0xFF, 0, 0), (0, 0xFF, 0, 0)])
+        KB.rfb_exec(0x6A, OP_LPDLOG, LPDLOG_STOP)
+        KB.rfb_exec(0x6B, OP_P76, P76_MIRROR)

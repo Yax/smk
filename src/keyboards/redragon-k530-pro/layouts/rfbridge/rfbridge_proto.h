@@ -28,6 +28,7 @@
 #define RFB_OP_LPD    0x0B
 #define RFB_OP_LPDLOG 0x0C
 #define RFB_OP_INFO   0x0D
+#define RFB_OP_P76    0x0E
 
 #define RFB_ST_OK      0
 #define RFB_ST_BUSY    1
@@ -86,17 +87,25 @@
 #define RFB_LPD_LEN    4
 // LPDLOG: p0 action. A background sweep every RFB_LPDLOG_PERIOD_MS (approx.,
 // main loop paced, see rfb_lpd.c) while running; it keeps going without USB.
-// Data (every action, after it): [running, count u16, k_min, k_max,
-// last_mask u16, last_k, last_cable, count_c0 u16, count_c1 u16,
-// k_min_c0, k_max_c0, k_min_c1, k_max_c1, nonmono u16]
+// Data (READ/START/STOP, after the action): [running, count u16, k_min,
+// k_max, last_mask u16, last_k, last_cable, count_c0 u16, count_c1 u16,
+// k_min_c0, k_max_c0, k_min_c1, k_max_c1, nonmono u16, last_p76]
 // c0/c1 = samples with cable (P7.5) 0/1. k_min = 0xFF and k_max = 0 while
 // there is no sample. Counts stop at 0xFFFF. nonmono = samples whose mask is
-// not 0xFFFF << k (levels disagree). last_k = last_cable = 0xFF before the
-// first sample. START resets the stats (also while running); STOP keeps them.
+// not 0xFFFF << k (levels disagree). last_k = last_cable = last_p76 = 0xFF
+// before the first sample. START resets the stats (also while running); STOP
+// keeps them. last_p76 = the P7.6 (LDO_CTRL) level driven during the sweep.
+// BUCKETS (read only, changes nothing) has its own data layout:
+// [running, last_p76, 4 x (count u16, k_min, k_max, k_sum u16)], bucket
+// b = cable x 2 + p76 (0: c0 p0, 1: c0 p1, 2: c1 p0, 3: c1 p1). k_sum stops
+// at 0xFFFF (mean k = k_sum / count while it is not saturated).
 #define RFB_LPDLOG_READ      0
 #define RFB_LPDLOG_START     1
 #define RFB_LPDLOG_STOP      2
-#define RFB_LPDLOG_LEN       19
+#define RFB_LPDLOG_BUCKETS   3
+#define RFB_LPDLOG_LEN       20
+#define RFB_LPDLOG_BKT_LEN   26
+#define RFB_LPDLOG_BUCKETS_N 4
 #define RFB_LPDLOG_PERIOD_MS 100
 
 // INFO (no params): read-only copy of the flash info block (FAC = 1, MOVC
@@ -104,3 +113,23 @@
 // 0x1100-0x1103), part number 5 (0x1209), ID code 5 (0x127B), customer ID 4
 // (0x1000), operation number 2 (0x1004), serial number 4 (0x103C)].
 #define RFB_INFO_LEN 28
+
+// P76: P7.6 (kbdef LDO_CTRL, probably the battery boost enable) output level.
+// p0 mode: LOW (0), HIGH (1), MIRROR (2, = !P7.5 cable detect, as stock; the
+// boot default), PULSE (3), READ (0xFF, changes nothing).
+// PULSE: p1 low ticks (1..255), p2 period ticks (0 = one pulse; else
+// > low), p3 count (pulses, 0 = endless; must be 1 with period 0). A tick is
+// one background pace step, ~RFB_LPDLOG_PERIOD_MS (main loop paced, as
+// LPDLOG). Each pulse starts with P7.6 = 0 for `low` ticks, then MIRROR
+// until the period ends. After the last pulse the mode is MIRROR. The
+// firmware runs the schedule itself: it needs no host, so a pulse always ends
+// even with USB gone. A reset (brown-out) gives MIRROR again.
+// LOW holds P7.6 = 0 until the host changes it (no auto-restore).
+// Data: [mode, level, cable, low, period, count_left, pulses_done u16,
+// tick (in the current period)]. count_left = 0 = endless (PULSE).
+#define RFB_P76_LOW    0
+#define RFB_P76_HIGH   1
+#define RFB_P76_MIRROR 2
+#define RFB_P76_PULSE  3
+#define RFB_P76_READ   0xFF
+#define RFB_P76_LEN    9

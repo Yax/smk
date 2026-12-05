@@ -20,8 +20,11 @@ uint8_t rfb_lpd_k(uint16_t mask);
 void rfb_lpd_read(__xdata uint8_t *out);
 
 // LPDLOG action (RFB_LPDLOG_*; the caller checks the range), then the stats
-// (RFB_LPDLOG_LEN bytes) to out.
+// (RFB_LPDLOG_LEN bytes; BUCKETS: RFB_LPDLOG_BKT_LEN bytes) to out.
 void rfb_lpd_log(uint8_t action, __xdata uint8_t *out);
 
-// Main loop hook: paces and runs the background sweeps while logging.
-void rfb_lpd_log_task(void);
+// True while LPDLOG runs (it needs the background pacer).
+bool rfb_lpd_logging(void);
+
+// One background pace step (~100 ms): one sweep if LPDLOG runs.
+void rfb_lpd_log_tick(void);

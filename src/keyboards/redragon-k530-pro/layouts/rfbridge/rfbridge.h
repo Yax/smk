@@ -22,3 +22,6 @@ void rfbridge_on_request(const __xdata uint8_t *req7);
 // Called from the main loop after usb_task(); does nothing unless the host has
 // sent a request. Runs it, writes rfb_resp and clears rfb_pending.
 void rfbridge_task(void);
+
+// Background pacer (rfbridge.c): restart the current ~100 ms pace step.
+void rfb_pace_reset(void);

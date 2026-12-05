@@ -1,6 +1,7 @@
 #include "rfbridge.h"
 #include "rfb_link.h"
 #include "rfb_lpd.h"
+#include "rfb_p76.h"
 #include "flash.h"
 #include "report.h"
 #include "debug.h"
@@ -197,12 +198,53 @@ static uint8_t op_lpd(uint8_t *n)
 
 static uint8_t op_lpdlog(uint8_t *n)
 {
-    if (P(0) > RFB_LPDLOG_STOP) {
+    if (P(0) > RFB_LPDLOG_BUCKETS) {
         return RFB_ST_BAD_ARG;
     }
     rfb_lpd_log(P(0), rfb_data);
-    *n = RFB_LPDLOG_LEN;
+    *n = (P(0) == RFB_LPDLOG_BUCKETS) ? RFB_LPDLOG_BKT_LEN : RFB_LPDLOG_LEN;
     return RFB_ST_OK;
+}
+
+static uint8_t op_p76(uint8_t *n)
+{
+    uint8_t st = rfb_p76_op(&P(0), rfb_data);
+    if (st == RFB_ST_OK) {
+        *n = RFB_P76_LEN;
+    }
+    return st;
+}
+
+// Background pacer for LPDLOG and the P76 PULSE schedule. The bridge image
+// has no timer tick, so the main loop paces them: while either runs, every
+// rfbridge_task() call waits PACE_US, and every PACE_STEPS-th call is one
+// tick (~100 ms): an LPD sweep (~1.7 ms) if LPDLOG runs, then the P76
+// schedule step. So a sample sees the P7.6 level of the tick before it. The
+// rest of a main loop pass is a few tens of us (no key scan, no LEDs), so a
+// tick is about 98 x (1.0 + 0.05) ms + 1.7 ms, ~100 ms (more while a host op
+// runs, e.g. WATCH; the stats count samples, not time).
+#define PACE_US    1000
+#define PACE_STEPS 98
+
+static __xdata uint8_t pace;
+
+void rfb_pace_reset(void)
+{
+    pace = 0;
+}
+
+static void background_task(void)
+{
+    if (!rfb_lpd_logging() && !rfb_p76_timed()) {
+        return;
+    }
+    delay_us(PACE_US);
+    if (++pace < PACE_STEPS) {
+        return;
+    }
+    pace = 0;
+    rfb_lpd_log_tick();
+    rfb_p76_tick();
 }
 
 // Info block areas of INFO, in data order (sh68f90/diag_info.c addresses).
@@ -231,9 +273,9 @@ void rfbridge_task(void)
         rfb_lpd_init();
         link_ready = true;
     }
-    // Background LPD sampler (only while LPDLOG runs): needs no host, so it
-    // keeps going while USB is detached.
-    rfb_lpd_log_task();
+    // Background LPD sampler and P7.6 pulses (only while they run): they need
+    // no host, so they keep going while USB is detached.
+    background_task();
     if (!rfb_pending) {
         return;
     }
@@ -284,6 +326,9 @@ void rfbridge_task(void)
             break;
         case RFB_OP_INFO:
             st = op_info(&n);
+            break;
+        case RFB_OP_P76:
+            st = op_p76(&n);
             break;
         default:
             st = RFB_ST_BAD_OP;
