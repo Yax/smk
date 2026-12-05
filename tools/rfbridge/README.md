@@ -66,13 +66,15 @@ One example each.
 
 Interrupts-off time (`xfer --critical`, and the read bytes of every `recv`): one bit takes about 5.5 µs at `sck_pad` 0, plus about 1 µs per `sck_pad` step. 32 bytes take about 1.4 ms at `sck_pad` 0, and up to about 65 ms at `sck_pad` 255. USB control transfers are NAKed meanwhile and the host retries; the keyboard's own keys are not scanned.
 
+The image runs one short interrupt every 10 ms (its time base, the PWM2 bank as a timer): like the USB interrupt, it can stretch a bit or a `watch` step by a few µs, except while interrupts are off.
+
 `watch` blocks the firmware's main loop for its whole MS (up to 2 s): no key scan, no USB key reports. Do not type on the bridge keyboard during a `watch`: a key that was down when it started can stay down on this host, and the host's autorepeat then repeats it.
 
 ### lpd and lpdlog
 
 The LPD watches the MCU's supply pin (VUSB, 2.0–5.5 V). A sweep selects each of the 16 levels, waits 100 µs, and reads the flag; it takes about 1.7 ms. `k` is the number of the lowest level VDD is below (16 = above 4.65 V); the estimate is "VDD ≥ level k−1 and < level k". A mask that is not `0xFFFF << k` means the levels disagreed (noise or a supply change during the sweep); it is printed and counted as "non-monotonic". The LPD is off (LPDCON = 0) between sweeps and its interrupt is never on.
 
-`lpdlog start` runs a sweep about every 100 ms in the firmware's main loop. It needs no host: it keeps going while the USB 5 V is cut, as long as the battery keeps the MCU up, and across re-enumeration (no MCU reset). The period is paced by the main loop (98 passes of a 1 ms wait), not a timer: estimated ~100 ms, ±50 %; a long op such as `watch` stretches it. The stats count samples, not time. Stats: sample count; min and max k; the same split by the cable-detect level P7.5 at the sample (0 = no USB 5 V); the last mask, k and cable level; the non-monotonic count. Counts stop at 65535 (~1.8 h). While the sampler runs, each main loop pass waits 1 ms, so ops answer about 1 ms later.
+`lpdlog start` runs a sweep every 100 ms tick of the firmware's hardware time base (the PWM2 bank as a timer, one interrupt every 10 ms, no pin output). It needs no host: it keeps going while the USB 5 V is cut, as long as the battery keeps the MCU up, and across re-enumeration (no MCU reset). A main loop pass that comes late (a long `watch`) takes one sweep for the missed ticks. The stats count samples. Stats: sample count; min and max k; the same split by the cable-detect level P7.5 at the sample (0 = no USB 5 V); the last mask, k and cable level; the non-monotonic count. Counts stop at 65535 (~1.8 h). 
 
 Battery test: `rfbridge lpdlog start`, cut the USB 5 V for ~60 s, restore it, wait for the bridge to enumerate, then `rfbridge lpdlog read` (the `cable 0` line holds the battery-only samples) and `rfbridge lpdlog stop`.
 
@@ -80,11 +82,11 @@ Battery test: `rfbridge lpdlog start`, cut the USB 5 V for ~60 s, restore it, wa
 
 ### p76
 
-P7.6 (kbdef `LDO_CTRL`, probably the battery boost enable). At boot it mirrors stock: P7.6 = !P7.5 (1 on battery, 0 with cable power), written once per main loop pass. `low` holds 0 with no auto-restore (the tool warns). `pulse LOW_MS` drives 0 for LOW_MS (100 ms ticks of the background pacer, approximate), then mirror again; with `--every MS` it repeats (`--count N`, 0 = until changed). The firmware runs the schedule itself, so a pulse always ends without USB. Any reset (brown-out included) restarts in mirror.
+P7.6 (kbdef `LDO_CTRL`, probably the battery boost enable). At boot it mirrors stock: P7.6 = !P7.5 (1 on battery, 0 with cable power), written once per main loop pass. `low` holds 0 with no auto-restore (the tool warns). `pulse LOW_MS` drives 0 for LOW_MS (100 ms ticks of the hardware time base), then mirror again; with `--every MS` it repeats (`--count N`, 0 = until changed). The firmware runs the schedule itself, so a pulse always ends without USB. Any reset (brown-out included) restarts in mirror.
 
 ### tlog
 
-One record every `--period` seconds (counted in ~100 ms main-loop ticks, so approximate): `k_now` (LPD k with P7.6 as driven), `k_probe` (with `--probe MS`: P7.6 = 0 for MS ms, a second sweep, P7.6 restored at once; blocking), and flags (cable, P7.6, LED drain, pulse mode, BT sent, ACK, non-monotonic sweep). Ring of 480 records (80 min at 10 s). It runs on without USB (suspend, bus reset, cable cut) until `stop`, a new `start` or a reset. `tlog start` stores the host start time in the out dir (`tlog-state.json`); `tlog dump` reads the whole ring, estimates each record's time from it (ticks since start vs wall time) and writes `tlog-<time>.csv`. `tlog sample` takes one record now.
+One record every `--period` seconds, counted from `start` on the 10 ms hardware time base (LED drain on or off): `k_now` (LPD k with P7.6 as driven), `k_probe` (with `--probe MS`: P7.6 = 0 for MS ms, a second sweep, P7.6 restored at once; blocking), and flags (cable, P7.6, LED drain, pulse mode, BT sent, ACK, non-monotonic sweep). Ring of 480 records (80 min at 10 s). It runs on without USB (suspend, bus reset, cable cut) until `stop`, a new `start` or a reset. `tlog start` stores the host start time in the out dir (`tlog-state.json`); `tlog dump` reads the whole ring, times each record from the firmware's ticks (100 ms each, anchored at the read) and writes `tlog-<time>.csv`; it also prints the ms/tick the host clock measured since `start` as a check. `--calibrate` uses that host figure instead (the fallback if the MCU clock is off). `tlog sample` takes one record now.
 
 BT telemetry (`--bt`; only while the cable bit is 0 unless `--always`): after each record the firmware sends three cmd 0x02 key frames and the empty one, 20 ms apart. Frame i: k1 = base + 13 + i, k2..k5 = base + one nibble each of the telemetry bytes `[seq u16, k_now, k_probe, rflags, chk]`. Base 0x68 (F13..F24, Execute..Select) by default, `tlog btcfg --base USAGE --link N` changes it and the BT link for `--link-once` / `--link-each` (link-mode `[0, N]`, never pairing). `--wake` sends cmd 0x0B first. These keys type on a host that does not grab the device: run `telemetry` first.
 
@@ -92,7 +94,7 @@ BT telemetry (`--bt`; only while the cable bit is 0 unless `--always`): after ea
 
 ### leds
 
-`leds on [B]` turns on the LED drain: the default layout's RGB matrix driver (verified on the board) with FX_SOLID white at brightness B (firmware cap `RFB_LEDS_BRIGHTNESS_MAX` = 255, the default layout's maximum; stock's maximum white measures the same). It starts the timer 2 tick (LED subframes and an unused key sweep). While it is on, every link burst (xfer, frame, recv, telemetry) runs with interrupts off; `watch` timing is stretched by the tick. `leds off` stops the tick, parks the PWMs and clears every sink. Off at boot.
+`leds on [B]` turns on the LED drain: the default layout's RGB matrix driver (verified on the board) with FX_SOLID white at brightness B (firmware cap `RFB_LEDS_BRIGHTNESS_MAX` = 255, the default layout's maximum; stock's maximum white measures the same). It starts the timer 2 tick (LED subframes and an unused key sweep); the time base (PWM2) is not affected. While it is on, every link burst (xfer, frame, recv, telemetry) runs with interrupts off; `watch` timing is stretched by the tick. `leds off` stops the tick, parks the PWMs and clears every sink. Off at boot.
 
 ### info
 

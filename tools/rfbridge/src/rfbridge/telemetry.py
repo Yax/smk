@@ -98,16 +98,28 @@ def load_state(d: Path) -> dict | None:
 
 
 def estimate_times(h: TlogHeader, records: list[TlogRecord], now: float,
-                   state: dict | None) -> tuple[list[float], float, str]:
+                   state: dict | None, calibrate: bool = False) -> tuple[list[float], float, str]:
     """Wall time of each record, the s/tick used, and how it was found.
-    Records are taken every ``period`` ticks from START (SAMPLE records are
-    not told apart: they shift the estimate of later ones)."""
+
+    The firmware counts ticks on its 10 ms hardware time base (PWM2 bank), so
+    by default a tick is 100 ms and the times are anchored at ``now`` (the
+    header read). ``calibrate``: use the host time saved by ``tlog start``
+    instead (ticks since START vs wall time), the fallback if the MCU clock
+    is off. Either way the other figure is reported as a check. Records are
+    placed every ``period`` ticks from START (SAMPLE records shift later ones)."""
+    measured = None
     if state and h.ticks and now > state["start_wall"]:
-        spt = (now - state["start_wall"]) / h.ticks
-        t0, how = state["start_wall"], f"calibrated from tlog-state.json ({spt * 1000:.1f} ms/tick)"
+        measured = (now - state["start_wall"]) / h.ticks
+    if calibrate and measured is not None:
+        spt, t0 = measured, state["start_wall"]
+        how = f"calibrated from tlog-state.json ({spt * 1000:.1f} ms/tick)"
     else:
-        spt = TICK_S_NOMINAL
-        t0, how = now - h.ticks * spt, "nominal 100 ms/tick, anchored at now"
+        spt, t0 = TICK_S_NOMINAL, now - h.ticks * TICK_S_NOMINAL
+        how = "firmware time base, 100 ms/tick, anchored at now"
+        if calibrate:
+            how += " (no usable tlog-state.json to calibrate)"
+    if measured is not None:
+        how += f"; host clock check: {measured * 1000:.1f} ms/tick"
     return [t0 + (r.seq + 1) * h.period * spt for r in records], spt, how
 
 

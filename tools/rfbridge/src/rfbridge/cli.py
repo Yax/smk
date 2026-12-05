@@ -247,7 +247,8 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
     p = sub.add_parser("tlog", help="time series in the keyboard's RAM (+ BT telemetry)")
     p.add_argument("action", choices=[a for a in TLOG_ACTIONS if a != "records"] + ["dump"])
     p.add_argument("--period", type=float, default=10.0, metavar="S",
-                   help="start: one record every S seconds (0.1..6553, ~100 ms ticks; default 10)")
+                   help="start: one record every S seconds (0.1..6553.5, 100 ms ticks of the "
+                        "firmware's hardware time base; default 10)")
     p.add_argument("--probe", type=int, default=0, metavar="MS",
                    help=f"start: per record, P7.6 = 0 for MS ms then a second LPD sweep (0..{TLOG_PROBE_MAX})")
     for flag, name in (("--bt", "bt"), ("--always", "always"), ("--link-once", "link_once"),
@@ -263,6 +264,9 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
     p.add_argument("--link", type=int, default=TLOG_LINK_DEF, metavar="N",
                    help="btcfg: BT link for link-mode (1..3, default 2 = BT2)")
     p.add_argument("--csv", metavar="PATH", help="dump: CSV file (default: out dir tlog-<time>.csv)")
+    p.add_argument("--calibrate", action="store_true",
+                   help="dump: time the records from the host clock saved by 'tlog start' "
+                        "instead of the firmware's 100 ms ticks")
     p = sub.add_parser("leds", help=f"LED drain: all key LEDs white (brightness 0..{LEDS_BRIGHTNESS_MAX}) or off")
     p.add_argument("state", choices=("on", "off"))
     p.add_argument("brightness", nargs="?", type=int, default=LEDS_BRIGHTNESS_MAX)
@@ -945,7 +949,8 @@ class Session:
                     break
                 recs += got
                 seq = got[-1].seq + 1
-            times, _, how = tm.estimate_times(h, recs, now, tm.load_state(tm.out_dir()))
+            times, _, how = tm.estimate_times(h, recs, now, tm.load_state(tm.out_dir()),
+                                              calibrate=args.calibrate)
             self.say(f"times: {how}")
             for r, t in zip(recs, times):
                 self.say(tm.format_record(r, tm.iso(t)))

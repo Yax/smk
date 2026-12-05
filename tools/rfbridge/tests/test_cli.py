@@ -656,7 +656,7 @@ def test_tlog_dump_reads_all_and_writes_csv(tmp_path, monkeypatch):
     assert b.calls == [(Op.TLOG, (0,)), (Op.TLOG, (3, 0, 0)), (Op.TLOG, (3, 8, 0))]
     rows = csv_path.read_text().splitlines()
     assert len(rows) == 11 and rows[0].startswith("host_time,seq,est_time,k_now")
-    assert "nominal 100 ms/tick" in out
+    assert "firmware time base, 100 ms/tick" in out
     assert "k_probe  3 (2.70-2.85 V)" in out
 
 
@@ -700,3 +700,16 @@ def test_telemetry_listen_decodes_and_survives_gone(tmp_path):
     assert "gone" in err.getvalue()
     assert (tmp_path / "t.raw.log").read_text().count("\n") >= 6
     assert s.bridge.calls == []      # the USB bridge is not needed
+
+
+def test_tlog_dump_calibrate(tmp_path, monkeypatch):
+    import time as _t
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    # FakeBridge header: ticks = 1000 (100 s); START was 340 s ago -> 340 ms/tick
+    (tmp_path / "tlog-state.json").write_text(json.dumps({"start_wall": _t.time() - 340,
+                                                          "period_ticks": 100}))
+    rc, out, err, _ = run(["tlog", "dump", "--csv", str(tmp_path / "a.csv")])
+    assert rc == 0, err
+    assert "firmware time base" in out and "host clock check: 340.0 ms/tick" in out
+    rc, out, err, _ = run(["tlog", "dump", "--calibrate", "--csv", str(tmp_path / "b.csv")])
+    assert "calibrated from tlog-state.json (340.0 ms/tick)" in out
