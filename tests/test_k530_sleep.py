@@ -21,6 +21,7 @@ the test, and the row levels the firmware reads are staged on the pins.
 """
 
 import unittest
+from pathlib import Path
 
 from sim import Sim, find_board_firmware
 from devices import K530Sim, P0, P1, P2, P3, P4, P5, P7
@@ -84,6 +85,15 @@ class K530SleepSim(K530Sim, SleepSim):
                  "rf_after": RF_AFTER, "rf_usb_pins_low": USB_PINS_LOW, "k1a_pullup_off": K1A_OFF}
         for k, v in kw.items():
             self.cmd("set mem xram 0x%x 0x%02x" % (self.cfg_addr() + names[k], v))
+
+    def data_sym(self, name):
+        """Address of a __data global (kb.sym holds code and xdata only)."""
+        with open(Path(self.firmware).with_suffix(".map")) as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2 and parts[1] == name:
+                    return int(parts[0], 16)
+        raise AssertionError("%s not in the .map" % name)
 
     def state(self):
         return self.get_xram(self.sym_("k530_sleep_state"), 5)
@@ -333,6 +343,20 @@ class TestK530SleepWake(K530SleepCase):
         kb.int4_wake()
         kb.wake_done()
         self.assert_run_state(cable=False, p77=0x80)
+
+    def test_rf_sleep_resets_bridge_led_power_gate(self):
+        """On battery the sleep drops P7.6 (boost off) behind the bridge's LED
+        power gate (rfb_leds.h). After the wake the gate must start its
+        BOOST_SETTLE_MS wait again, not light the LEDs with a starting boost."""
+        kb = self.kb
+        kb.set_cable(False)
+        kb.loops(2)   # rfb_p76 mirrors P7.6 = 1
+        pwr = kb.data_sym("_rfb_leds_pwr")
+        kb.cmd("set mem iram 0x%x 0x02" % pwr)   # RFB_PWR_OK: boost settled, LEDs may light
+        self.rf_sleep(rf_after=0)
+        kb.int4_wake()
+        kb.wake_done()
+        self.assertNotEqual(kb.get_iram(pwr, 1)[0], 0x02, "LED gate still OK after a battery sleep")
 
     def test_state_record(self):
         kb = self.kb

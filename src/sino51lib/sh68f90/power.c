@@ -137,7 +137,10 @@ void power_enter_powerdown(powerdown_mode_t mode)
     usb_wake_events = 0;
 
     // A key seen during entry is the wake: halting would wait for the next edge. INT4 stays enabled
-    // until after the halt, so a key that comes between this check and PD still wakes the core.
+    // until after the halt, so a key that comes between this check and PD runs the ISR and PD is
+    // still entered with INT4 armed. With a level trigger a held key wakes the core at once; with
+    // an edge trigger that edge is used up, and the next edge (next press, or the release for
+    // both edges) wakes it.
     if (!int4_woke) {
         halt_until_wake();
     }
