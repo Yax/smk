@@ -103,6 +103,7 @@ class Status(IntEnum):
     BUSY = 1
     BAD_OP = 2
     BAD_ARG = 3
+    POWER = 4  # LEDS on refused: on battery with P76 mode low (boost held off)
 
 
 # DRIVE p0
@@ -457,10 +458,10 @@ def decode_tlog_header(data: bytes) -> TlogHeader:
 class TlogRecord:
     seq: int
     k_now: int     # LPD k with P7.6 as driven
-    k_lit: int     # P7.6 = 0 for probe_ms, LEDs as they were (0xFF: no probe)
-    k_blank0: int  # ... LEDs blanked, at once
-    k_blank50: int  # ... mid_ms after the blank
-    k_blank2: int  # ... blank_ms after the blank
+    k_lit: int     # always 0xFF: not measured (LEDs are never lit with the boost off)
+    k_blank0: int  # LEDs blanked, then P7.6 = 0 for probe_ms
+    k_blank50: int  # ... mid_ms after P7.6 = 0
+    k_blank2: int  # ... blank_ms after P7.6 = 0
     rflags: int
 
     def flag(self, name: str) -> int:

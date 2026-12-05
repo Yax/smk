@@ -678,6 +678,13 @@ def test_leds_on_off():
     assert b.calls[0][1][0] == 0
 
 
+def test_leds_on_refused_power_is_a_clear_error():
+    b = FakeBridge(handler=lambda br, op, p: (Status.POWER, b"") if op == Op.LEDS else None)
+    rc, out, err, _ = run(["leds", "on", "64"], bridge=b)
+    assert rc == 1
+    assert "POWER" in err and "p76 low" in err
+
+
 def test_telemetry_listen_decodes_and_survives_gone(tmp_path):
     from rfbridge import protocol as p
 

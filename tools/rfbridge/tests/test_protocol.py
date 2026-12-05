@@ -344,3 +344,19 @@ def test_telemetry_matches_firmware_frames():
     assert b == bytes([0, 0, 16, 0xFF, 0xFF, 0xFF, 0xFF, 2, 0, c])
     assert p.telemetry_keys(0, (16, 0xFF, 0xFF, 0xFF, 0xFF, 2))[1] == bytes(
         [0x68 + 12, 0x68 + 1, 0x68, 0x68 + 15, 0x68 + 15])
+
+
+def test_tlog_probe_record_k_lit_not_measured():
+    """Firmware probe records carry k_lit = 0xFF (LEDs never lit with the
+    boost off): it survives the BT telemetry round trip and prints empty."""
+    from rfbridge.telemetry import format_record, record_row
+    rec = (15, 0xFF, 8, 7, 3, 0x06)
+    dec = p.TelemetryDecoder(0x68)
+    out = None
+    for k in p.telemetry_keys(5, rec):
+        out = dec.feed(bytes([1, 0, 0]) + k + b"\x00")
+    r = p.TlogRecord(5, *rec)
+    assert out == r and r.k_lit == 0xFF
+    assert record_row(r)["k_lit"] == "" and record_row(r)["v_lit"] == ""
+    assert "lit -" in format_record(r)
+    assert p.decode_response(bytes([1, 4, 0x10, 0]) + bytes(28)).status == p.Status.POWER

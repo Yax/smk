@@ -88,6 +88,7 @@ LISTEN_POLL_S = 0.5
 _STATUS_HELP = {
     Status.BAD_OP: "the firmware does not know this op (an older image?)",
     Status.BAD_ARG: "a parameter is out of range; the firmware changed nothing",
+    Status.POWER: "refused: on battery with P7.6 held low (p76 low); set `p76 mirror` or `p76 high` first",
 }
 
 OPEN_XFER_MSG = ("warning: an xfer without --release left the link lines asserted "
@@ -253,12 +254,13 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
                    help="start: one record every S seconds (0.1..6553.5, 100 ms ticks of the "
                         "firmware's hardware time base; default 10)")
     p.add_argument("--probe", type=int, default=0, metavar="MS",
-                   help=f"start: per record, P7.6 = 0 for MS ms (0..{TLOG_PROBE_MAX}), then sweeps "
-                        "k_lit, blank the LEDs, k_blank0, k_blank50 (--mid), k_blank2 (--blank)")
+                   help=f"start: per record, blank the LEDs, P7.6 = 0, wait MS ms (0..{TLOG_PROBE_MAX}), "
+                        "sweep k_blank0, then k_blank50 (--mid) and k_blank2 (--blank) after P7.6 = 0; "
+                        "LEDs back BOOST_SETTLE_MS after P7.6 = 1 (k_lit is not measured)")
     p.add_argument("--blank", type=int, default=TLOG_BLANK_DEF, metavar="MS",
-                   help=f"start: k_blank2 this long after the blank (0..{TLOG_BLANK_MAX}, default {TLOG_BLANK_DEF})")
+                   help=f"start: k_blank2 this long after P7.6 = 0 (0..{TLOG_BLANK_MAX}, default {TLOG_BLANK_DEF})")
     p.add_argument("--mid", type=int, default=TLOG_MID_DEF, metavar="MS",
-                   help=f"start: k_blank50 this long after the blank (0..--blank, default {TLOG_MID_DEF})")
+                   help=f"start: k_blank50 this long after P7.6 = 0 (0..--blank, default {TLOG_MID_DEF})")
     for flag, name in (("--bt", "bt"), ("--always", "always"), ("--link-once", "link_once"),
                        ("--link-each", "link_each"), ("--wake", "wake")):
         p.add_argument(flag, dest="tf_" + name, action="store_true",
