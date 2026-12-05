@@ -43,6 +43,12 @@ keyboards += {
                 'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c'),
                 'cc_args' : ['-DRFBRIDGE_ENABLE=1'],
             },
+            # Layer stack test keymap, for the simulator only (tests/test_k530_layers.py), never flashed:
+            # no LEDs (no indicators.c), never writes the settings.
+            'layertest' : {
+                'dir' : kb_dir / 'layouts/layertest',
+                'src' : files('layouts/layertest/layout.c'),
+            },
         },
         'options' : {
             'vendor_id' : '0x258a',
