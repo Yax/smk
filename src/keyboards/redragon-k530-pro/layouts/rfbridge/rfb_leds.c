@@ -1,5 +1,7 @@
 #include "rfb_leds.h"
 #include "rfb_link.h"
+#include "rfb_time.h"
+#include "rfb_p76.h"
 #include "indicators.h"
 #include "settings.h"
 #include "led_effect.h"
@@ -16,7 +18,15 @@
 
 _Static_assert(RFB_LEDS_BRIGHTNESS_MAX <= 255, "brightness is 8-bit");
 
-static __xdata bool on;
+// Time base steps P7.6 must stay 1 on battery before the LEDs may light.
+// +1: the first step may start just before the next 10 ms interrupt.
+#define SETTLE_STEPS ((BOOST_SETTLE_MS + RFB_TIME_STEP_MS - 1) / RFB_TIME_STEP_MS + 1)
+
+static __xdata bool     on, host_blank;
+static __xdata uint16_t settle_t0;
+
+volatile __data uint8_t rfb_leds_pwr = RFB_PWR_DOWN;
+volatile __data uint8_t rfb_leds_p76 = 1;
 
 bool rfb_leds_on(void)
 {
@@ -26,7 +36,59 @@ bool rfb_leds_on(void)
 void rfb_leds_init(void)
 {
     on                       = false;
+    host_blank               = false;
     user_settings.led_effect = FX_OFF;
+    // Called right after rfb_time_init(): the gate starts over on the new
+    // time base (a settle_t0 taken before it would be meaningless). The next
+    // main loop pass starts the settle time on battery.
+    rfb_leds_pwr = RFB_PWR_DOWN;
+}
+
+static bool power_ok(void)
+{
+    return rfb_leds_pwr == RFB_PWR_OK || rfb_leds_pwr == RFB_PWR_CABLE;
+}
+
+// Lit or dark per the drain, the TLOG blank and the gate. Dark is at once:
+// the current subframe's sink and PWMs go off here, and the tick ISR raises
+// no sink while the effect is FX_OFF (the frame buffer is kept). Lit: the
+// next subframe lights the same frame again.
+static void refresh(void)
+{
+    if (!on) {
+        return;
+    }
+    __critical
+    {
+        if (host_blank || !power_ok()) {
+            user_settings.led_effect = FX_OFF;
+            indicators_pwm_disable();
+            user_matrix_sinks_off();
+        } else {
+            user_settings.led_effect = FX_SOLID;
+        }
+    }
+}
+
+void rfb_leds_power(bool cable, uint8_t p76)
+{
+    uint8_t pwr = rfb_leds_pwr;
+
+    if (cable) {
+        pwr = RFB_PWR_CABLE;
+    } else if (!p76) {
+        pwr = RFB_PWR_DOWN;
+    } else if (pwr == RFB_PWR_DOWN || pwr == RFB_PWR_CABLE) {
+        pwr       = RFB_PWR_SETTLING; // boost just enabled, or cable just pulled
+        settle_t0 = rfb_time_10ms;    // callers hold interrupts off
+    } else if (pwr == RFB_PWR_SETTLING && (uint16_t)(rfb_time_10ms - settle_t0) >= SETTLE_STEPS) {
+        pwr = RFB_PWR_OK;
+    }
+    rfb_leds_p76 = p76;
+    if (pwr != rfb_leds_pwr) {
+        rfb_leds_pwr = pwr;
+        refresh();
+    }
 }
 
 static void leds_stop(void)
@@ -42,6 +104,12 @@ uint8_t rfb_leds_op(const __xdata uint8_t *p, __xdata uint8_t *out)
     if (p[0] > RFB_LEDS_ON) {
         return RFB_ST_BAD_ARG;
     }
+    // On battery P7.6 is 1 in every mode but LOW (PULSE and a TLOG probe
+    // drop it for a while: the gate keeps the LEDs dark then). LOW is the
+    // host's choice: refuse rather than override it.
+    if (p[0] == RFB_LEDS_ON && rfb_leds_pwr != RFB_PWR_CABLE && rfb_p76_mode() == RFB_P76_LOW) {
+        return RFB_ST_POWER;
+    }
     if (on) {
         leds_stop();
     }
@@ -54,9 +122,10 @@ uint8_t rfb_leds_op(const __xdata uint8_t *p, __xdata uint8_t *out)
 #endif
         user_settings.led_effect     = FX_SOLID;
         user_settings.led_brightness = b;
-        indicators_start(); // repaint, PWMs on
+        indicators_start(); // repaint, PWMs on; no sink yet (only the tick raises one)
         rfb_link_noirq = true;
         on             = true;
+        refresh();          // dark until the gate allows (boost settled)
         tick_init();
     } else {
         user_settings.led_effect = FX_OFF;
@@ -71,10 +140,6 @@ uint8_t rfb_leds_op(const __xdata uint8_t *p, __xdata uint8_t *out)
 
 void rfb_leds_blank(bool blank)
 {
-    if (on) {
-        // FX_OFF: indicators_update_step() raises no sink (and renders nothing:
-        // the frame buffer is kept), so the next subframe is dark; FX_SOLID
-        // lights the same frame again.
-        user_settings.led_effect = blank ? FX_OFF : FX_SOLID;
-    }
+    host_blank = blank;
+    refresh();
 }

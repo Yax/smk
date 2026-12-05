@@ -1580,8 +1580,9 @@ class TestK530RfbTlog(unittest.TestCase):
 
     def test_tlog_records_with_probe(self):
         """period 2 ticks, probe 5 ms, blank 30 ms, cable 0: each record is
-        [k with P7.6 as driven, then with P7.6 held 0: k_lit, k_blank0,
-        k_blank50 one and k_blank2 three time base steps later, flags]. P7.6 stays 0 during the
+        [k with P7.6 as driven, k_lit 0xFF (never measured), then with P7.6
+        held 0: k_blank0 after the probe wait, k_blank50 one and k_blank2
+        three time base steps after P7.6 = 0, flags]. P7.6 stays 0 during the
         wait (host ops still answer) and is back after it. USB suspend / bus
         reset in between change nothing."""
         KB.set_cable(0)
@@ -1591,7 +1592,7 @@ class TestK530RfbTlog(unittest.TestCase):
         def below(lvl):   # 4.65 V+ with P7.6 = 1, 2.85 V with P7.6 = 0
             return lvl >= (15 if KB.get_sfr(P7) & P7_6 else 3)
 
-        self.assertEqual(len(run_steps(KB, 2 * TICK_STEPS, below)), 48)   # k_now, k_lit, k_blank0
+        self.assertEqual(len(run_steps(KB, 2 * TICK_STEPS, below)), 32)   # k_now, k_blank0
         self.assertEqual(KB.get_sfr(P7) & P7_6, 0, "P7.6 not held 0 during the wait")
         self.assertEqual(KB.rfb_exec(0x8E, 0x00)[0], ST_OK)               # PING during the wait
         self.assertEqual(KB.get_sfr(P7) & P7_6, 0)
@@ -1602,51 +1603,79 @@ class TestK530RfbTlog(unittest.TestCase):
         _irq(KB, usbif1=USBRSTIF)
         KB.cmd("pc 0x%x" % KB._a("kb_update_switches"))
         KB.set_cable(1)
-        self.assertEqual(len(run_steps(KB, 2 * TICK_STEPS - 3, below)), 48)   # cable 1: mirror P7.6 = 0
+        self.assertEqual(len(run_steps(KB, 2 * TICK_STEPS - 3, below)), 32)   # cable 1: mirror P7.6 = 0
         self.assertEqual(len(run_steps(KB, 3, below)), 32)
         h = tlog_header(self.tl(0x94, TL_READ)[2])
         self.assertEqual((h["running"], h["total"], h["ticks"], h["blank_ms"]), (1, 2, 4, 30))
         self.assertEqual(tlog_records(self.tl(0x95, TL_RECORDS, 0, 0)[2]),
-                         (0, [(15, 3, 3, 3, 3, R_P76), (3, 3, 3, 3, 3, R_CABLE)]))
+                         (0, [(15, 0xFF, 3, 3, 3, R_P76), (3, 0xFF, 3, 3, 3, R_CABLE)]))
         self.assertEqual(tlog_records(self.tl(0x96, TL_RECORDS, 2, 0)[2]), (2, []))
         st, _, d = self.tl(0x97, TL_STOP)
         self.assertEqual(tlog_header(d)["running"], 0)
         self.assertEqual(run_steps(KB, 3 * TICK_STEPS, below), [])
 
     def test_tlog_probe_blanks_leds_and_restores(self):
-        """LED drain on: from k_blank0 to k_blank2 the LEDs are dark (no sink
-        raised) while the LED tick runs; after the record they light again.
-        STOP during the wait releases P7.6 and the LEDs and drops the record."""
+        """LED drain on, battery: the LEDs go dark before P7.6 drops (at the
+        first P7.6 = 0 write no sink is high and the PWMs are parked), stay
+        dark (LED tick running) through k_blank0..k_blank2, and light again
+        only BOOST_SETTLE_MS after P7.6 is back to 1. STOP during the wait
+        releases P7.6 and the LEDs (again after the settle time) and drops
+        the record."""
         KB.set_cable(0)
+        KB.run_main_loops(2)
+        run_steps(KB, SETTLE_STEPS + 1)                                   # boot settle time over
         KB.rfb_exec(0x80, OP_LEDS, 1, 255)
+        self.assertIsNotNone(first_lit(KB, 2), "LEDs not lit on a settled boost")
+        KB.run_main_loops(1)
         self.assertEqual(self.tl(0x81, TL_PROBECFG, 20, 0, 10, 0)[0], ST_OK)
         self.assertEqual(self.tl(0x82, TL_START, 0xFF, 0xFF, 5, 0)[0], ST_OK)
-        sweep = KB._a("rfb_lpd_sweep")
+        force = KB._a("rfb_p76_force_low")
         KB.rfb_submit(0x83, OP_TLOG, TL_SAMPLE)
-        out = KB.batch(["delete", "break 0x%x 3" % sweep, "commands delete", "run"])[-1]
-        self.assertEqual(KB.stopped_at(out), sweep)                       # k_blank0 sweep
-        KB.run_main_loops(1)
-        run_steps(KB, 1)
+        out = KB.batch(["delete", "break 0x%x" % force, "commands delete", "run"])[-1]
+        self.assertEqual(KB.stopped_at(out), force)                       # about to drop P7.6
         r = leds.Regs("\n".join(KB.batch(leds.SNAPSHOT.split(";"))))
-        self.assertEqual(r.sinks_high(), set(), "an LED is lit during the blank wait")
+        self.assertEqual((r.sinks_high(), r.pwm_outputs_on()), (set(), []), "lit when P7.6 drops")
+        self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6)
+        sweep = KB._a("rfb_lpd_sweep")
+        out = KB.batch(["delete", "break 0x%x" % sweep, "commands delete", "run"])[-1]
+        self.assertEqual(KB.stopped_at(out), sweep)                       # k_blank0 sweep
+        self.assertEqual(KB.get_sfr(P7) & P7_6, 0)
+        KB.run_main_loops(1)
+        self.assertIsNone(first_lit(KB, 1), "an LED is lit during the blank wait")
         self.assertNotEqual(KB.get_sfr(IEN0) & ET2_BIT, 0, "LED tick stopped")
         self.assertEqual(KB.get_sfr(P7) & P7_6, 0)
-        run_steps(KB, 2)                                                  # k_blank2, then back
+        run_steps(KB, 1)                                                  # k_blank2, then P7.6 back
         self.assertEqual(tlog_header(self.tl(0x84, TL_READ)[2])["total"], 1)
         self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6)
-        self.assertTrue(all(len(x.sinks_high()) == 1 for x in leds.snapshots_after(KB, "led_enable_sink", 3)))
+        assert_lit_after_settle(self, time_now(KB))
         KB.run_main_loops(1)
         rec = tlog_records(self.tl(0x85, TL_RECORDS, 0, 0)[2])[1][0]
+        self.assertEqual(rec[1], 0xFF, "k_lit measured")
         self.assertEqual(rec[5] & (R_LEDS | R_P76), R_LEDS | R_P76)
         # STOP in the middle of a sequence
         KB.rfb_exec(0x86, OP_TLOG, TL_SAMPLE)
         self.assertEqual(KB.get_sfr(P7) & P7_6, 0)
+        self.assertIsNone(first_lit(KB, 1))
         h = tlog_header(self.tl(0x87, TL_STOP)[2])
         self.assertEqual(h["total"], 1)
         self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6)
-        self.assertTrue(all(len(x.sinks_high()) == 1 for x in leds.snapshots_after(KB, "led_enable_sink", 3)))
+        assert_lit_after_settle(self, time_now(KB))
         KB.run_main_loops(1)
         KB.rfb_exec(0x88, OP_LEDS, 0, 0)
+
+    def test_tlog_probe_with_cable_unblanks_at_once(self):
+        """Cable power: VUSB is USB 5 V, no settle wait after the probe."""
+        KB.set_cable(1)
+        KB.rfb_exec(0x80, OP_LEDS, 1, 255)
+        self.assertEqual(self.tl(0x81, TL_PROBECFG, 10, 0, 0, 0)[0], ST_OK)
+        self.assertEqual(self.tl(0x82, TL_START, 0xFF, 0xFF, 5, 0)[0], ST_OK)
+        KB.rfb_exec(0x83, OP_TLOG, TL_SAMPLE)
+        self.assertIsNone(first_lit(KB, 1))
+        run_steps(KB, 1)
+        self.assertEqual(tlog_header(self.tl(0x84, TL_READ)[2])["total"], 1)
+        self.assertIsNotNone(first_lit(KB, 1), "not lit at once with cable power")
+        KB.run_main_loops(1)
+        KB.rfb_exec(0x85, OP_LEDS, 0, 0)
 
     def test_tlog_ring_wraps(self):
         """SAMPLE beyond the ring: RECORDS from 0 starts at the oldest held."""
@@ -1749,3 +1778,172 @@ class TestK530RfbTimeBase(unittest.TestCase):
                 if leds_on:
                     self.assertNotEqual(KB.get_sfr(IEN0) & ET2_BIT, 0, "LED tick not running")
                 KB.rfb_exec(0xB3, OP_LEDS, 0, 0)
+
+
+# --- LED power gate (boost first) ---------------------------------------------
+LEDS_H = PROTO_H.parent / "rfb_leds.h"
+BOOST_SETTLE_MS = int(re.search(r"#define BOOST_SETTLE_MS\s+(\d+)", LEDS_H.read_text()).group(1))
+SETTLE_STEPS = -(-BOOST_SETTLE_MS // 10)   # whole 10 ms steps the firmware waits at least
+ST_POWER = 4
+
+
+def first_lit(kb, max_steps):
+    """Run until an LED sink is raised (led_enable_sink: a lit subframe) or
+    `max_steps` time base interrupts pass. Returns (time base, P7.6 latch,
+    cable bit) at the first lit subframe, or None. Then runs on to the next
+    main loop pass (kb_update_switches entry), so a later rfb_exec runs its op."""
+    isr, sink = kb._a("rfb_time_interrupt_handler"), kb._a("led_enable_sink")
+    out = kb.batch(["delete", "break 0x%x" % sink, "break 0x%x %d" % (isr, max_steps), "run"])[-1]
+    pc = kb.stopped_at(out)
+    kb.cmd("delete")
+    hit = None
+    if pc == sink:
+        p7 = kb.get_sfr(P7)
+        hit = time_now(kb), 1 if p7 & P7_6 else 0, 1 if p7 & 0x20 else 0
+    else:
+        assert pc == isr, "stopped at %r" % (pc,)
+    kb.run_main_loops(1)
+    return hit
+
+
+def assert_lit_after_settle(tc, t_rise):
+    """P7.6 went 1 (battery) at about time base t_rise: the LEDs stay dark for
+    at least BOOST_SETTLE_MS (whole 10 ms steps), then light with P7.6 = 1
+    (the frame buffer may still be rendering after an ON in the dark)."""
+    hit = first_lit(KB, SETTLE_STEPS + 15)
+    tc.assertIsNotNone(hit, "LEDs never lit again after the settle time")
+    t, p76, cable = hit
+    tc.assertEqual(p76, 1, "lit with P7.6 = 0")
+    tc.assertGreaterEqual((t - t_rise) & 0xFFFF, SETTLE_STEPS, f"lit {(t - t_rise) & 0xFFFF} steps after P7.6 = 1")
+
+
+class TestK530RfbBoostGate(unittest.TestCase):
+    """Safety rule: on battery (P7.5 = 0) an LED sink is raised only while
+    P7.6 = 1 and has been 1 for at least BOOST_SETTLE_MS (rfb_leds.h)."""
+
+    def setUp(self):
+        KB.matrix.clear()
+        KB.boot()
+
+    def tearDown(self):
+        KB.cmd("delete")
+        KB.set_cable(True)
+        KB.run_main_loops(1)
+        KB.rfb_exec(0xEF, OP_LEDS, 0, 0)
+        KB.rfb_exec(0xEE, OP_P76, P76_MIRROR)
+
+    def test_settle_constant(self):
+        self.assertGreaterEqual(BOOST_SETTLE_MS, 50)
+
+    def test_boot_on_battery_p76_high_before_any_led(self):
+        """Boot on battery: P7.6 is 1 from user_init on; LEDS ON at once
+        lights nothing before BOOST_SETTLE_MS of the time base."""
+        KB.set_cable(0)
+        KB.boot()
+        self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6)
+        KB.run_main_loops(1)
+        t0 = time_now(KB)
+        self.assertLessEqual(t0, 1)
+        self.assertEqual(KB.rfb_exec(0xE0, OP_LEDS, 1, 255)[0], ST_OK)
+        assert_lit_after_settle(self, 0)
+
+    def test_leds_on_refused_with_p76_low_on_battery(self):
+        KB.set_cable(0)
+        self.assertEqual(KB.rfb_exec(0xE1, OP_P76, P76_LOW)[0], ST_OK)
+        self.assertEqual(KB.rfb_exec(0xE2, OP_LEDS, 1, 255), (ST_POWER, 0, []))
+        self.assertEqual(KB.get_sfr(IEN0) & ET2_BIT, 0, "LED tick started")
+        self.assertIsNone(first_lit(KB, 3))
+        KB.set_cable(1)                                                   # with cable power: allowed
+        KB.run_main_loops(1)
+        self.assertEqual(KB.rfb_exec(0xE3, OP_LEDS, 1, 255)[0], ST_OK)
+        self.assertIsNotNone(first_lit(KB, 1))
+
+    def test_cable_pulled_while_p76_low_blanks_until_high_and_settled(self):
+        """Cable 1, P76 LOW, LEDs lit; cable pulled: dark at the next main
+        loop pass and for as long as P7.6 stays 0; P76 HIGH: lit only after
+        the settle time."""
+        KB.set_cable(1)
+        KB.rfb_exec(0xE4, OP_P76, P76_LOW)
+        KB.rfb_exec(0xE5, OP_LEDS, 1, 255)
+        self.assertIsNotNone(first_lit(KB, 1))
+        KB.set_cable(0)
+        KB.run_main_loops(2)
+        r = leds.Regs("\n".join(KB.batch(leds.SNAPSHOT.split(";"))))
+        self.assertEqual((r.sinks_high(), r.pwm_outputs_on()), (set(), []))
+        self.assertIsNone(first_lit(KB, 2 * SETTLE_STEPS + 5), "lit on battery with P7.6 = 0")
+        KB.rfb_exec(0xE6, OP_P76, P76_HIGH)
+        assert_lit_after_settle(self, time_now(KB))
+
+    def test_isr_guard_blanks_before_the_main_loop(self):
+        """Cable pulled while P7.6 is 0 (mirror on cable) and the main loop has
+        not seen it yet (as during a long op): the 10 ms time base ISR alone
+        makes the gate DOWN and the effect FX_OFF; no sink is raised before
+        the main loop's next P7.6 write."""
+        KB.set_cable(1)
+        KB.rfb_exec(0xE7, OP_LEDS, 1, 255)
+        self.assertIsNotNone(first_lit(KB, 1))
+        isr, loop, sink = (KB._a(n) for n in ("rfb_time_interrupt_handler", "kb_update_switches", "led_enable_sink"))
+        out = KB.batch(["delete", "break 0x%x" % isr, "run"])[-1]
+        self.assertEqual(KB.stopped_at(out), isr)
+        KB.set_cable(0)
+        self.assertEqual(KB.get_sfr(P7) & P7_6, 0)
+        pwr = _map_addr(KB, r"_rfb_leds_pwr\s")
+        self.assertEqual(KB.get_iram(pwr, 1)[0], 3)                        # CABLE until now
+        out = KB.batch(["delete", "break 0x%x" % loop, "break 0x%x" % sink, "run"])[-1]
+        self.assertEqual(KB.stopped_at(out), loop, "a sink was raised on battery with P7.6 = 0")
+        KB.cmd("delete")
+        self.assertEqual(KB.get_iram(pwr, 1)[0], 0, "ISR guard did not set DOWN")
+        self.assertEqual(KB.get_sfr(P7) & P7_6, 0)                         # the main loop has not run yet
+        KB.run_main_loops(1)
+        self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6)
+        assert_lit_after_settle(self, time_now(KB))
+
+    def test_cable_unplug_in_mirror_blanks_for_settle(self):
+        """Mirror: unplug makes P7.6 go 0 -> 1 at the next main loop pass;
+        the LEDs go dark at that pass and light BOOST_SETTLE_MS later."""
+        KB.set_cable(1)
+        KB.rfb_exec(0xE9, OP_LEDS, 1, 255)
+        self.assertIsNotNone(first_lit(KB, 1))
+        KB.run_main_loops(1)
+        self.assertEqual(KB.get_sfr(P7) & P7_6, 0)
+        KB.set_cable(0)
+        KB.run_main_loops(2)
+        t = time_now(KB)
+        self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6)
+        r = leds.Regs("\n".join(KB.batch(leds.SNAPSHOT.split(";"))))
+        self.assertEqual(r.sinks_high(), set())
+        assert_lit_after_settle(self, t)
+
+    def test_p76_pulse_blanks_low_phase_and_settle(self):
+        """Battery, settled, LEDs lit; a 1-tick pulse: dark at once, dark for
+        the low phase, lit BOOST_SETTLE_MS after P7.6 is 1 again."""
+        KB.set_cable(0)
+        KB.run_main_loops(1)
+        run_steps(KB, SETTLE_STEPS + 1)
+        KB.rfb_exec(0xEA, OP_LEDS, 1, 255)
+        self.assertIsNotNone(first_lit(KB, 1))
+        st, _, d = KB.rfb_exec(0xEB, OP_P76, P76_PULSE, 1, 0, 1)
+        self.assertEqual((st, d[1]), (ST_OK, 0))
+        t0 = time_now(KB)
+        r = leds.Regs("\n".join(KB.batch(leds.SNAPSHOT.split(";"))))
+        self.assertEqual((r.sinks_high(), r.pwm_outputs_on()), (set(), []))
+        self.assertIsNone(first_lit(KB, TICK_STEPS - 1), "lit during the low phase")
+        run_ticks(KB, 1)
+        self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6)
+        assert_lit_after_settle(self, time_now(KB))
+        hit = first_lit(KB, 1)
+        self.assertGreaterEqual((hit[0] - t0) & 0xFFFF, TICK_STEPS + SETTLE_STEPS - 1)
+
+    def test_p76_low_while_lit_on_battery_then_high(self):
+        KB.set_cable(0)
+        KB.run_main_loops(1)
+        run_steps(KB, SETTLE_STEPS + 1)
+        KB.rfb_exec(0xEC, OP_LEDS, 1, 255)
+        self.assertIsNotNone(first_lit(KB, 1))
+        KB.run_main_loops(1)
+        self.assertEqual(KB.rfb_exec(0xED, OP_P76, P76_LOW)[0], ST_OK)
+        r = leds.Regs("\n".join(KB.batch(leds.SNAPSHOT.split(";"))))
+        self.assertEqual((r.sinks_high(), r.pwm_outputs_on()), (set(), []))
+        self.assertIsNone(first_lit(KB, 2 * SETTLE_STEPS), "lit with P7.6 = 0 on battery")
+        KB.rfb_exec(0xEE, OP_P76, P76_MIRROR)
+        assert_lit_after_settle(self, time_now(KB))

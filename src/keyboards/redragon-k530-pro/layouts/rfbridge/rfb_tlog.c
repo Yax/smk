@@ -195,11 +195,13 @@ static void finish_record(void)
     }
 }
 
-// Ends a probe sequence: LEDs back, P7.6 back to its mode.
+// Ends a probe sequence: P7.6 back to its mode, then the LEDs back. The
+// power gate (rfb_leds.c) keeps them dark on battery until P7.6 has been 1
+// for BOOST_SETTLE_MS.
 static void probe_release(void)
 {
-    rfb_leds_blank(false);
     rfb_p76_force_low(false);
+    rfb_leds_blank(false);
     tl.busy = false;
 }
 
@@ -209,19 +211,17 @@ static void begin_record(void)
     if (rfb_p76_level()) {
         tl.fl |= RFB_TLOG_R_P76;
     }
-    cur[0] = sweep_k();
-    cur[1] = cur[2] = cur[3] = cur[4] = 0xFF;
+    cur[0] = sweep_k(); // k_now: boost and LEDs as they are
+    cur[1] = cur[2] = cur[3] = cur[4] = 0xFF; // k_lit: never measured (LEDs never lit with the boost off)
     if (!tl.probe_ms) {
         finish_record();
         return;
     }
-    rfb_p76_force_low(true); // boost off until probe_release()
+    rfb_leds_blank(true);    // dark first (sink and PWMs off at once) ...
+    rfb_p76_force_low(true); // ... then boost off until probe_release()
+    tl.wait_t0 = rfb_time_now();
     wait_ms(tl.probe_ms);
-    cur[1] = sweep_k(); // k_lit
-    rfb_leds_blank(true);
-    wait_ms(2); // the lit subframe ends (subframes are <= 0.5 ms)
-    cur[2] = sweep_k(); // k_blank0
-    tl.wait_t0  = rfb_time_now();
+    cur[2]      = sweep_k(); // k_blank0
     tl.mid_done = false;
     tl.busy     = true; // k_blank50 and k_blank2 later, from rfb_tlog_poll()
 }

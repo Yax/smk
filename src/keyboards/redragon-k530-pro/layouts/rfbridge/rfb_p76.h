@@ -10,6 +10,9 @@
 // Main loop hook (kb_update_switches): drives P7.6 for the current mode.
 void rfb_p76_apply(void);
 
+// The current mode (RFB_P76_*; PULSE until its schedule ends).
+uint8_t rfb_p76_mode(void);
+
 // The level last driven on P7.6 (0/1).
 uint8_t rfb_p76_level(void);
 

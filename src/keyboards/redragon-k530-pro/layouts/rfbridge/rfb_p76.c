@@ -1,4 +1,5 @@
 #include "rfb_p76.h"
+#include "rfb_leds.h"
 #include "rfbridge.h"
 #include "kbdef.h"
 
@@ -35,17 +36,31 @@ void rfb_p76_apply(void)
 {
     uint8_t lvl;
 
-    if (force_low || p76.mode == RFB_P76_LOW) {
-        lvl = 0;
-    } else if (p76.mode == RFB_P76_HIGH) {
-        lvl = 1;
-    } else if (p76.mode == RFB_P76_PULSE && p76.tick < p76.low) {
-        lvl = 0;
-    } else {
-        lvl = mirror_level();
+    // One P7 read, the gate and the pin write with interrupts off: the time
+    // base ISR guard (rfb_time.c) never sees a half-updated state. The gate
+    // goes dark before P7.6 drops.
+    __critical
+    {
+        uint8_t cable = (P7 & CABLE_DETECT_P7_5) ? 1 : 0;
+
+        if (force_low || p76.mode == RFB_P76_LOW) {
+            lvl = 0;
+        } else if (p76.mode == RFB_P76_HIGH) {
+            lvl = 1;
+        } else if (p76.mode == RFB_P76_PULSE && p76.tick < p76.low) {
+            lvl = 0;
+        } else {
+            lvl = !cable;
+        }
+        rfb_leds_power(cable, lvl);
+        LDO_CTRL  = lvl;
+        p76.level = lvl;
     }
-    LDO_CTRL  = lvl;
-    p76.level = lvl;
+}
+
+uint8_t rfb_p76_mode(void)
+{
+    return p76.mode;
 }
 
 uint8_t rfb_p76_level(void)

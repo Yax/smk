@@ -36,6 +36,7 @@
 #define RFB_ST_BUSY    1
 #define RFB_ST_BAD_OP  2
 #define RFB_ST_BAD_ARG 3
+#define RFB_ST_POWER   4 // LEDS ON refused: on battery with P76 mode LOW (boost held off)
 
 // Link lines (DRIVE p0) and pull-up lines (PULLUP p0)
 #define RFB_LINE_MOT  0
@@ -162,16 +163,17 @@
 //   usage_base, bt_link, bt_bursts u16, bt_acks u16, rec_len, blank_ms u16,
 //   mid_ms u16]
 // Record: [k_now, k_lit, k_blank0, k_blank50, k_blank2, rflags]. k_now = LPD k with
-//   P7.6 as driven (bit RFB_TLOG_R_P76). With probe_ms > 0 the record then
-//   runs a sequence, all with P7.6 held 0 (boost off): wait probe_ms
-//   (blocking, <= 200 ms), sweep = k_lit (LEDs as they are); blank the LEDs
-//   if the drain is on (the LED tick keeps running, the frame buffer is
-//   kept), wait 2 ms, sweep = k_blank0; on the time base (main loop and host
-//   ops keep running) sweep = k_blank50 mid_ms after the blank and
-//   k_blank2 blank_ms after it (10 ms steps); unblank, P7.6
-//   back to its mode. The record is stored (and sent) at the end. Without
-//   probe the four are 0xFF. STOP / START abort a sequence (unblank,
-//   P7.6 back) and drop that record.
+//   P7.6 as driven and the LEDs as they are (bit RFB_TLOG_R_P76). k_lit is
+//   always 0xFF (not measured: the LEDs are never lit with the boost off).
+//   With probe_ms > 0 the record then runs a sequence: blank the LEDs (at
+//   once; the LED tick keeps running, the frame buffer is kept), P7.6 = 0
+//   (boost off), wait probe_ms (blocking, <= 200 ms), sweep = k_blank0; on
+//   the time base (main loop and host ops keep running) sweep = k_blank50
+//   mid_ms and k_blank2 blank_ms after the P7.6 = 0 moment (10 ms steps);
+//   P7.6 back to its mode, then unblank: the LED power gate (rfb_leds.h)
+//   lights them only BOOST_SETTLE_MS after P7.6 is 1 again on battery. The
+//   record is stored (and sent) at the end. Without probe the four are 0xFF.
+//   STOP / START abort a sequence (P7.6 back, unblank) and drop that record.
 // BT telemetry (flag BT; only while cable = 0 unless ALWAYS): after each
 //   record, five cmd 0x02 key frames then the empty one (flag 1). Frame i
 //   (0..4): k1 = base + 11 + i, k2..k5 = base + nibble (high first) of
@@ -226,6 +228,9 @@
 // (ET2 = 0), parks the PWMs and clears every sink. Boot: off, no tick.
 // While on, every link burst runs with interrupts off (the tick ISR would
 // stretch bits by up to ~0.4 ms). Data: [on, brightness, ticks_running].
+// Power gate: on battery (P7.5 = 0) the LEDs are dark unless P7.6 = 1 for
+// at least BOOST_SETTLE_MS (rfb_leds.h); ON starts dark and lights when the
+// gate allows. ON on battery with P76 mode LOW: RFB_ST_POWER, no change.
 #define RFB_LEDS_OFF 0
 #define RFB_LEDS_ON  1
 #define RFB_LEDS_LEN 3

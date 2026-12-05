@@ -2,6 +2,9 @@
 #include "interrupts.h"
 #include "pwm.h"
 #include "kbdef.h"
+#include "rfb_leds.h"
+#include "settings.h"
+#include "led_effect.h"
 
 #define PWM_CLK_DIV_64 0b110
 #define PWM_IF         (1 << 5) // PWMxIF, cleared by writing 0
@@ -30,6 +33,14 @@ void rfb_time_interrupt_handler(void) __interrupt(_INT_PWM2)
 {
     PWM20CON &= (uint8_t)~PWM_IF;
     rfb_time_10ms++;
+    // LED power guard: on battery with P7.6 = 0 the LEDs go dark within
+    // 10 ms even while the main loop is busy in a long op (cable pulled while
+    // P7.6 was 0). The next subframe raises no sink; the main loop's gate
+    // (rfb_leds_power) lights them again only BOOST_SETTLE_MS after P7.6 = 1.
+    if (rfb_leds_pwr != RFB_PWR_DOWN && !rfb_leds_p76 && !(P7 & CABLE_DETECT_P7_5)) {
+        rfb_leds_pwr             = RFB_PWR_DOWN;
+        user_settings.led_effect = FX_OFF;
+    }
 }
 
 uint16_t rfb_time_now(void)
