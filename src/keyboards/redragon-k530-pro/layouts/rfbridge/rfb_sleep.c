@@ -175,10 +175,11 @@ void rfb_sleep_poll(void)
 
     if (c != seen_count) {
         seen_count = c;
-        if (k530_sleep_state.mode == USER_SLEEP_RF) {
-            k530_sleep_cfg.allow = 0; // one RF sleep per NOW_RF
+        // One RF sleep per NOW_RF. A sleep the bridge did not arm (allow
+        // written by someone else) is logged, but allow and arm stay as they are.
+        if (arm == RFB_SLEEP_ARM_RF && !now_pending && k530_sleep_state.mode == USER_SLEEP_RF) {
+            k530_sleep_cfg.allow = 0;
             arm                  = RFB_SLEEP_ARM_OFF;
-            now_pending          = false;
         }
         log_wake(now);
     }

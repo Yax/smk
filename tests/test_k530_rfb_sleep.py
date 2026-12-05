@@ -359,6 +359,21 @@ class TestRfbSleepOp(K530SleepCase):
         self.assertEqual(kb.capture_spi(), [])
         self.assertEqual(self.log(2)[3]["seq"], 2)
 
+    def test_unarmed_rf_sleep_leaves_allow_alone(self):
+        """An RF sleep the bridge did not arm (k530_sleep_cfg written directly,
+        as test_k530_sleep does) is logged, but its wake changes neither allow
+        nor arm: the next request sleeps again."""
+        kb = self.kb
+        self.rf_sleep(rf_after=0)   # allow = FORCE_RF | ALLOW_RF, written in XRAM
+        kb.int4_wake()
+        kb.wake_done()
+        kb.loops(2)
+        self.assertEqual(kb.get_xram(kb.cfg_addr())[0], 0x06, "bridge cleared allow it did not set")
+        s = self.state()
+        self.assertEqual((s["arm"], s["sleeps"], s["log_total"]), (ARM_OFF, 1, 1))
+        kb.rf_request()
+        kb.run_to(kb.halt)
+
     def test_wake_keeps_tick_off_and_time_base_on(self):
         kb = self.kb
         self.rf_now_and_wake()

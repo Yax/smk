@@ -250,6 +250,7 @@
 //     the 10 ms time base (ceil(ms / 10) steps); allow = 0 meanwhile. At the
 //     end: LEDs dark, allow = FORCE_RF | ALLOW_RF, one RF sleep (USB
 //     released, whatever the cable); after its wake allow = 0, arm OFF.
+//     (Only a NOW_RF sleep does that: any other sleep is logged, nothing more.)
 //     RFB_ST_BUSY while TLOG runs or probes.
 //   COUNT (4): allow = 0; usb_suspend_irqs = 0; stamps cleared; then a stamp
 //     per change of usb_suspend_irqs seen by the main loop.
