@@ -144,7 +144,6 @@
 // Power and indicator pins
 #define CABLE_DETECT P7_5 // input, no pull-up: 1 = USB cable power present
 #define LDO_CTRL     P7_6 // output, = !CABLE_DETECT (stock); probably a battery-only supply enable
-#define WIN_LOCK_LED P7_7 // output, active low: low while Win-lock is on
 
 #define CABLE_DETECT_P7_5 _P7_5
 // K1 mode switch, inputs with pull-up as stock. (A, B): 2.4G = (1, 1), BT1 = (1, 0),
@@ -152,7 +151,7 @@
 #define MODE_SW_A_P1_0 _P1_0
 #define MODE_SW_B_P5_6 _P5_6
 #define LDO_CTRL_P7_6     _P7_6
-#define WIN_LOCK_LED_P7_7 _P7_7
+#define UNUSED_P7_7       _P7_7 // P7.7: stock Win-lock output (no LED on the board); unused, held high
 
 // Unused stock outputs (columns 14-19 of the reference design): kept low.
 #define UNUSED_OUT_P1_MASK (uint8_t)(_P1_1 | _P1_2 | _P1_3 | _P1_4 | _P1_5)
@@ -181,7 +180,6 @@
 
 enum custom_keycodes {
     FN2_MNU = SAFE_RANGE, // held: layer _FN2; released without another key: Menu (KC_APP)
-    WIN_LCK,              // toggle Win-lock: both GUI keys send nothing, P7.7 low
 
     FX_NEXT, // cycle to the next RGB animation
     FX_PREV, // cycle to the previous RGB animation

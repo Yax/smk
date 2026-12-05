@@ -745,13 +745,12 @@ class TestRgb(unittest.TestCase):
         new = typed([KEY_Q], [FN2])
         self.assertEqual([r for r in new if keycodes(r)], [], f"Fn2+Q sends nothing, no Menu: {new}")
 
-        self.assertEqual(kb.get_sfr(P7) & 0x80, 0x80, "Win-lock LED off")
-        typed([LGUI], [FN1])
-        self.assertEqual(kb.get_sfr(P7) & 0x80, 0, "Fn1+LGui: Win-lock on, P7.7 low")
-        self.assertEqual([r for r in typed([LGUI]) if r[0] & 0x08], [], "LGui blocked by Win-lock")
-        typed([LGUI], [FN1])
-        self.assertEqual(kb.get_sfr(P7) & 0x80, 0x80, "Win-lock off again")
-        self.assertIn(0x08, [r[0] for r in typed([LGUI])], "LGui works again")
+        self.assertEqual(kb.get_sfr(P7) & 0x80, 0x80, "P7.7 held high")
+        new = typed([LGUI], [FN1])
+        self.assertIn(0x08, [r[0] for r in new], f"Fn1+LGui sends Gui: {new}")
+        self.assertEqual(new[-1], [0] * 8, f"Fn1+LGui must be released: {new}")
+        self.assertEqual(kb.get_sfr(P7) & 0x80, 0x80, "Fn1+LGui is no lock: P7.7 stays high")
+        self.assertIn(0x08, [r[0] for r in typed([LGUI])], "LGui is not blocked")
 
     def test_early_isp_still_works(self):
         result, sess = power_on([ESC], firmware=DEFAULT)

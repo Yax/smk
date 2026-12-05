@@ -16,7 +16,7 @@ The PCB follows the same reference design as the NuPhy Air60 v1: same key rows a
 
 ## SMK Supported Features
 
-- [x] Key scan with 5 ms debounce, base layer, Fn1 layer, Menu/Fn2 key, Win-lock
+- [x] Key scan with 5 ms debounce, base layer, Fn1 layer, Menu/Fn2 key
 - [x] RGB matrix (layout `default`; colours not yet checked on hardware)
 - [x] Two ways back to the stock ISP bootloader (Esc or Enter held at power-on, HID report 5)
 - [ ] Wireless (BK3632), K1 mode switch, battery, sleep
@@ -47,7 +47,7 @@ r3      LSft  Z    X    C   V   B    N   M   ,     .    /    --   --   RSft
 r4      LCtl  LGui LAlt --  --  Spc  --  --  RAlt  Fn1  --   --   Fn2  RCtl
 ```
 
-- **Fn1** (hold): Esc → `` ` ``; 1…0, -, = → F1…F12; W/A/S/D → arrows; P → PrtSc; `[` → Home; `]` → End; `;` → PgUp; `'` → PgDn; `.` → Ins; `/` → Del; LGui → Win-lock toggle (both GUI keys send nothing, P7.7 goes low).
+- **Fn1** (hold): Esc → `` ` ``; 1…0, -, = → F1…F12; W/A/S/D → arrows; P → PrtSc; `[` → Home; `]` → End; `;` → PgUp; `'` → PgDn; `.` → Ins; `/` → Del. Shift, Ctrl, Alt and Win pass through.
 - **Fn2** (Menu/Fn2): hold for the Fn2 layer. Release without pressing another key: one Menu (`KC_APP`) tap. Fn2 layer in `default`: 8/9 previous/next effect, 0 LEDs off/on, `-`/`=` brightness, `[`/`]` speed. These are `KC_NO` in `minimal`.
   - This differs from stock. Stock sends Menu on release unless an Fn2 *function* fired, so Fn2 + a key without an Fn2 function (for example Fn2 + Q) types nothing and still sends Menu on release. SMK sends Menu only if no other key was pressed during the hold.
 - On both layers a key without a mapping sends nothing. Only the modifiers pass through.
@@ -86,7 +86,7 @@ Other pins:
 | --- | --- |
 | P7.5 | Input, no pull-up: cable power present |
 | P7.6 | Output = !P7.5, as stock (probably a battery-only supply enable): high when no cable is present |
-| P7.7 | Output, active low: Win-lock indicator |
+| P7.7 | Output, held high: stock Win-lock output (no LED on the board); unused |
 | P7.4, P4.7, P0.7, P0.5 | BK3632 CS, SCK, MOSI, MOT: latch high, pull-up, never outputs |
 | P0.6, P4.2 | BK3632 MISO / ACK on the reference design (never read by stock): untouched |
 | P1.0 + P5.6 | K1 switch: untouched |
@@ -152,7 +152,7 @@ It runs each image with the modules that apply to it (`default`: boot, early ISP
 
 | Module | Covers |
 | --- | --- |
-| `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, Win-lock, report-5 ISP jump (and no jump on a wrong payload), stack headroom, P7.6 |
+| `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, Win passes through Fn1, report-5 ISP jump (and no jump on a wrong payload), stack headroom, P7.6 |
 | `test_k530_debounce.py` | key debounce: bouncing press and release give one report, a pulse under 5 ms gives none, press timing, two keys in one scan or 2 ms apart |
 | `test_k530_early_isp.py` | power-on escape: Esc and Enter enter ISP (alone or with other keys), every other key starts the app, release and late press, pins restored, clock state at the jump |
 | `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths; skips without `SMK_STOCK_BOOTLOADER`, fails if it is set and the image is missing |

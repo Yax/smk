@@ -180,29 +180,22 @@ class TestK530Fn1(K530Case):
         self.scan(press=[FN1])
         self.assertEqual(self.press((0, 3))[-1][0], 0x02)
 
-    def test_win_lock(self):
+    def test_fn1_win_passes_through(self):
         self.assertEqual(self.p7cr() & 0x80, 0x80, "P7.7 must be an output")
-        self.assertEqual(self.p7_latch() & 0x80, 0x80, "Win-lock LED off at boot")
+        self.assertEqual(self.p7_latch() & 0x80, 0x80, "P7.7 held high at boot")
 
         self.scan(press=[FN1])
-        self.scan(press=[LGUI])
-        self.assertEqual(self.p7_latch() & 0x80, 0, "Win-lock on drives P7.7 low")
-        self.scan(release=[LGUI, FN1])
+        self.assertTrue(self.press(LGUI)[-1][0] & 0x08, "Fn1 + LGui sends Gui")
+        self.assertFalse(self.release(LGUI)[-1][0] & 0x08, "LGui release clears Gui")
+        self.assertEqual(self.p7_latch() & 0x80, 0x80, "P7.7 stays high")
+        self.scan(release=[FN1])
 
         before = len(self.kb.ep1_reports())
-        reports = self.scan(press=[LGUI])
-        self.assertEqual([r for r in reports[before:] if r[0] & 0x08], [],
-                         "LGui must be blocked while Win-lock is on")
-        report = self.press(KEY_A)[-1]
-        self.assertEqual((report[0], report[2]), (0x00, 0x04))
-        self.assertEqual(self.p7_latch() & 0x80, 0)
-        self.scan(release=[LGUI, KEY_A])
-
-        self.scan(press=[FN1])
-        self.scan(press=[LGUI])
-        self.assertEqual(self.p7_latch() & 0x80, 0x80, "second toggle turns Win-lock off")
-        self.scan(release=[LGUI, FN1])
-        self.assertEqual(self.press(LGUI)[-1][0], 0x08)
+        self.press(LGUI)
+        new = self.release(LGUI)[before:]
+        self.assertEqual([bool(r[0] & 0x08) for r in new], [True, False],
+                         f"LGui alone: Gui down then up, never blocked; got {new}")
+        self.assertEqual(self.p7_latch() & 0x80, 0x80, "P7.7 stays high")
         self.assertEqual(self.p7cr() & 0x80, 0x80, "P7.7 stays an output")
 
 
@@ -301,22 +294,19 @@ class TestK530Fn1Fn2(K530Case):
         self.assertEqual(self.since(m), [], "an Fn1 release must not send a report")
         self.assertEqual(keycodes(self.release(self.KEY_1)[-1]), [0x04])
 
-    def test_win_lock_key_released_after_fn1(self):
+    def test_win_key_released_after_fn1(self):
         m = self.mark()
         self.scan(press=[FN1])
-        self.scan(press=[LGUI])         # Win-lock on
+        self.scan(press=[LGUI])
+        after_press = self.since(m)
+        self.assertEqual(len(after_press), 1, f"one report after the press; got {after_press}")
+        self.assertTrue(after_press[0][0] & 0x08, f"Gui bit set; got {after_press}")
         self.scan(release=[FN1])
-        self.scan(release=[LGUI])       # release resolves to WIN_LCK, not LGui
-        self.assertEqual(self.p7_latch() & 0x80, 0, "Win-lock on drives P7.7 low")
-        self.scan(press=[FN1])
-        self.scan(press=[LGUI])         # Win-lock off again
+        self.assertEqual(self.since(m), after_press, "an Fn1 release must not send a report")
         self.scan(release=[LGUI])
-        self.scan(release=[FN1])
-        self.assertEqual(self.p7_latch() & 0x80, 0x80, "Win-lock off releases P7.7")
-        self.assertEqual([r for r in self.since(m) if r[0] & 0x08], [],
-                         "no report may carry the Gui bit")
-        self.assertEqual(self.since(m), [],
-                         "only Fn1 and WIN_LCK events: no report at all")
+        new = self.since(m)[len(after_press):]
+        self.assertEqual(len(new), 1, f"one report after the LGui release; got {new}")
+        self.assertFalse(new[0][0] & 0x08, f"LGui released, nothing stuck; got {new}")
 
 
 class TestK530Isp(unittest.TestCase):

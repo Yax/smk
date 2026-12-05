@@ -98,12 +98,12 @@ void user_gpio_init()
 
     // P7: CR 0xC0, PCR 0x1F (stock 0xD0 / 0xCF / latch 0x50).
     // P7.6 LDO_CTRL out, latch high as stock until kb_update_switches() mirrors
-    // !CABLE_DETECT. P7.7 Win-lock LED out high = off (stock: low until its first
-    // LED phase). P7.4 CS: latch high + pull-up, input (stock: push-pull high).
-    // P7.0-P7.3 pull-up (rows; P7.0 unused). P7.5 cable detect: no pull-up, as
-    // stock. No pull-ups on the P7.6/P7.7 outputs.
-    GPIO_HIGH(7, (uint8_t)(RF_BB_SPI_CS_P7_4 | LDO_CTRL_P7_6 | WIN_LOCK_LED_P7_7));
-    GPIO_DIR_WRITE(7, (uint8_t)(LDO_CTRL_P7_6 | WIN_LOCK_LED_P7_7));
+    // !CABLE_DETECT. P7.7: stock Win-lock output (no LED on the board); unused,
+    // held high (stock: low until its first LED phase). P7.4 CS: latch high +
+    // pull-up, input (stock: push-pull high). P7.0-P7.3 pull-up (rows; P7.0
+    // unused). P7.5 cable detect: no pull-up, as stock. No pull-ups on the P7.6/P7.7 outputs.
+    GPIO_HIGH(7, (uint8_t)(RF_BB_SPI_CS_P7_4 | LDO_CTRL_P7_6 | UNUSED_P7_7));
+    GPIO_DIR_WRITE(7, (uint8_t)(LDO_CTRL_P7_6 | UNUSED_P7_7));
     GPIO_PULLUP_WRITE(7, (uint8_t)(_P7_0 | KB_R0_P7_1 | KB_R1_P7_2 | KB_R2_P7_3 | RF_BB_SPI_CS_P7_4));
 }
 
