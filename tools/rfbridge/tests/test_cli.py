@@ -525,3 +525,66 @@ def test_close_sends_nothing_after_empty_key_report():
     assert s.execute(["frame", "key-report", *empty]) == 0
     s.close()
     assert [c[0] for c in s.bridge.calls].count(Op.FRAME) == 1
+
+
+# ------------------------------------------------------------------ lpd / lpdlog / info
+
+
+def test_lpd_prints_mask_and_range():
+    rc, out, err, b = run(["lpd"])
+    assert rc == 0, err
+    assert b.calls == [(Op.LPD, ())]
+    assert "mask FF80" in out and "k=7" in out and "cable=1" in out
+    assert "VDD ≥ 3.30 V and < 3.45 V" in out
+    assert "not monotonic" not in out
+
+
+def test_lpd_flags_nonmonotonic():
+    b = FakeBridge(lambda br, op, params: (Status.OK, bytes([0x40, 0x10, 6, 0])))
+    rc, out, err, _ = run(["lpd"], bridge=b)
+    assert rc == 0, err
+    assert "not monotonic" in out
+
+
+@pytest.mark.parametrize("action,p0", [("start", 1), ("read", 0), ("stop", 2)])
+def test_lpdlog_actions(action, p0):
+    rc, out, err, b = run(["lpdlog", action])
+    assert rc == 0, err
+    assert b.calls == [(Op.LPDLOG, (p0,))]
+    assert "3 samples" in out
+    assert "cable 0: 2 samples, k=5..6" in out
+    assert "cable 1: 1 samples, k=7 (VDD ≥ 3.30 V and < 3.45 V)" in out
+    assert "last:    mask 1040 k=6 cable=0" in out
+    assert "non-monotonic masks: 1" in out
+
+
+def test_lpdlog_empty():
+    b = FakeBridge(lambda br, op, params: (Status.OK, bytes([1, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0xFF,
+                                                             0, 0, 0, 0, 0xFF, 0, 0xFF, 0, 0, 0])))
+    rc, out, err, _ = run(["lpdlog", "read"], bridge=b)
+    assert rc == 0, err
+    assert out.strip() == "running, 0 samples (~0.0 s at ~100 ms each)"
+
+
+def test_lpdlog_bad_action_is_usage_error():
+    with pytest.raises(SystemExit):
+        run(["lpdlog", "reset"])
+
+
+def test_info_prints_raw_and_decoded():
+    rc, out, err, b = run(["info"])
+    assert rc == 0, err
+    assert b.calls == [(Op.INFO, ())]
+    assert "code options: A4E063C00F000088" in out
+    assert "0x1006: A4 E0 63 C0 | 0x1100: 0F 00 00 88" in out
+    assert "part_number: 01 02 03 04 05" in out
+    assert "serial_number: 11 12 13 14" in out
+    assert "LVR: on, level 2.1 V" in out
+    assert "IOV0 (P5.5/P5.6): VUSB" in out
+
+
+def test_info_old_firmware_bad_op():
+    b = FakeBridge(lambda br, op, params: (Status.BAD_OP, b""))
+    rc, out, err, _ = run(["info"], bridge=b)
+    assert rc == 1
+    assert "BAD_OP" in err

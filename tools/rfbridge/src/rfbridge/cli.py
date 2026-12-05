@@ -51,10 +51,18 @@ from .protocol import (
     decode_config,
     decode_pins,
     decode_watch,
+    LPDLOG_ACTIONS,
+    LPDLOG_PERIOD_MS,
+    decode_code_options,
+    decode_info,
+    decode_lpd,
+    decode_lpdlog,
+    lpd_monotonic,
+    lpd_range_str,
 )
 
 SUBCOMMANDS = ("ping", "pins", "pullup", "drive", "config", "xfer", "frame", "recv", "watch",
-               "misotest", "listen", "run", "repl")
+               "lpd", "lpdlog", "info", "misotest", "listen", "run", "repl")
 WIRELESS_CMDS = ("listen", "run", "repl")
 DRAIN_S = 0.5  # after a key-carrying frame: read the wireless side this long before ungrab
 LISTEN_POLL_S = 0.5
@@ -208,6 +216,10 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
     p.add_argument("ms", type=int, metavar="MS")
     p.add_argument("lines", nargs="*", choices=list(WATCH_LINES), metavar="LINE",
                    help="miso, ack, mot (default: all)")
+    sub.add_parser("lpd", help="one LPD sweep: MCU supply (VUSB pin) range")
+    p = sub.add_parser("lpdlog", help="background LPD sampler (~100 ms): start, read or stop")
+    p.add_argument("action", choices=list(LPDLOG_ACTIONS))
+    sub.add_parser("info", help="read-only: code options and IDs from the flash info block")
     sub.add_parser("misotest", help="is MISO/ACK floating, driven, or driven by the BK3632?")
     p = sub.add_parser("listen", help="print the wireless side's input reports (Ctrl-C stops)")
     _add_wireless(p, "listen to")
@@ -279,6 +291,39 @@ def format_config(c: dict) -> str:
     names = {"drive_mode": {v: k for k, v in DRIVE_MODES.items()},
              "idle_mode": {v: k for k, v in IDLE_MODES.items()}}
     return "\n".join(f"{k} = {names.get(k, {}).get(v, v)}" for k, v in c.items())
+
+
+def _k_span(k_min: int, k_max: int) -> str:
+    if k_min == 0xFF:
+        return "-"
+    if k_min == k_max:
+        return f"k={k_min} ({lpd_range_str(k_min)})"
+    return f"k={k_min}..{k_max} (low: {lpd_range_str(k_min)}; high: {lpd_range_str(k_max)})"
+
+
+def format_lpdlog(s) -> str:
+    lines = [f"{'running' if s.running else 'stopped'}, {s.count} samples"
+             f" (~{s.count * LPDLOG_PERIOD_MS / 1000:.1f} s at ~{LPDLOG_PERIOD_MS} ms each)"
+             + (", saturated" if s.count == 0xFFFF else "")]
+    if s.count:
+        lines.append(f"all:     {_k_span(s.k_min, s.k_max)}")
+        lines.append(f"cable 0: {s.count_c0} samples, {_k_span(s.k_min_c0, s.k_max_c0)}")
+        lines.append(f"cable 1: {s.count_c1} samples, {_k_span(s.k_min_c1, s.k_max_c1)}")
+        lines.append(f"last:    mask {s.last_mask:04X} k={s.last_k} cable={s.last_cable}  "
+                     f"{lpd_range_str(s.last_k)}")
+        lines.append(f"non-monotonic masks: {s.nonmono}")
+    return "\n".join(lines)
+
+
+def format_info(info: dict) -> str:
+    lines = [f"code options: {info['code_options'].hex().upper()}"
+             f"  (0x1006: {_hex(info['code_options_lo'])} | 0x1100: {_hex(info['code_options_hi'])})"]
+    for name in ("part_number", "id_code", "customer_id", "operation_number", "serial_number"):
+        lines.append(f"{name}: {_hex(info[name])}")
+    lines.append("decoded (bit positions inferred, see protocol.decode_code_options):")
+    for k, v in decode_code_options(info["code_options"]).items():
+        lines.append(f"  {k}: {v}")
+    return "\n".join(lines)
 
 
 def _key_cmd_in(raw: bytes) -> int | None:
@@ -750,6 +795,19 @@ class Session:
             self.say(f"  {ev.time_str():>12}  {ev.line}")
         if not w.events:
             self.say("  (no edges)")
+
+    def cmd_lpd(self, args):
+        r = decode_lpd(self.req(Op.LPD))
+        self.say(f"mask {r.mask:04X}  k={r.k}  cable={r.cable}  {lpd_range_str(r.k)}"
+                 + ("" if lpd_monotonic(r.mask) else "  (levels disagree: not monotonic)"))
+
+    def cmd_lpdlog(self, args):
+        s = decode_lpdlog(self.req(Op.LPDLOG, LPDLOG_ACTIONS[args.action]))
+        self.say(format_lpdlog(s))
+
+    def cmd_info(self, args):
+        info = decode_info(self.req(Op.INFO))
+        self.say(format_info(info))
 
     def cmd_misotest(self, args):
         from . import misotest

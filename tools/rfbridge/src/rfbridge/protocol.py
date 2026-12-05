@@ -30,6 +30,13 @@ WATCH_MS_MAX = 2000
 WATCH_K_MAX = 6
 WATCH_SATURATED = 0xFFFF  # edge counts and time stamps stop here
 
+LPD_LEVELS = 16
+LPD_LEN = 4
+LPDLOG_LEN = 19
+LPDLOG_PERIOD_MS = 100  # nominal; the firmware paces it with its main loop
+LPDLOG_ACTIONS = {"read": 0, "start": 1, "stop": 2}
+INFO_LEN = 28
+
 FRAME_MAGIC = 0xAA
 FRAME_N_MAX = 29  # FRAME op: n = 1 + len(payload), 1..29
 
@@ -46,6 +53,9 @@ class Op(IntEnum):
     WATCH = 0x08
     CONFIG = 0x09
     RXREAD = 0x0A
+    LPD = 0x0B
+    LPDLOG = 0x0C
+    INFO = 0x0D
 
 
 class Status(IntEnum):
@@ -237,3 +247,125 @@ def decode_watch(data: bytes, mask: int = WATCH_ALL) -> WatchResult:
         edges_saturated={name: v >= WATCH_SATURATED for name, v in edges.items()},
         events=events,
     )
+
+
+# ------------------------------------------------------------------ LPD
+
+
+def lpd_level_v(n: int) -> float:
+    """LPD level n (0..15): 2.40 V + 0.15 V x n (SH68F90 LPDSEL)."""
+    return round(2.40 + 0.15 * n, 2)
+
+
+def lpd_k(mask: int) -> int:
+    """Index of the lowest set bit of a sweep mask, 16 if none."""
+    return next((n for n in range(LPD_LEVELS) if mask >> n & 1), LPD_LEVELS)
+
+
+def lpd_monotonic(mask: int) -> bool:
+    k = lpd_k(mask)
+    return mask == ((0xFFFF << k) & 0xFFFF)
+
+
+def lpd_range_str(k: int) -> str:
+    """'VDD ≥ x V and < y V' for k (number of levels VDD is above)."""
+    if k == 0:
+        return f"VDD < {lpd_level_v(0):.2f} V"
+    if k >= LPD_LEVELS:
+        return f"VDD ≥ {lpd_level_v(LPD_LEVELS - 1):.2f} V"
+    return f"VDD ≥ {lpd_level_v(k - 1):.2f} V and < {lpd_level_v(k):.2f} V"
+
+
+@dataclass(frozen=True)
+class LpdResult:
+    mask: int
+    k: int
+    cable: int
+
+
+def decode_lpd(data: bytes) -> LpdResult:
+    _need(data, LPD_LEN, "LPD")
+    return LpdResult(mask=data[0] | data[1] << 8, k=data[2], cable=data[3])
+
+
+@dataclass(frozen=True)
+class LpdLog:
+    running: int
+    count: int
+    k_min: int  # 0xFF while there is no sample
+    k_max: int
+    last_mask: int
+    last_k: int  # 0xFF before the first sample
+    last_cable: int  # 0xFF before the first sample
+    count_c0: int
+    count_c1: int
+    k_min_c0: int
+    k_max_c0: int
+    k_min_c1: int
+    k_max_c1: int
+    nonmono: int
+
+
+def decode_lpdlog(data: bytes) -> LpdLog:
+    _need(data, LPDLOG_LEN, "LPDLOG")
+
+    def u16(i: int) -> int:
+        return data[i] | (data[i + 1] << 8)
+
+    return LpdLog(
+        running=data[0], count=u16(1), k_min=data[3], k_max=data[4], last_mask=u16(5),
+        last_k=data[7], last_cable=data[8], count_c0=u16(9), count_c1=u16(11),
+        k_min_c0=data[13], k_max_c0=data[14], k_min_c1=data[15], k_max_c1=data[16],
+        nonmono=u16(17),
+    )
+
+
+# ------------------------------------------------------------------ INFO
+
+# (name, info block address, length), in INFO data order (smk sh68f90/diag_info.c).
+INFO_FIELDS = (
+    ("code_options_lo", 0x1006, 4),
+    ("code_options_hi", 0x1100, 4),
+    ("part_number", 0x1209, 5),
+    ("id_code", 0x127B, 5),
+    ("customer_id", 0x1000, 4),
+    ("operation_number", 0x1004, 2),
+    ("serial_number", 0x103C, 4),
+)
+
+LVR_LEVELS = {0: "4.1 V", 1: "3.7 V", 2: "2.8 V", 3: "2.1 V"}  # datasheet 8.11 OP_LVRLEVEL
+
+
+def decode_info(data: bytes) -> dict[str, bytes]:
+    _need(data, INFO_LEN, "INFO")
+    out, off = {}, 0
+    for name, _, ln in INFO_FIELDS:
+        out[name] = bytes(data[off : off + ln])
+        off += ln
+    out["code_options"] = out["code_options_lo"] + out["code_options_hi"]
+    return out
+
+
+def decode_code_options(opt: bytes) -> dict[str, str]:
+    """Decode the 8 code option bytes.
+
+    The datasheet (8.11) gives the values, not the bit positions. The
+    positions here are inferred from the E-YOOSO Z11 decode in smk
+    docs/keyboards/nuphy-air60.md (``A4E063C00F000088``, fields listed MSB
+    first per byte): byte 1 = LVREN b7, LVRLEVEL b6-5, SCM b4, OSC2SEL b3,
+    IOV1 b2, IOV0 b1; byte 2 = OSC b3-0; byte 3 = WDT b3-0 (least sure).
+    Treat them as a guess; the raw bytes are the record."""
+    if len(opt) != 8:
+        raise ValueError(f"code options are 8 bytes, got {len(opt)}")
+    b1, b2, b3 = opt[1], opt[2], opt[3]
+    lvren = b1 >> 7 & 1
+    osc = b2 & 0x0F
+    wdt = b3 & 0x0F
+    return {
+        "LVR": ("on" if lvren else "off") + f", level {LVR_LEVELS[b1 >> 5 & 3]}",
+        "OSC2SEL": "24 MHz RC" if b1 >> 3 & 1 else "12 MHz RC",
+        "IOV1 (P7.1-P7.4)": "VDDR 3.3 V" if b1 >> 2 & 1 else "VUSB",
+        "IOV0 (P5.5/P5.6)": "VDDR 3.3 V" if b1 >> 1 & 1 else "VUSB",
+        "OSC": f"{osc:04b} " + ("(128 kHz RC + 24 MHz RC)" if osc == 0b0011 else "(24 MHz RC)"),
+        "WDT": f"{wdt:04b} " + ("(off)" if wdt == 0b0101 else "(on)"),
+    }

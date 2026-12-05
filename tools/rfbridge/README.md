@@ -50,6 +50,9 @@ One example each.
 | `frame` | `rfbridge frame status-query` | send one frame `AA n cmd payload chk`, once, no retry; prints whether ACK toggled |
 | `recv` | `rfbridge recv 4 --query status-query` | read N bytes (1..32), clocking out 0xFF; `--query` sends a frame first, then waits `query_read_us` |
 | `watch` | `rfbridge watch 2000 miso ack mot` | count edges on MISO, ACK and MOT for MS ms (1..2000); default: all three |
+| `lpd` | `rfbridge lpd` | one sweep of the MCU low-voltage detector (LPD, 16 levels 2.40–4.65 V in 0.15 V steps): mask (bit n = VDD below level n), k, cable (P7.5), and "VDD ≥ x V and < y V" |
+| `lpdlog` | `rfbridge lpdlog start` | background LPD sampler: `start` (resets the stats and runs), `read`, `stop` (keeps the stats); prints the stats every time |
+| `info` | `rfbridge info` | read-only: the 8 code option bytes and the chip IDs from the flash info block, raw, plus a best-effort decode |
 | `misotest` | `rfbridge misotest` | is MISO / ACK floating, driven, or driven by the BK3632? |
 | `listen` | `rfbridge listen --bt` | print the wireless side's input reports with time stamps (Ctrl-C stops). Also `--dongle` or `--hidraw PATH` |
 | `run` | `rfbridge run --bt test.txt` | run a script (see "Scripts") |
@@ -60,6 +63,18 @@ One example each.
 Interrupts-off time (`xfer --critical`, and the read bytes of every `recv`): one bit takes about 5.5 µs at `sck_pad` 0, plus about 1 µs per `sck_pad` step. 32 bytes take about 1.4 ms at `sck_pad` 0, and up to about 65 ms at `sck_pad` 255. USB control transfers are NAKed meanwhile and the host retries; the keyboard's own keys are not scanned.
 
 `watch` blocks the firmware's main loop for its whole MS (up to 2 s): no key scan, no USB key reports. Do not type on the bridge keyboard during a `watch`: a key that was down when it started can stay down on this host, and the host's autorepeat then repeats it.
+
+### lpd and lpdlog
+
+The LPD watches the MCU's supply pin (VUSB, 2.0–5.5 V). A sweep selects each of the 16 levels, waits 100 µs, and reads the flag; it takes about 1.7 ms. `k` is the number of the lowest level VDD is below (16 = above 4.65 V); the estimate is "VDD ≥ level k−1 and < level k". A mask that is not `0xFFFF << k` means the levels disagreed (noise or a supply change during the sweep); it is printed and counted as "non-monotonic". The LPD is off (LPDCON = 0) between sweeps and its interrupt is never on.
+
+`lpdlog start` runs a sweep about every 100 ms in the firmware's main loop. It needs no host: it keeps going while the USB 5 V is cut, as long as the battery keeps the MCU up, and across re-enumeration (no MCU reset). The period is paced by the main loop (98 passes of a 1 ms wait), not a timer: estimated ~100 ms, ±50 %; a long op such as `watch` stretches it. The stats count samples, not time. Stats: sample count; min and max k; the same split by the cable-detect level P7.5 at the sample (0 = no USB 5 V); the last mask, k and cable level; the non-monotonic count. Counts stop at 65535 (~1.8 h). While the sampler runs, each main loop pass waits 1 ms, so ops answer about 1 ms later.
+
+Battery test: `rfbridge lpdlog start`, cut the USB 5 V for ~60 s, restore it, wait for the bridge to enumerate, then `rfbridge lpdlog read` (the `cable 0` line holds the battery-only samples) and `rfbridge lpdlog stop`.
+
+### info
+
+Reads the flash info block with FAC = 1 and MOVC reads only (smk `flash_read_into`, interrupts off, FLASHCON = 0 after); it never erases or programs. Data: code options 0x1006–0x1009 and 0x1100–0x1103, part number (0x1209, 5 bytes), ID code (0x127B, 5), customer ID (0x1000, 4), operation number (0x1004, 2), serial number (0x103C, 4). The decode of LVR, OSC2SEL, IOV0/IOV1, OSC and WDT uses bit positions inferred from the E-YOOSO Z11 example in smk `docs/keyboards/nuphy-air60.md`; the datasheet (§8.11) gives only the field values. Keep the raw bytes as the record.
 
 `frame` takes a name or a number, then the payload in hex. Names: `link-mode`, `key-report`, `maintenance`, `test-2g4`, `test-ble`, `clear-pairings`, `emi-test`, `test-bt3`, `cmd-04`, `consumer`, `usb-mode`, `host-leds`, `bt-name`, `status-query`, `wake`, `wake-nudge`. Most have a default payload; `rfbridge frame --help` lists them. Example: `frame link-mode 01 01` = pairing on BT1. `frame link-mode 00 00` = 2.4G.
 
@@ -80,7 +95,7 @@ CONFIG never moves a pin. A new `idle_mode` takes effect at the next op that rel
 
 ### Values the firmware refuses
 
-The firmware answers BAD_ARG and changes no pin for: a LOAD offset over 28, XFER length 0 or over 32, FRAME n 0 or over 29, RECV count 0 or over 32, WATCH 0 or over 2000 ms, an unknown config key or an out-of-range value, and extra flag bits (XFER flags over 0x0F, RECV flags over 0x01). An unknown op gives BAD_OP. The tool checks these before it sends, so you normally see a usage error instead.
+The firmware answers BAD_ARG and changes no pin for: a LOAD offset over 28, XFER length 0 or over 32, FRAME n 0 or over 29, RECV count 0 or over 32, WATCH 0 or over 2000 ms, an LPDLOG action over 2, an unknown config key or an out-of-range value, and extra flag bits (XFER flags over 0x0F, RECV flags over 0x01). An unknown op gives BAD_OP. The tool checks these before it sends, so you normally see a usage error instead.
 
 ### watch output
 

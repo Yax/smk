@@ -45,7 +45,14 @@ def _python_values() -> dict[str, int]:
         "RFB_WATCH_ALL": p.WATCH_ALL,
         "RFB_WATCH_MS_MAX": p.WATCH_MS_MAX,
         "RFB_WATCH_K_MAX": p.WATCH_K_MAX,
+        "RFB_LPD_LEVELS": p.LPD_LEVELS,
+        "RFB_LPD_LEN": p.LPD_LEN,
+        "RFB_LPDLOG_LEN": p.LPDLOG_LEN,
+        "RFB_LPDLOG_PERIOD_MS": p.LPDLOG_PERIOD_MS,
+        "RFB_INFO_LEN": p.INFO_LEN,
     }
+    for name, v in p.LPDLOG_ACTIONS.items():
+        values[f"RFB_LPDLOG_{name.upper()}"] = v
     for op in Op:
         values[f"RFB_OP_{op.name}"] = op.value
     for st in Status:
@@ -186,3 +193,57 @@ def test_decode_watch():
         p.decode_watch(bytes([0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0]))  # truncated
     with pytest.raises(ValueError):
         p.decode_watch(bytes([0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0]))  # bad pin
+
+
+# ------------------------------------------------------------------ LPD / INFO
+
+
+def test_lpd_levels_and_k():
+    assert p.lpd_level_v(0) == 2.40 and p.lpd_level_v(15) == 4.65
+    assert p.lpd_k(0xFF80) == 7 and p.lpd_k(0) == 16 and p.lpd_k(0xFFFF) == 0
+    assert p.lpd_k(0x1040) == 6
+    assert p.lpd_monotonic(0xFF80) and p.lpd_monotonic(0) and not p.lpd_monotonic(0x1040)
+
+
+def test_lpd_range_str():
+    assert p.lpd_range_str(7) == "VDD ≥ 3.30 V and < 3.45 V"
+    assert p.lpd_range_str(0) == "VDD < 2.40 V"
+    assert p.lpd_range_str(16) == "VDD ≥ 4.65 V"
+
+
+def test_decode_lpd():
+    r = p.decode_lpd(bytes([0x80, 0xFF, 7, 1]))
+    assert (r.mask, r.k, r.cable) == (0xFF80, 7, 1)
+    with pytest.raises(ValueError):
+        p.decode_lpd(b"\0\0\0")
+
+
+def test_decode_lpdlog():
+    d = bytes([1, 3, 0, 5, 7, 0x40, 0x10, 6, 0, 2, 0, 1, 0, 5, 6, 7, 7, 1, 0])
+    s = p.decode_lpdlog(d)
+    assert (s.running, s.count, s.k_min, s.k_max, s.last_mask, s.last_k, s.last_cable) == (
+        1, 3, 5, 7, 0x1040, 6, 0)
+    assert (s.count_c0, s.count_c1, s.k_min_c0, s.k_max_c0, s.k_min_c1, s.k_max_c1, s.nonmono) == (
+        2, 1, 5, 6, 7, 7, 1)
+    with pytest.raises(ValueError):
+        p.decode_lpdlog(d[:18])
+
+
+def test_decode_info_layout():
+    data = bytes(range(28))
+    info = p.decode_info(data)
+    assert info["code_options"] == bytes(range(8))
+    assert info["part_number"] == bytes(range(8, 13))
+    assert info["id_code"] == bytes(range(13, 18))
+    assert info["serial_number"] == bytes(range(24, 28))
+    assert sum(ln for _, _, ln in p.INFO_FIELDS) == p.INFO_LEN
+
+
+def test_decode_code_options_z11_example():
+    # smk docs/keyboards/nuphy-air60.md: LVR on at 2.1 V, IOV0 = IOV1 = VUSB,
+    # OSC 0011, WDT on.
+    o = p.decode_code_options(bytes.fromhex("A4E063C00F000088"))
+    assert o["LVR"] == "on, level 2.1 V"
+    assert o["IOV0 (P5.5/P5.6)"] == "VUSB" and o["IOV1 (P7.1-P7.4)"] == "VUSB"
+    assert o["OSC"].startswith("0011") and o["WDT"] == "0000 (on)"
+    assert o["OSC2SEL"] == "12 MHz RC"

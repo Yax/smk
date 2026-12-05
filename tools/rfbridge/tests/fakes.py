@@ -113,6 +113,15 @@ class FakeBridge:
             return Status.OK, bytes([0x03, 2, 0, 0xFF, 0xFF, 0, 0, 1, 0, 0x0C, 0x00])
         if op == Op.CONFIG:
             return Status.OK, bytes([0, 0, 3, 0, 100, 0, 200, 0, 0])
+        if op == Op.LPD:
+            return Status.OK, bytes([0x80, 0xFF, 7, 1])
+        if op == Op.LPDLOG:
+            if params[0] > 2:
+                return Status.BAD_ARG, b""
+            return Status.OK, bytes([1 if params[0] != 2 else 0, 3, 0, 5, 7, 0x40, 0x10, 6, 0,
+                                     2, 0, 1, 0, 5, 6, 7, 7, 1, 0])
+        if op == Op.INFO:
+            return Status.OK, bytes.fromhex("A4E063C00F000088") + bytes(range(1, 21))
         return Status.BAD_OP, b""
 
 
