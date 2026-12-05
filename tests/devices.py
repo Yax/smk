@@ -444,12 +444,21 @@ class Air60Sim(UcsimSession):
         """Fire a GET_DESCRIPTOR(device) control transfer so the USB ISR (the
         deepest interrupt handler) runs nested over the main loop -- used to push
         the stack to its deepest reachable point. Leaves the EP0 IN packets in
-        the SIE log."""
+        the SIE log.
+
+        Two stops: first the USB vector (the ISR was accepted), then
+        kb_update_switches (main-loop code, so the ISR has returned). A single
+        stop at kb_update_switches can come first when the CPU is parked in
+        another ISR that returns right onto that address: uCsim stops there
+        before it takes the pending USB interrupt."""
         setup = [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x40, 0x00]  # GET_DESCRIPTOR device
         self.cmd("set mem xram 0x1100 " + " ".join("0x%02x" % b for b in setup))
         self.set_sfr(0x92, 0x10)                       # USBIF1.SETUPIF
+        self.brk(0x3b)                                 # USB vector
+        self.run()
+        self.cmd("delete")
         self.brk(self._a("kb_update_switches"))
-        self.run()                                     # ISR fires during this run
+        self.run()                                     # the ISR runs to completion
         self.cmd("delete")
 
     # Top of the SH68F90's 256-byte internal RAM (stack base is per-build, see
