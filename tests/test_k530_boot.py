@@ -307,12 +307,16 @@ class TestK530Fn1Fn2(K530Case):
         self.scan(press=[LGUI])         # Win-lock on
         self.scan(release=[FN1])
         self.scan(release=[LGUI])       # release resolves to WIN_LCK, not LGui
+        self.assertEqual(self.p7_latch() & 0x80, 0, "Win-lock on drives P7.7 low")
         self.scan(press=[FN1])
         self.scan(press=[LGUI])         # Win-lock off again
         self.scan(release=[LGUI])
         self.scan(release=[FN1])
+        self.assertEqual(self.p7_latch() & 0x80, 0x80, "Win-lock off releases P7.7")
         self.assertEqual([r for r in self.since(m) if r[0] & 0x08], [],
                          "no report may carry the Gui bit")
+        self.assertEqual(self.since(m), [],
+                         "only Fn1 and WIN_LCK events: no report at all")
 
 
 class TestK530Isp(unittest.TestCase):
