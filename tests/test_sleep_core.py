@@ -148,6 +148,37 @@ class SleepSim(Air60Sim):
         self.wake(EXF1, 0xFF)
         self.run_to(self.sym_("user_sleep_wake"))
 
+    def rom(self, start, n):
+        out = self.cmd("dump rom 0x%x 0x%x" % (start, start + n - 1))
+        code = []
+        for line in out.splitlines():
+            m = re.match(r"\s*0x[0-9a-fA-F]+\s+((?:[0-9a-fA-F]{2} )+)", line)
+            if m:
+                code += [int(x, 16) for x in m.group(1).split()]
+        return code[:n]
+
+    def int4_reti(self):
+        """Address of the RETI (0x32) that ends int4_interrupt_handler."""
+        start = self.sym_("int4_interrupt_handler")
+        code = self.rom(start, 64)
+        if 0x32 not in code:
+            raise AssertionError("no RETI in int4_interrupt_handler: %s" % code)
+        return start + code.index(0x32)
+
+    def key_during_entry(self, held=False):
+        """Stopped at clock_tree_stop (INT4 already armed by the board): a key
+        edge arrives. held=True: the row stays low, so a level trigger
+        requests INT4 again after every RETI (a never-true condition on the
+        RETI re-raises EXF1). Runs to user_sleep_wake or the halt and returns
+        (stop address, simulated ticks)."""
+        self.set_sfr(EXF1, 0xFF)
+        before = ["break 0x%x 1 if \"(sfr[0x%x]=0xff)*0\"" % (self.int4_reti(), EXF1)] if held else []
+        out = self.batch(["delete"] + before + ["break 0x%x" % self.halt,
+                                                "break 0x%x" % self.sym_("user_sleep_wake"), "run"])[-1]
+        self.cmd("delete")
+        ticks = [int(t) for t in re.findall(r"Simulated (\d+) ticks", out)]
+        return self.stopped_at(out), (ticks[-1] if ticks else None)
+
     def clear_wkup(self):
         self.bit_sfr(USBCON, WKUP, False)
 
@@ -269,6 +300,21 @@ class TestUsbSleep(SleepCase):
         kb.cmd("delete")
         self.assertEqual(kb.stopped_at(out), a, "sleep_task entered again: usb_suspended still set")
 
+    def test_key_during_entry_skips_halt(self):
+        """A key edge after the board armed INT4 but before PD is the wake:
+        the halt is skipped (it would wait for the next edge) and the wake
+        path runs with the key as its cause."""
+        kb = self.kb
+        kb.control(SET_FEATURE_REMOTE_WAKEUP)
+        kb.usb_irq(SUSPIF)
+        kb.run_to(kb.static("power", "clock_tree_stop"))
+        kb.clear_wkup()
+        pc, _ = kb.key_during_entry()
+        self.assertEqual(pc, kb.sym_("user_sleep_wake"), "core halted after a key seen during entry")
+        self.assertEqual(kb.get_xram(kb.static("power", "last_wake"))[0] & POWER_WAKE_INT4, POWER_WAKE_INT4)
+        self.assertTrue(kb.get_sfr(USBCON) & WKUP, "key wake with remote wakeup allowed drives WKUP")
+        self.assertFalse(kb.get_sfr(IEN0) & EX4)
+
     def test_tick_not_resumed_if_it_was_off(self):
         kb = self.kb
         kb.bit_sfr(IEN0, ET2, False)
@@ -291,6 +337,31 @@ class TestRfSleep(SleepCase):
         kb.cmd("set mem xram 0x%x 0x01" % kb.static("power", "usb_sleep_hfon"))
         kb.rf_sleep_to_halt()
         self.assertFalse(kb.get_sfr(CLKCON) & HFON, "release sleep always clears HFON")
+
+    def _rf_entry_to_clock_tree_stop(self):
+        kb = self.kb
+        kb.cmd("set mem xram 0x%x 0x00" % kb.static("sleep", "activity_seen"))
+        kb.cmd("set mem xram 0x%x 0x01" % kb.static("sleep", "sleep_requested"))
+        kb.run_to(kb.static("power", "clock_tree_stop"))
+
+    def test_key_during_entry_skips_halt_rf(self):
+        """Release sleep has IEN1 = 0: a lost key wake there would never wake."""
+        kb = self.kb
+        self._rf_entry_to_clock_tree_stop()
+        pc, _ = kb.key_during_entry()
+        self.assertEqual(pc, kb.sym_("user_sleep_wake"), "core halted after a key seen during entry")
+        self.assertEqual(kb.get_xram(kb.static("power", "last_wake"))[0], POWER_WAKE_INT4)
+
+    def test_held_key_at_entry_does_not_starve(self):
+        """Level trigger with the key held: INT4 re-enters after every RETI.
+        The 8051 runs one main instruction after each RETI, so entry still
+        reaches the wake path, and the INT4 storm ends at EX4 = 0."""
+        kb = self.kb
+        self._rf_entry_to_clock_tree_stop()
+        pc, ticks = kb.key_during_entry(held=True)
+        self.assertEqual(pc, kb.sym_("user_sleep_wake"), "held key: wake path not reached")
+        self.assertFalse(kb.get_sfr(IEN0) & EX4)
+        print("\n  held key: clock_tree_stop -> user_sleep_wake in %s ticks" % ticks)
 
     def test_usb_pins_low_option(self):
         kb = self.kb

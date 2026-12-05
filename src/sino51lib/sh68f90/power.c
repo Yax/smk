@@ -132,10 +132,17 @@ void power_enter_powerdown(powerdown_mode_t mode)
     wake_sources_arm(mode);
 
     watchdog_kick();
-    int4_woke       = 0;
+    // int4_woke is not cleared here: the board armed INT4 before this call, and a key seen since
+    // then is the wake. usb_resume() clears it after every sleep, so it is 0 at the arm.
     usb_wake_events = 0;
 
-    halt_until_wake();
+    // A key seen during entry is the wake: halting would wait for the next edge. INT4 stays enabled
+    // until after the halt, so a key that comes between this check and PD still wakes the core.
+    if (!int4_woke) {
+        halt_until_wake();
+    }
+    // one-shot from here: with a level trigger a held key would re-enter the ISR without end
+    EX4 = 0;
     clock_wake_restart();
     last_wake = (int4_woke ? POWER_WAKE_INT4 : 0) | usb_wake_events;
     usb_resume(mode);
@@ -145,8 +152,7 @@ void power_enter_powerdown(powerdown_mode_t mode)
 
 void int4_interrupt_handler(void) __interrupt(_INT_INT4)
 {
-    // one-shot: with a level trigger a held key would re-enter at once
-    EX4 = 0;
+    // EX4 stays set: clearing it here could leave the core in PD with no key wake (see power_enter_powerdown).
     extint_wake_clear();
     int4_woke = 1;
 }
