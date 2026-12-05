@@ -42,7 +42,7 @@ keyboards += {
             # a USB feature-report channel drives the BK3632 link lines on host request only.
             'rfbridge' : {
                 'dir' : kb_dir / 'layouts/rfbridge',
-                'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c', 'layouts/rfbridge/rfb_lpd.c', 'layouts/rfbridge/rfb_p76.c', 'layouts/rfbridge/rfb_tlog.c', 'layouts/rfbridge/rfb_leds.c', 'layouts/rfbridge/rfb_time.c', 'layouts/default/indicators.c'),
+                'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c', 'layouts/rfbridge/rfb_lpd.c', 'layouts/rfbridge/rfb_p76.c', 'layouts/rfbridge/rfb_tlog.c', 'layouts/rfbridge/rfb_leds.c', 'layouts/rfbridge/rfb_time.c', 'layouts/rfbridge/rfb_sleep.c', 'layouts/default/indicators.c'),
                 # The BK3632 driver without RF_ENABLED (no boot traffic) for the sleep
                 # hooks' wake frames; both sleeps built in, off until the host sets
                 # k530_sleep_cfg.allow (k530_sleep.h).

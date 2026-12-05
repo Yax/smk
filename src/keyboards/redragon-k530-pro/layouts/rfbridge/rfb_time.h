@@ -17,3 +17,7 @@ void rfb_time_init(void);
 
 // rfb_time_10ms, read consistently (both bytes of the same value).
 uint16_t rfb_time_now(void);
+
+// 32-bit time base: rfb_time_10ms plus a high word the ISR increments when
+// rfb_time_10ms wraps (about 497 days of awake time).
+uint32_t rfb_time_now32(void);

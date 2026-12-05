@@ -328,7 +328,7 @@ class TestK530RfbChannel(unittest.TestCase):
     def test_ping(self):
         status, n, data = KB.rfb_exec(5, OP_PING)
         self.assertEqual((status, n), (ST_OK, 5))
-        self.assertEqual(data, [1, 32, 0x72, 0x66, 0x62])
+        self.assertEqual(data, [2, 32, 0x72, 0x66, 0x62])
         resp = KB.rfb_response()
         self.assertEqual(resp[0], REPORT_ID_RFB_RESP)
         self.assertEqual(resp[1], 5, "seq not echoed")
@@ -374,7 +374,7 @@ class TestK530RfbChannel(unittest.TestCase):
             got = [b for pkt in Sim.in_packets(out) for b in pkt]
             self.assertEqual(len(got), 33, out)
             self.assertEqual(got, kb.rfb_response())
-            self.assertEqual(got[:6], [REPORT_ID_RFB_RESP, 0x42, ST_OK, OP_PING, 5, 1])
+            self.assertEqual(got[:6], [REPORT_ID_RFB_RESP, 0x42, ST_OK, OP_PING, 5, 2])
         finally:
             kb.close()
 

@@ -8,7 +8,7 @@
 //           [seq, status, op, n, data[28]]; n = valid data bytes, the rest is 0.
 // After reset: seq 0, status OK, op 0xFF, n 0.
 
-#define RFB_PROTO_VERSION 1
+#define RFB_PROTO_VERSION 2
 
 #define RFB_REQ_LEN  7
 #define RFB_RESP_LEN 32
@@ -31,6 +31,7 @@
 #define RFB_OP_P76    0x0E
 #define RFB_OP_TLOG   0x0F
 #define RFB_OP_LEDS   0x10
+#define RFB_OP_SLEEP  0x11
 
 #define RFB_ST_OK      0
 #define RFB_ST_BUSY    1
@@ -237,3 +238,76 @@
 // Compile-time ceiling: the highest brightness the default layout allows
 // (LED_BRIGHTNESS_DEFAULT = 255, proven on the board). Lower it here only.
 #define RFB_LEDS_BRIGHTNESS_MAX 255
+
+// SLEEP: the K530 sleep hooks (user_sleep.c, k530_sleep.h) under host
+// control. Boot: allow = 0 (never sleeps), arm OFF, empty log.
+// p0 action:
+//   READ (0): state only.
+//   DISARM (1): allow = 0 (boot state); cancels a pending NOW_RF and COUNT.
+//   ARM_USB (2): allow = ALLOW_USB until DISARM (a USB sleep on each bus
+//     suspend while configured, cable in).
+//   NOW_RF (3): p1..p2 delay ms (u16 LE, 0..RFB_SLEEP_DELAY_MAX), counted on
+//     the 10 ms time base (ceil(ms / 10) steps); allow = 0 meanwhile. At the
+//     end: LEDs dark, allow = FORCE_RF | ALLOW_RF, one RF sleep (USB
+//     released, whatever the cable); after its wake allow = 0, arm OFF.
+//     RFB_ST_BUSY while TLOG runs or probes.
+//   COUNT (4): allow = 0; usb_suspend_irqs = 0; stamps cleared; then a stamp
+//     per change of usb_suspend_irqs seen by the main loop.
+//   CONFIG (5): p1 key (RFB_SLEEP_CFG_*, 0xFF = read only), p2 value.
+//   LOG (6): p1 index (0 = oldest held).
+//   CLEAR (7): empties the log (held = 0); total and seq run on.
+// Every argument is checked before anything changes (RFB_ST_BAD_ARG).
+#define RFB_SLEEP_READ      0
+#define RFB_SLEEP_DISARM    1
+#define RFB_SLEEP_ARM_USB   2
+#define RFB_SLEEP_NOW_RF    3
+#define RFB_SLEEP_COUNT     4
+#define RFB_SLEEP_CONFIG    5
+#define RFB_SLEEP_LOG       6
+#define RFB_SLEEP_CLEAR     7
+#define RFB_SLEEP_DELAY_MAX 5000
+// arm states (state byte 0)
+#define RFB_SLEEP_ARM_OFF   0
+#define RFB_SLEEP_ARM_USBON 1
+#define RFB_SLEEP_ARM_RF    2 // now-rf pending or asleep
+#define RFB_SLEEP_ARM_CNT   3
+// state data (READ, DISARM, ARM_USB, NOW_RF, COUNT, CLEAR):
+// [arm, allow, sleeps (k530_sleep_state.count), log_total, susp_irqs, now u32 (10 ms),
+//  k, k x t u16 (10 ms since COUNT, the first RFB_SLEEP_STAMPS changes of susp_irqs)]
+// log_total = records written since boot (wraps at 256; the next record's seq).
+// susp_irqs = usb_suspend_irqs (stops at 255). now = time base, awake time
+// since boot (it stops in sleep). Stamps are kept after DISARM, until COUNT.
+#define RFB_SLEEP_STAMPS    8
+#define RFB_SLEEP_STATE_LEN 26 // 10 + 2k, k = 8 (n = 10 + 2k for smaller k)
+// CONFIG keys; data = RFB_SLEEP_CFG_N bytes in key order (k530_sleep_cfg, BT)
+#define RFB_SLEEP_CFG_HFON      0 // 0/1
+#define RFB_SLEEP_CFG_TRIG_USB  1 // RFB_TRIG_*
+#define RFB_SLEEP_CFG_TRIG_RF   2 // RFB_TRIG_*
+#define RFB_SLEEP_CFG_P70       3 // 0/1
+#define RFB_SLEEP_CFG_RF_BEFORE 4 // 0 none, 1 cmd 0x0B
+#define RFB_SLEEP_CFG_RF_AFTER  5 // 0 none, 1 MOT low, 2 cmd 0x0B, 3 cmd 0x0C
+#define RFB_SLEEP_CFG_USB_PINS  6 // 0/1
+#define RFB_SLEEP_CFG_K1A_PU    7 // 0/1
+#define RFB_SLEEP_CFG_BT        8 // 0/1: send the wake record over BT on battery
+#define RFB_SLEEP_CFG_N         9
+#define RFB_SLEEP_CFG_READ      0xFF
+#define RFB_TRIG_LOW     0
+#define RFB_TRIG_FALLING 1
+#define RFB_TRIG_BOTH    2
+// LOG data: [total, held, index, record RFB_SLEEP_REC_LEN]; index >= held:
+// the 3-byte header only (n = 3).
+// record: [seq, mode (1 RF, 2 USB), wake (POWER_WAKE_*), pins (k530_sleep_state.pins),
+//  rows, cfg u16 LE (packed, below), t_before u32, t_after u32 (10 ms, awake time
+//  since boot), susp_irqs at the wake]
+// t_before = time base at the last bridge pass before the sleep, t_after = at
+// the first pass after the wake (the record is written there).
+// cfg bits: 0 hfon, 1-2 trig_usb, 3-4 trig_rf, 5 p70, 6 rf_before, 7-8 rf_after,
+//  9 usb_pins, 10 k1a_pu, 11 bt
+#define RFB_SLEEP_REC_LEN 16
+#define RFB_SLEEP_LOG_CAP 8 // 16 does not fit the XRAM left in this image
+#define RFB_SLEEP_LOG_LEN 19
+// BT: after a wake with P7.5 = 0 and CFG_BT = 1, the record goes out as three
+// TLOG telemetry messages (rfb_tlog_send, TLOG's BTCFG base and link), seq =
+// RFB_SLEEP_BT_SEQ + rec.seq * 4 + i, i = 0..2, carrying record bytes 6i..6i+5
+// (the last padded with 0).
+#define RFB_SLEEP_BT_SEQ 0xE000

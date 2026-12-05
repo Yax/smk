@@ -5,6 +5,7 @@
 #include "rfb_tlog.h"
 #include "rfb_leds.h"
 #include "rfb_time.h"
+#include "rfb_sleep.h"
 #include "flash.h"
 #include "report.h"
 #include "debug.h"
@@ -223,6 +224,11 @@ static uint8_t op_tlog(uint8_t *n)
     return rfb_tlog_op(&P(0), rfb_data, n);
 }
 
+static uint8_t op_sleep(uint8_t *n)
+{
+    return rfb_sleep_op(&P(0), rfb_data, n);
+}
+
 static uint8_t op_leds(uint8_t *n)
 {
     uint8_t st = rfb_leds_op(&P(0), rfb_data);
@@ -232,7 +238,7 @@ static uint8_t op_leds(uint8_t *n)
     return st;
 }
 
-// Background pacer for LPDLOG and the P76 PULSE schedule: one tick per
+// Background pacer for the SLEEP poll (every pass), LPDLOG and the P76 PULSE schedule: one tick per
 // RFB_TICK_STEPS steps of the 10 ms hardware time base (rfb_time.c), so a
 // tick is 100 ms whatever the main loop does (LED tick, link bursts). A
 // pass that comes late runs the missed ticks at once (P76 steps; at most one
@@ -248,6 +254,10 @@ void rfb_pace_reset(void)
 
 static void background_task(void)
 {
+    // First: a wake record (and its BT copy, which takes a while) before
+    // the pacers read the time.
+    rfb_sleep_poll();
+
     uint16_t now = rfb_time_now();
 
     if (rfb_tlog_active()) {
@@ -295,6 +305,7 @@ void rfbridge_task(void)
         rfb_lpd_init();
         rfb_tlog_init();
         rfb_leds_init();
+        rfb_sleep_init();
         link_ready = true;
     }
     // Background LPD sampler and P7.6 pulses (only while they run): they need
@@ -359,6 +370,9 @@ void rfbridge_task(void)
             break;
         case RFB_OP_LEDS:
             st = op_leds(&n);
+            break;
+        case RFB_OP_SLEEP:
+            st = op_sleep(&n);
             break;
         default:
             st = RFB_ST_BAD_OP;

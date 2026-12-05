@@ -12,10 +12,12 @@
 _Static_assert(FREQ_SYS == 24000000, "rfb_time: TIME_PERD assumes a 24 MHz system clock");
 
 volatile __data uint16_t rfb_time_10ms;
+static volatile __data uint16_t time_hi; // high word of rfb_time_now32()
 
 void rfb_time_init(void)
 {
     rfb_time_10ms = 0;
+    time_hi       = 0;
     // Bank 2 drives no pin: every PWM2yCON keeps PWM2ySS = 0 (user_init.c).
     PWM20CON  = PWM_CON_OFF;
     PWM21CON  = PWM_CON_OFF;
@@ -32,7 +34,9 @@ void rfb_time_init(void)
 void rfb_time_interrupt_handler(void) __interrupt(_INT_PWM2)
 {
     PWM20CON &= (uint8_t)~PWM_IF;
-    rfb_time_10ms++;
+    if (++rfb_time_10ms == 0) {
+        time_hi++;
+    }
     // LED power guard: on battery with P7.6 = 0 the LEDs go dark within
     // 10 ms even while the main loop is busy in a long op (cable pulled while
     // P7.6 was 0). The next subframe raises no sink; the main loop's gate
@@ -49,6 +53,16 @@ uint16_t rfb_time_now(void)
     __critical
     {
         t = rfb_time_10ms;
+    }
+    return t;
+}
+
+uint32_t rfb_time_now32(void)
+{
+    uint32_t t;
+    __critical
+    {
+        t = ((uint32_t)time_hi << 16) | rfb_time_10ms;
     }
     return t;
 }
