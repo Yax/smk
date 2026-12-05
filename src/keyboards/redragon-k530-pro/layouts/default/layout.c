@@ -115,10 +115,11 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
 // clang-format on
 
-// Fn2 (stock "Menu/Fn2"): the layer is active while the key is held. On release,
-// Menu is tapped only if no other key was pressed during the hold (no timing).
-// The key's own release must resolve to FN2_MNU, so its _FN2 position is
-// transparent. Pressed while Fn1 is held it is KC_NO and does nothing.
+// Fn2 (stock "Menu/Fn2"): layer _FN2 is on while the key is held. On release,
+// Menu is tapped only if no other key was pressed during the hold (no timing);
+// an Fn1 press counts as "used" too. The release finds FN2_MNU through the
+// per-key layer table (the layer of the press), whatever layers are on then.
+// Pressed while Fn1 is held it is KC_NO and does nothing.
 static bool fn2_held;
 static bool fn2_used;
 
@@ -151,17 +152,16 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
             if (key_pressed) {
                 fn2_held = true;
                 fn2_used = false;
-                set_action_layer(_FN2);
+                layer_on(_FN2);
             } else if (fn2_held) {
                 fn2_held = false;
-                set_action_layer(0);
-                clear_keys();
+                layer_off(_FN2);
                 if (!fn2_used) {
                     add_key(KC_APP);
                     send_keyboard_report();
                     del_key(KC_APP);
+                    send_keyboard_report();
                 }
-                send_keyboard_report();
             }
             return false;
 

@@ -226,6 +226,95 @@ class TestK530Fn2(K530Case):
         self.assertEqual(bad, [], "Fn2 used as a layer must not send Menu or Q")
 
 
+class TestK530Fn1Fn2(K530Case):
+    """Fn1 (MO(1)) and Fn2 (FN2_MNU) together on the core layer stack, and
+    held keys across an Fn1 release (QMK behaviour: a held key keeps its
+    keycode until its own release)."""
+
+    KEY_1 = (1, 0)
+
+    def state(self):
+        return self.kb.get_xram(self.kb._a("layer_state"))[0]
+
+    def mark(self):
+        return len(self.kb.ep1_reports())
+
+    def since(self, mark):
+        return self.kb.ep1_reports()[mark:]
+
+    def test_fn2_then_fn1_both_on(self):
+        self.scan(press=[FN2])
+        self.scan(press=[FN1])
+        m = self.mark()
+        self.scan(press=[self.KEY_1])
+        self.scan(release=[self.KEY_1])
+        self.assertEqual(self.state(), 0b110)
+        self.assertEqual([r for r in self.since(m) if keycodes(r)], [],
+                         "key 1 is KC_NO on layer 2")
+
+    def test_fn2_fn1_release_fn1_first(self):
+        self.scan(press=[FN2])
+        self.scan(press=[FN1])
+        self.scan(release=[FN1])
+        self.assertEqual(self.state(), 0b100)
+
+    def test_fn2_fn1_release_fn2_first(self):
+        m = self.mark()
+        self.scan(press=[FN2])
+        self.scan(press=[FN1])
+        self.scan(release=[FN2])
+        self.assertEqual(self.state(), 0b010)
+        self.assertEqual([r for r in self.since(m) if 0x65 in r[2:]], [],
+                         "Fn1 pressed during the hold: no Menu")
+        self.assertEqual(self.press(self.KEY_1)[-1][2], 0x3A)
+
+    def test_fn1_then_fn2_does_nothing(self):
+        m = self.mark()
+        self.scan(press=[FN1])
+        self.scan(press=[FN2])
+        self.assertEqual(self.state(), 0b010)
+        self.assertEqual(self.since(m), [])
+
+    def test_fn1_fn2_release_fn1_first(self):
+        m = self.mark()
+        self.scan(press=[FN1])
+        self.scan(press=[FN2])
+        self.scan(release=[FN1])
+        self.scan(release=[FN2])
+        self.assertEqual(self.state(), 0)
+        self.assertEqual([r for r in self.since(m) if keycodes(r)], [],
+                         "Fn2 pressed under Fn1 is KC_NO: no keycode")
+
+        m = self.mark()
+        self.scan(press=[FN2])
+        new = self.scan(release=[FN2])[m:]
+        menus = [i for i, r in enumerate(new) if 0x65 in r[2:]]
+        self.assertEqual(len(menus), 1, f"exactly one Menu report expected; got {new}")
+        self.assertEqual(new[menus[0] + 1:], [[0] * 8], f"one empty report after Menu; got {new}")
+
+    def test_held_keys_survive_fn1_release(self):
+        self.scan(press=[KEY_A])
+        self.scan(press=[FN1])
+        self.assertEqual(sorted(keycodes(self.press(self.KEY_1)[-1])), [0x04, 0x3A])
+        m = self.mark()
+        self.scan(release=[FN1])
+        self.assertEqual(self.since(m), [], "an Fn1 release must not send a report")
+        self.assertEqual(keycodes(self.release(self.KEY_1)[-1]), [0x04])
+
+    def test_win_lock_key_released_after_fn1(self):
+        m = self.mark()
+        self.scan(press=[FN1])
+        self.scan(press=[LGUI])         # Win-lock on
+        self.scan(release=[FN1])
+        self.scan(release=[LGUI])       # release resolves to WIN_LCK, not LGui
+        self.scan(press=[FN1])
+        self.scan(press=[LGUI])         # Win-lock off again
+        self.scan(release=[LGUI])
+        self.scan(release=[FN1])
+        self.assertEqual([r for r in self.since(m) if r[0] & 0x08], [],
+                         "no report may carry the Gui bit")
+
+
 class TestK530Isp(unittest.TestCase):
     def test_isp_report_jumps(self):
         out = SIM.trigger_isp_jump()
