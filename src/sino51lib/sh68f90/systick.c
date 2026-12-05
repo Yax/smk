@@ -42,6 +42,11 @@ void systick_resume(void)
     ET2 = 1;
 }
 
+bool systick_running(void)
+{
+    return ET2;
+}
+
 void systick_interrupt_handler(void) __interrupt(_INT_TIMER2)
 {
     TF2 = 0;

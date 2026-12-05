@@ -11,6 +11,7 @@
 #include "console.h"
 #include "keyboard.h"
 #include "delay.h"
+#include "power.h"
 #ifdef RFBRIDGE_ENABLE
 #    include "rfbridge.h"
 #endif
@@ -383,6 +384,9 @@ uint8_t            interface1_protocol;
 // Host-controlled remote-wakeup enable, per SET/CLEAR_FEATURE.
 static __bit usb_remote_wakeup;
 __bit        usb_suspended;
+
+volatile uint8_t usb_suspend_irqs;
+volatile uint8_t usb_wake_events;
 #ifdef ISP_ENABLE
 static __bit usb_isp_requested;
 static __bit ep0_isp_pending;
@@ -512,6 +516,11 @@ uint8_t usb_device_state_get_protocol()
     return interface0_protocol;
 }
 
+bool usb_remote_wakeup_enabled(void)
+{
+    return usb_remote_wakeup;
+}
+
 bool usb_is_configured(void)
 {
     return usb_device_state == USB_DEVICE_STATE_CONFIGURED;
@@ -523,6 +532,7 @@ void usb_irq_dispatch(void)
 
     if (if1 & (_USBRSTIF | _PUPIF)) {
         USBIF1 &= ~(_USBRSTIF | _PUPIF);
+        usb_wake_events |= ((if1 & _USBRSTIF) ? POWER_WAKE_USB_RESET : 0) | ((if1 & _PUPIF) ? POWER_WAKE_USB_PLUG : 0);
 
         USBCON |= _SWRST;
         _nop_();
@@ -548,10 +558,14 @@ void usb_irq_dispatch(void)
 
     if (if1 & _RESMIF) {
         USBIF1 &= ~_RESMIF;
+        usb_wake_events |= POWER_WAKE_USB_RESUME;
     }
 
     if (if1 & _SUSPIF) {
         USBIF1 &= ~_SUSPIF;
+        if (usb_suspend_irqs != 255) {
+            usb_suspend_irqs++;
+        }
         if (usb_device_state == USB_DEVICE_STATE_CONFIGURED) {
             usb_suspended = 1;
         }

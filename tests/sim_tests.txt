@@ -13,3 +13,4 @@
 test_source_breakpoints  300  20  no
 test_k530_leds           600  10  yes
 test_k530_minimal        600  5   yes
+test_sleep_core          300  0   yes

@@ -10,8 +10,29 @@
 #define USBIF1_BUS_EVENTS_CLEAR (uint8_t)(_SUSPIF | _SOFIF | _SETUPIF | _OW | _OVERIF)
 #define USBIE1_RESUME_ARM       (uint8_t)(_PBRSTIE | _SUSPIE | _RESMIE | _SOFIA | _SETUPIE)
 #define REGULATOR_SETTLE_US     500
+#define USB_DP_DM_PINS          (uint8_t)(_P0_0 | _P0_1)
 
 static volatile uint8_t int4_woke;
+static uint8_t          last_wake;
+static uint8_t          ien1_saved;
+// uint8_t, not bool: SDCC puts a bool in bit space, which the simulator tests cannot address.
+static uint8_t usb_sleep_hfon;
+static uint8_t release_usb_pins_low;
+
+uint8_t power_last_wake(void)
+{
+    return last_wake;
+}
+
+void power_set_usb_sleep_hfon(bool keep)
+{
+    usb_sleep_hfon = keep;
+}
+
+void power_set_release_usb_pins_low(bool low)
+{
+    release_usb_pins_low = low;
+}
 
 static void usb_park(powerdown_mode_t mode)
 {
@@ -20,14 +41,23 @@ static void usb_park(powerdown_mode_t mode)
         return;
     }
     usb_deinit();
+    if (release_usb_pins_low) {
+        // stock parks D+/D- as driven-low outputs while the transceiver is off
+        P0 &= ~USB_DP_DM_PINS;
+        P0CR |= USB_DP_DM_PINS;
+        P0PCR &= ~USB_DP_DM_PINS;
+    }
 }
 
-static void clock_tree_stop(void)
+static void clock_tree_stop(powerdown_mode_t mode)
 {
     CLKCON &= ~_FS;
     PLLCON &= ~_PLLFS;
     PLLCON &= ~_PLLON;
-    CLKCON &= ~_HFON;
+    // a released bus needs no clock; a live one may keep the RC up like stock
+    if (mode == POWERDOWN_RELEASE_USB || !usb_sleep_hfon) {
+        CLKCON &= ~_HFON;
+    }
 }
 
 static void wake_sources_arm(powerdown_mode_t mode)
@@ -70,18 +100,23 @@ static void usb_resume(powerdown_mode_t mode)
 {
     USBIF1 &= ~_SUSPIF;
     USBCON &= ~_GOSUSP;
-    if (int4_woke) {
+    // Resume signalling is only ours to drive for a key wake on a live bus whose host allowed it
+    // (SET_FEATURE(DEVICE_REMOTE_WAKEUP)); a host-resumed bus needs none.
+    if (mode == POWERDOWN_KEEP_USB_ALIVE && int4_woke && usb_remote_wakeup_enabled()) {
         USBCON |= _WKUP;
-        int4_woke = 0;
     }
+    int4_woke = 0;
 
     if (mode == POWERDOWN_KEEP_USB_ALIVE) {
-        USBIE1 = USBIE1_RESUME_ARM;
-        IEN1 |= _EUSB;
+        USBIE1        = USBIE1_RESUME_ARM;
         usb_suspended = 0;
         return;
     }
 
+    if (release_usb_pins_low) {
+        P0CR &= ~USB_DP_DM_PINS;
+        P0PCR &= ~USB_DP_DM_PINS;
+    }
     REGCON |= _REGEN;
     delay_us(REGULATOR_SETTLE_US);
     usb_init();
@@ -89,20 +124,29 @@ static void usb_resume(powerdown_mode_t mode)
 
 void power_enter_powerdown(powerdown_mode_t mode)
 {
+    // wake_sources_arm() overwrites IEN1; the board's other interrupts (e.g. a PWM time base) must come back.
+    ien1_saved = IEN1;
+
     usb_park(mode);
-    clock_tree_stop();
+    clock_tree_stop(mode);
     wake_sources_arm(mode);
 
     watchdog_kick();
-    int4_woke = 0;
+    int4_woke       = 0;
+    usb_wake_events = 0;
 
     halt_until_wake();
     clock_wake_restart();
+    last_wake = (int4_woke ? POWER_WAKE_INT4 : 0) | usb_wake_events;
     usb_resume(mode);
+
+    IEN1 = ien1_saved | _EUSB;
 }
 
 void int4_interrupt_handler(void) __interrupt(_INT_INT4)
 {
+    // one-shot: with a level trigger a held key would re-enter at once
+    EX4 = 0;
     extint_wake_clear();
     int4_woke = 1;
 }
