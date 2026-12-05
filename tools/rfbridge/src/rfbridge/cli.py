@@ -76,11 +76,22 @@ from .protocol import (
     decode_p76,
     decode_tlog_header,
     decode_tlog_records,
+    POWER_WAKE_USB_RESUME,
+    SLEEP_ACTIONS,
+    SLEEP_ARM,
+    SLEEP_CFG_KEYS,
+    SLEEP_CFG_READ,
+    SLEEP_CFG_VALUES,
+    SLEEP_DELAY_MAX,
+    SLEEP_TICK_MS,
+    decode_sleep_cfg,
+    decode_sleep_log,
+    decode_sleep_state,
 )
 
 SUBCOMMANDS = ("ping", "pins", "pullup", "drive", "config", "xfer", "frame", "recv", "watch",
-               "lpd", "lpdlog", "info", "p76", "tlog", "leds", "telemetry", "misotest", "listen",
-               "run", "repl")
+               "lpd", "lpdlog", "info", "p76", "tlog", "leds", "telemetry", "sleep", "autosuspend",
+               "usbreset", "misotest", "listen", "run", "repl")
 WIRELESS_CMDS = ("listen", "run", "repl")
 DRAIN_S = 0.5  # after a key-carrying frame: read the wireless side this long before ungrab
 LISTEN_POLL_S = 0.5
@@ -95,6 +106,13 @@ OPEN_XFER_MSG = ("warning: an xfer without --release left the link lines asserte
                  "(MOT/CS still low, the BK3632 may be waiting for more bytes). "
                  "Release them: `xfer --release …`, or `drive cs high` then `drive mot high`")
 KEY_FLAG_INDEX = 6  # key-report payload [mods, k1..k5, flag, 21 x 00]: the flag is no key
+
+# Ops not retried after a first-request timeout: they act on the BK3632 link,
+# and a late answer may mean the bytes went out already.
+NO_RETRY_OPS = frozenset({Op.XFER, Op.FRAME, Op.RECV})
+SLEEP_CYCLE_SUSPEND_S = 10.0  # cycle: wait for 'suspended' this long after the delay
+SLEEP_CYCLE_RESUME_S = 10.0
+SLEEP_CYCLE_RECORD_S = 2.0  # cycle: wait for the new wake record this long
 
 PARTIAL_FRAME_MSG = ("ends with the start of a frame (AA…); a following xfer could complete "
                      "a dangerous command; use --force")
@@ -286,6 +304,7 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
     p.add_argument("--base", type=lambda x: int(x, 0), default=TLOG_BASE_DEF, metavar="USAGE")
     p.add_argument("--csv", metavar="PATH", help="default: out dir telemetry-<date>.csv")
     p.add_argument("--seconds", type=float, metavar="S", help="stop after S seconds (default: Ctrl-C)")
+    _add_sleep(sub, line)
     sub.add_parser("misotest", help="is MISO/ACK floating, driven, or driven by the BK3632?")
     p = sub.add_parser("listen", help="print the wireless side's input reports (Ctrl-C stops)")
     _add_wireless(p, "listen to")
@@ -294,6 +313,41 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
     _add_wireless(p, "expect reads")
     p = sub.add_parser("repl", help="interactive prompt over the same commands")
     _add_wireless(p, "hold open and grab")
+
+
+def _add_sleep(sub, line: bool) -> None:
+    pc = LineParser if line else argparse.ArgumentParser
+    p = sub.add_parser("sleep", help="K530 sleep hooks: arm, trigger, count, config, wake log")
+    ss = p.add_subparsers(dest="sleep_action", metavar="ACTION", required=True, parser_class=pc)
+    ss.add_parser("read", help="sleep state")
+    ss.add_parser("disarm", help="never sleep (boot state); cancels now-rf and count")
+    ss.add_parser("arm-usb", help="a USB sleep on each bus suspend (until disarm)")
+    q = ss.add_parser("now-rf", help="one RF sleep after MS ms (the keyboard leaves USB)")
+    q.add_argument("ms", nargs="?", type=int, default=500, metavar="MS",
+                   help=f"delay 0..{SLEEP_DELAY_MAX} ms (default 500)")
+    q = ss.add_parser("count", help="count USB suspend IRQs (no sleep)")
+    q.add_argument("--seconds", type=float, metavar="N",
+                   help="wait N s, then read and print the count, stamps and mean spacing")
+    q = ss.add_parser("config", help="read, or set KEY=VALUE then read, the sleep options")
+    q.add_argument("settings", nargs="*", metavar="KEY=VALUE",
+                   help="; ".join(f"{k}: {'|'.join(v)}" for k, v in SLEEP_CFG_VALUES.items()))
+    q = ss.add_parser("log", help="the newest wake record (+ estimated wake time)")
+    q.add_argument("--all", action="store_true", help="every record held")
+    ss.add_parser("clear", help="empty the wake log (seq numbers run on)")
+
+    p = sub.add_parser("autosuspend", help="USB runtime PM of the bridge (sysfs; needs sudo)")
+    sa = p.add_subparsers(dest="as_action", metavar="ACTION", required=True, parser_class=pc)
+    q = sa.add_parser("on", help="autosuspend_delay_ms, wakeup, then control = auto")
+    q.add_argument("--delay-ms", dest="delay_ms", type=int, default=2000, metavar="MS")
+    q.add_argument("--wakeup", choices=("enabled", "disabled"), default="enabled")
+    sa.add_parser("off", help="control = on (resumes the device)")
+    sa.add_parser("status", help="control, runtime_status, wakeup, delay, suspended time")
+    q = sa.add_parser("watch", help="log runtime_status changes and kernel usb lines")
+    q.add_argument("--seconds", type=float, required=True, metavar="N")
+    q = sa.add_parser("cycle", help="on, suspended, off, active, check the USB-resume record")
+    q.add_argument("--count", type=int, required=True, metavar="N")
+    q.add_argument("--suspended-ms", dest="suspended_ms", type=int, default=2000, metavar="MS")
+    sub.add_parser("usbreset", help="USBDEVFS_RESET on the bridge's /dev/bus/usb node (sudo)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -458,7 +512,15 @@ class Session:
         self.keys_sent = False
         self.last_key = None  # (cmd, payload) of the last key-carrying frame sent
         self._warned_xfer = b""
-        self._line_parser = build_line_parser()
+        self._fresh = False  # the bridge was just opened: no request sent yet
+        self._line_parser_obj = None
+
+    @property
+    def _line_parser(self) -> LineParser:
+        """Built on first use: one-shot CLI runs never need it."""
+        if self._line_parser_obj is None:
+            self._line_parser_obj = build_line_parser()
+        return self._line_parser_obj
 
     # -- output
     def say(self, *parts):
@@ -493,6 +555,7 @@ class Session:
                 node = device.find_bridge(nodes)
             self.open_xfer = b""
             self.bridge.open(node)
+            self._fresh = True
         return self.bridge
 
     def close_bridge(self):
@@ -504,7 +567,16 @@ class Session:
 
     def req(self, op, *params) -> bytes:
         bridge = self._need_bridge()
-        resp = bridge.transact(op, *params, timeout=timeout_for(op, *params))
+        fresh, self._fresh = self._fresh, False
+        try:
+            resp = bridge.transact(op, *params, timeout=timeout_for(op, *params))
+        except device.Timeout as e:
+            # The first request after a (re)plug can time out (seen after the
+            # USB disconnect of an RF sleep): send it once more.
+            if not fresh or Op(op) in NO_RETRY_OPS:
+                raise
+            self.warn(f"warning: first request timed out ({e}); sending it once more")
+            resp = bridge.transact(op, *params, timeout=timeout_for(op, *params))
         if resp.status != Status.OK:
             st = getattr(resp.status, "name", f"status {resp.status}")
             why = _STATUS_HELP.get(resp.status, "unexpected status")
@@ -987,6 +1059,187 @@ class Session:
 
         path = Path(args.csv) if args.csv else tm.out_dir() / f"telemetry-{time.strftime('%Y%m%d')}.csv"
         return tm.listen(self, args.name or tm.BT_NAME_DEFAULT, args.base, path, args.seconds)
+
+    # -- sleep tests
+    def _slog(self, text: str) -> None:
+        """Say ``text`` and append it to the sleep log with the host time."""
+        from . import sleeplog as sl
+
+        self.say(text)
+        try:
+            sl.log_line(text)
+        except OSError as e:
+            self.warn(f"warning: sleep log not written: {e}")
+
+    def _sleep_req(self, action: str, *params) -> bytes:
+        return self.req(Op.SLEEP, SLEEP_ACTIONS[action], *params)
+
+    def cmd_sleep(self, args):
+        from . import sleeplog as sl
+
+        a = args.sleep_action
+        if a == "now-rf":
+            if not 0 <= args.ms <= SLEEP_DELAY_MAX:
+                raise UsageError(f"sleep now-rf: MS must be 0..{SLEEP_DELAY_MAX}, got {args.ms}")
+            data = self._sleep_req("now_rf", args.ms & 0xFF, args.ms >> 8)
+            self.close_bridge()  # the keyboard leaves USB: the next command rescans
+            sl.save_trigger("now-rf", args.ms)
+            self._slog(f"sleep now-rf {args.ms}: {sl.format_state(decode_sleep_state(data))}")
+            self.warn("the keyboard drops off USB for the RF sleep and comes back after the "
+                      "wake; the next command finds it again")
+        elif a == "count":
+            st = decode_sleep_state(self._sleep_req("count"))
+            if args.seconds is None:
+                self._slog(f"sleep count: {sl.format_state(st)}")
+                return
+            if args.seconds < 0:
+                raise UsageError("sleep count: --seconds must be >= 0")
+            self._slog(f"sleep count: started, reading in {args.seconds:g} s")
+            self.sleep(args.seconds)
+            st = decode_sleep_state(self._sleep_req("read"))
+            stamps = [t * SLEEP_TICK_MS for t in st.stamps]
+            gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+            mean = f"{sum(gaps) / len(gaps):.1f} ms" if gaps else "-"
+            self._slog(f"sleep count {st.susp_irqs} in {args.seconds:g} s; stamps (ms): "
+                       f"{' '.join(map(str, stamps)) or '-'}; mean spacing {mean}")
+        elif a == "config":
+            sets = []
+            for item in args.settings:
+                key, sep, value = item.partition("=")
+                key, value = key.strip().lower(), value.strip().lower()
+                if not sep or key not in SLEEP_CFG_KEYS:
+                    raise UsageError(f"sleep config: expected KEY=VALUE with KEY in "
+                                     f"{', '.join(SLEEP_CFG_KEYS)}, got {item!r}")
+                names = SLEEP_CFG_VALUES[key]
+                if value not in names:
+                    raise UsageError(f"sleep config: {key} takes {'|'.join(names)}, got {value!r}")
+                sets.append((SLEEP_CFG_KEYS[key], names[value]))
+            data = None
+            for k, v in sets:
+                data = self._sleep_req("config", k, v)
+            if data is None:
+                data = self._sleep_req("config", SLEEP_CFG_READ, 0)
+            self._slog(f"sleep config {' '.join(args.settings)}".rstrip() + ":\n"
+                       + sl.format_cfg(decode_sleep_cfg(data)))
+        elif a == "log":
+            st = decode_sleep_state(self._sleep_req("read"))
+            host_now = time.time()
+            total, held, _, rec = decode_sleep_log(self._sleep_req("log", 0))
+            if not held:
+                self._slog(f"sleep log: no record held (total {total})")
+                return
+            lines = [f"sleep log: {held} held, total {total}"]
+            for i in range(0 if args.all else held - 1, held):
+                if i:
+                    rec = decode_sleep_log(self._sleep_req("log", i))[3]
+                if rec is None:
+                    break
+                lines.append(sl.format_record(rec))
+                if i == held - 1:
+                    lines.append(sl.estimate(rec, st, host_now, sl.load_trigger()))
+            self._slog("\n".join(lines))
+        else:
+            action = a.replace("-", "_")
+            self._slog(f"sleep {a}: {sl.format_state(decode_sleep_state(self._sleep_req(action)))}")
+
+    def _usb_dir(self) -> str:
+        from . import sleeplog as sl
+
+        path = self.hidraw or device.find_bridge(self.scan()).path
+        return sl.usb_dir(path)
+
+    def cmd_autosuspend(self, args):
+        from . import sleeplog as sl
+
+        a = args.as_action
+        udir = self._usb_dir()
+        if a == "on":
+            if not 0 <= args.delay_ms <= 600000:
+                raise UsageError("autosuspend on: --delay-ms 0..600000")
+            self.close_bridge()  # an open hidraw node may hold the device awake
+            sl.autosuspend_on(udir, args.delay_ms, args.wakeup)
+            sl.save_trigger("autosuspend", args.delay_ms)
+            self._slog(f"autosuspend on: delay {args.delay_ms} ms, wakeup {args.wakeup}, "
+                       f"control auto ({udir})")
+        elif a == "off":
+            sl.autosuspend_off(udir)
+            self._slog(f"autosuspend off: control on ({udir})")
+        elif a == "status":
+            p = sl.read_power(udir)
+            self.say(f"{udir}\n" + "\n".join(f"{k} {v}" for k, v in p.items()))
+        elif a == "watch":
+            self.close_bridge()
+            n = sl.watch(udir, args.seconds, say=self.say, clock=self.clock, sleep=self.sleep)
+            self._slog(f"autosuspend watch: {n} changes in {args.seconds:g} s")
+        else:
+            return self._cycle(udir, args.count, args.suspended_ms)
+
+    def _cycle(self, udir: str, count: int, suspended_ms: int) -> int:
+        from . import sleeplog as sl
+
+        if count < 1 or suspended_ms < 0:
+            raise UsageError("autosuspend cycle: --count >= 1, --suspended-ms >= 0")
+        delay = 2000
+        st = decode_sleep_state(self._sleep_req("read"))
+        if st.arm != SLEEP_ARM["usbon"]:
+            self.warn(f"warning: sleep arm is {st.arm_name}, not usbon: run 'sleep arm-usb' "
+                      "first, or no USB sleep (and no record) follows a suspend")
+        passes = fails = 0
+        for i in range(1, count + 1):
+            why = None
+            try:
+                total0 = decode_sleep_log(self._sleep_req("log", 0))[0]
+                self.close_bridge()
+                sl.save_trigger("autosuspend", delay)
+                sl.autosuspend_on(udir, delay, "enabled")
+                if not sl.wait_status(udir, "suspended", delay / 1000 + SLEEP_CYCLE_SUSPEND_S,
+                                      self.clock, self.sleep):
+                    why = "never suspended"
+                else:
+                    self.sleep(suspended_ms / 1000)
+                sl.autosuspend_off(udir)
+                if not sl.wait_status(udir, "active", SLEEP_CYCLE_RESUME_S, self.clock,
+                                      self.sleep):
+                    why = why or "never active again"
+                if why is None:
+                    rec, end = None, self.clock() + SLEEP_CYCLE_RECORD_S
+                    while True:
+                        total, held, _, _ = decode_sleep_log(self._sleep_req("log", 0))
+                        if total != total0 and held:
+                            rec = decode_sleep_log(self._sleep_req("log", held - 1))[3]
+                            break
+                        if self.clock() >= end:
+                            break
+                        self.sleep(0.2)
+                    if rec is None:
+                        why = "no new wake record"
+                    elif not rec.wake & POWER_WAKE_USB_RESUME:
+                        why = f"wake {rec.wake_names}, not USB_RESUME (seq {rec.seq})"
+                    else:
+                        detail = f"seq {rec.seq} wake {rec.wake_names}"
+            except (DeviceError, OSError, ValueError) as e:
+                self.close_bridge()
+                why = f"error: {e}"
+                try:
+                    sl.autosuspend_off(udir)
+                except OSError:
+                    pass
+            if why is None:
+                passes += 1
+                self._slog(f"autosuspend cycle {i}/{count}: pass ({detail})")
+            else:
+                fails += 1
+                self._slog(f"autosuspend cycle {i}/{count}: FAIL ({why})")
+        self._slog(f"autosuspend cycle: pass {passes} / fail {fails}")
+        return 1 if fails else 0
+
+    def cmd_usbreset(self, args):
+        from . import sleeplog as sl
+
+        udir = self._usb_dir()
+        self.close_bridge()
+        path = sl.usb_reset(udir)
+        self._slog(f"usbreset: USBDEVFS_RESET sent to {path}")
 
     def cmd_info(self, args):
         info = decode_info(self.req(Op.INFO))

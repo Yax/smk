@@ -721,11 +721,133 @@ def test_telemetry_listen_decodes_and_survives_gone(tmp_path):
 def test_tlog_dump_calibrate(tmp_path, monkeypatch):
     import time as _t
     monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    now = _t.time()
+    monkeypatch.setattr(_t, "time", lambda: now)  # wall clock frozen: no timing flake
     # FakeBridge header: ticks = 1000 (100 s); START was 340 s ago -> 340 ms/tick
-    (tmp_path / "tlog-state.json").write_text(json.dumps({"start_wall": _t.time() - 340,
+    (tmp_path / "tlog-state.json").write_text(json.dumps({"start_wall": now - 340,
                                                           "period_ticks": 100}))
     rc, out, err, _ = run(["tlog", "dump", "--csv", str(tmp_path / "a.csv")])
     assert rc == 0, err
     assert "firmware time base" in out and "host clock check: 340.0 ms/tick" in out
     rc, out, err, _ = run(["tlog", "dump", "--calibrate", "--csv", str(tmp_path / "b.csv")])
     assert "calibrated from tlog-state.json (340.0 ms/tick)" in out
+
+
+# ------------------------------------------------------------------ sleep
+
+
+def test_sleep_now_rf_request_bytes(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "now-rf", "300"])
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (3, 0x2C, 0x01))]
+    assert b.closes >= 1 and not b.is_open  # the USB disconnect follows: node closed
+    st = json.loads((tmp_path / "sleep-state.json").read_text())
+    assert st["trigger"] == "now-rf" and st["delay_ms"] == 300
+    assert list(tmp_path.glob("sleep-*.log"))
+
+
+def test_sleep_now_rf_default_and_range(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "now-rf"])
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (3, 0xF4, 0x01))]
+    rc, out, err, b = run(["sleep", "now-rf", "5001"])
+    assert rc == 2 and b.calls == []
+
+
+def test_sleep_config_parses_names(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "config", "trig_rf=both", "rf_after=0c"])
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (5, 2, 2)), (Op.SLEEP, (5, 5, 3))]
+    assert "trig_rf = both" in out and "rf_after = 0c" in out
+
+
+def test_sleep_config_read_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "config"])
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (5, 0xFF, 0))]
+    assert "k1a_pullup_off = 1" in out and "trig_usb = both" in out
+
+
+@pytest.mark.parametrize("arg", ["trig_rf=rising", "rf_before=0c", "hfon=2", "nokey=1", "bt"])
+def test_sleep_config_bad_value_is_usage_error(tmp_path, monkeypatch, arg):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "config", "hfon=0", arg])
+    assert rc == 2
+    assert b.calls == []  # nothing sent, not even the good setting
+
+
+def test_sleep_simple_actions(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    for action, code in (("read", 0), ("disarm", 1), ("arm-usb", 2), ("clear", 7)):
+        rc, out, err, b = run(["sleep", action])
+        assert rc == 0, err
+        assert b.calls == [(Op.SLEEP, (code,))]
+        assert "arm" in out
+
+
+def test_sleep_count_seconds(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    slept = []
+
+    def handler(bridge, op, params):
+        if params[0] == 0:  # READ: 3 suspend IRQs at 10, 25 and 55 (10 ms)
+            return Status.OK, bytes([3, 0, 0, 0, 3, 0, 1, 0, 0, 3, 10, 0, 25, 0, 55, 0])
+        return None
+
+    rc, out, err, b = run(["sleep", "count", "--seconds", "2"], bridge=FakeBridge(handler),
+                          sleep=slept.append)
+    assert rc == 0, err
+    assert [c[1][0] for c in b.calls] == [4, 0]
+    assert 2 in slept
+    assert "count 3" in out and "225.0 ms" in out
+
+
+def _rec(seq, wake=0x02, mode=2, t_after=500):
+    return bytes([seq, mode, wake, 0x0D, 0x1F, 0xA5, 0x0E, *(400).to_bytes(4, "little"),
+                  *t_after.to_bytes(4, "little"), 1])
+
+
+def test_sleep_log_newest_with_estimate(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    import time as _t
+    trig = _t.time() - 30
+    (tmp_path / "sleep-state.json").write_text(json.dumps(
+        {"trigger": "now-rf", "host_time": trig, "delay_ms": 0}))
+    b = FakeBridge()
+    b.sleep_records = [_rec(4), _rec(5, wake=0x01, mode=1, t_after=500)]
+    b.sleep_total = 6
+    b.sleep_now = 1500  # 10 s after t_after
+    rc, out, err, b = run(["sleep", "log"], bridge=b)
+    assert rc == 0, err
+    assert (Op.SLEEP, (6, 1)) in b.calls
+    assert "seq 5" in out and "seq 4" not in out
+    assert "RF" in out and "INT4" in out
+    assert "est_wake" in out and "asleep" in out
+    # est_wake = now - 10 s, trigger 30 s ago: asleep about 20 s
+    assert "asleep ≈ 20" in out or "asleep ≈ 19" in out or "asleep ≈ 21" in out
+    rc, out, err, b2 = run(["sleep", "log", "--all"], bridge=b)
+    assert "seq 4" in out and "seq 5" in out
+
+
+def test_sleep_log_empty(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "log"])
+    assert rc == 0, err
+    assert "no record" in out
+
+
+def test_first_request_after_open_retried_once_on_timeout(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    b = FakeBridge()
+    b.fail_next = [d.Timeout("first request after replug")]
+    rc, out, err, b = run(["sleep", "read"], bridge=b)
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (0,))]
+    b = FakeBridge()
+    b.fail_next = [d.Timeout("one"), d.Timeout("two")]
+    rc, out, err, b = run(["sleep", "read"], bridge=b)
+    assert rc == 1

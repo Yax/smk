@@ -41,7 +41,7 @@ One example each.
 
 | Command | Example | What it does |
 | --- | --- | --- |
-| `ping` | `rfbridge ping` | protocol version (1), txbuf size (32), magic `rfb` |
+| `ping` | `rfbridge ping` | protocol version (2), txbuf size (32), magic `rfb` |
 | `pins` | `rfbridge pins` | levels of MOT, CS, SCK, MOSI, MISO, ACK, cable (P7.5), charge (P5.5), K1a (P1.0), K1b (P5.6), the MISO/ACK pull-ups, and P0CR/P0PCR/P4CR/P4PCR/P7CR/P7PCR |
 | `pullup` | `rfbridge pullup miso on` | MISO or ACK pull-up on or off; prints the pins 50 µs later |
 | `drive` | `rfbridge drive cs low` | set MOT, CS, SCK or MOSI by hand (`high` = release in `opendrain` mode) |
@@ -56,6 +56,9 @@ One example each.
 | `tlog` | `rfbridge tlog start --period 10 --probe 50 --bt --link-once` | time series in the keyboard's RAM (480 records), optional BT telemetry; also `read`, `stop`, `sample`, `btcfg`, `dump` |
 | `leds` | `rfbridge leds on 255` | LED drain: all key LEDs static white (default layout driver, FX_SOLID), or `off` |
 | `telemetry` | `rfbridge telemetry --seconds 3600` | grab the BLE keyboard ("BT5.0 KB"), decode telemetry records to CSV; needs no USB bridge |
+| `sleep` | `rfbridge sleep arm-usb` | K530 sleep hooks: `read`, `disarm`, `arm-usb`, `now-rf [MS]`, `count [--seconds N]`, `config [KEY=VALUE ...]`, `log [--all]`, `clear` (see "Sleep tests") |
+| `autosuspend` | `rfbridge autosuspend on` | USB runtime power management of the bridge through sysfs: `on`, `off`, `status`, `watch`, `cycle` (see "Sleep tests") |
+| `usbreset` | `rfbridge usbreset` | USB reset of the bridge (`USBDEVFS_RESET` on `/dev/bus/usb/BBB/DDD`) |
 | `info` | `rfbridge info` | read-only: the 8 code option bytes and the chip IDs from the flash info block, raw, plus a best-effort decode |
 | `misotest` | `rfbridge misotest` | is MISO / ACK floating, driven, or driven by the BK3632? |
 | `listen` | `rfbridge listen --bt` | print the wireless side's input reports with time stamps (Ctrl-C stops). Also `--dongle` or `--hidraw PATH` |
@@ -147,6 +150,37 @@ A floating CMOS input keeps its charge far longer than the 50 µs that PULLUP wa
 | `driven` | MISO only: at least one valid status reply (`BB chk s0 s1`); the note says "BK3632 answers" |
 
 Only the status replies (`driven`) and `watch` edges prove that something drives a line. The readings show the level before any pull-up, the pull-up → level pairs, the levels after the pull-up went off, the status replies, and for ACK how many frames toggled it. ACK toggling is reported in the readings, not in the verdict.
+
+## Sleep tests
+
+These commands test the K530 sleep code (`user_sleep.c`) in the bridge image. At boot the image never sleeps (`disarm` state, empty log). Every `sleep` and `autosuspend` command writes its output with the host time to `sleep-<date>.log` in the output directory (`$RFBRIDGE_OUT_DIR`, else `<project>/tmp/rfb-hw`).
+
+| Command | What it does |
+| --- | --- |
+| `rfbridge sleep read` | the state: arm (`off`, `usbon`, `rf`, `cnt`), allow bits, sleeps since boot, log total, USB suspend interrupts, awake time |
+| `rfbridge sleep disarm` | never sleep (the boot state); cancels a pending `now-rf` and `count` |
+| `rfbridge sleep arm-usb` | a USB sleep on each bus suspend while the cable is in, until `disarm` |
+| `rfbridge sleep now-rf 500` | one RF sleep after 500 ms (0..5000, default 500). The keyboard leaves USB (it comes back after the wake). The tool closes the node at once; the next command finds the keyboard again. Refused (BUSY) while `tlog` runs |
+| `rfbridge sleep count --seconds 10` | count USB suspend interrupts without sleeping: starts the count, waits 10 s, prints the count, the first 8 time stamps and their mean spacing in ms. Without `--seconds`: only starts the count |
+| `rfbridge sleep config trig_rf=both rf_after=0c` | set options, then print all of them; no argument = read only |
+| `rfbridge sleep log` | the newest wake record, decoded, with `est_wake` and `asleep` (below); `--all`: every record held (at most 8) |
+| `rfbridge sleep clear` | empty the wake log; seq numbers run on |
+| `rfbridge autosuspend on --delay-ms 2000 --wakeup enabled` | writes `power/autosuspend_delay_ms`, `power/wakeup`, then `power/control = auto` (the defaults are shown) |
+| `rfbridge autosuspend off` | `power/control = on`: the kernel resumes the device |
+| `rfbridge autosuspend status` | `control`, `runtime_status`, `wakeup`, `autosuspend_delay_ms`, `runtime_suspended_time` |
+| `rfbridge autosuspend watch --seconds 60` | polls `runtime_status` every 100 ms and prints each change, plus new kernel lines with `usb` from `/dev/kmsg` |
+| `rfbridge autosuspend cycle --count 10 --suspended-ms 2000` | per cycle: `on`, wait for `suspended`, wait 2 s, `off`, wait for `active`; then the newest wake record must be new and have the wake bit `USB_RESUME`. Prints `pass X / fail Y`; exit 1 if a cycle failed. Run `sleep arm-usb` first |
+| `rfbridge usbreset` | USB reset of the bridge |
+
+`sleep config` keys: `hfon` (0/1: 24 MHz RC on in USB sleep), `trig_usb` and `trig_rf` (`low`, `falling`, `both`: wake interrupt trigger), `p70` (0/1: P7.0 also wakes), `rf_before` (`none`, `0b`: cmd 0x0B before an RF sleep), `rf_after` (`none`, `mot`, `0b`, `0c`: after an RF sleep, MOT low or a frame), `usb_pins` (0/1: D+/D− low in RF sleep), `k1a_pullup_off` (0/1: P1.0 pull-up off in sleep), `bt` (0/1: send the wake record over BT on battery). 0/1 keys also take `off`/`on`. A bad key or value is a usage error (exit 2), and nothing is sent.
+
+Wake record: seq, mode (RF or USB), wake source (`INT4` = key or P7.0, `USB_RESUME`, `USB_RESET`, `USB_PLUG`), pins after the wake (P7.5, P7.6, K1a, K1b), row levels (0 = a key on that row), the options (packed), the awake time before the sleep and after the wake, and the suspend interrupt count. The firmware time base stops in sleep, so `t_before` and `t_after` are awake time. `sleep log` reads the time base, then estimates the wake time: `est_wake = host time - (now - t_after) × 10 ms`. `sleep now-rf` and `autosuspend on` store the host time and their delay in `sleep-state.json`; `asleep ≈ est_wake - (that time + delay)`.
+
+BT copy: on battery with `bt=1`, after a wake the firmware sends the record as three telemetry messages (seq `0xE000 + rec.seq × 4 + i`, 6 record bytes each). `rfbridge telemetry` assembles them and prints and logs `sleep record seq …`. Sending them blocks the firmware main loop for about 330 ms after the wake.
+
+Root and sysfs: `autosuspend` writes under `/sys/bus/usb/devices/<dev>/power/` and `usbreset` opens `/dev/bus/usb/BBB/DDD`: both need `sudo`. `autosuspend watch` needs root to read `/dev/kmsg`; without it, it warns and shows only the status changes. The tool finds the USB device from the bridge's hidraw node (`/sys/class/hidraw/hidrawN/device`, up to the directory with `idVendor` = `258a`). `RFBRIDGE_SYSFS_ROOT` (default `/sys`) moves the sysfs root, for the tests. `autosuspend on` and `cycle` close the hidraw node first, so the tool itself does not hold the device awake.
+
+After a replug, the first request sometimes times out. The tool sends the first request after it opens the node once more on a timeout (not `xfer`, `frame` or `recv`: they may have reached the BK3632 already).
 
 ## Scripts
 

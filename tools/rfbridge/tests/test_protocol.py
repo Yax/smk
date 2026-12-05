@@ -99,7 +99,84 @@ def _python_values() -> dict[str, int]:
         values[f"RFB_DRIVE_{name.upper()}"] = v
     for name, v in p.IDLE_MODES.items():
         values[f"RFB_IDLE_{name.upper()}"] = v
+    values.update(_sleep_values())
     return values
+
+
+def _sleep_values() -> dict[str, int]:
+    values = {
+        "RFB_SLEEP_DELAY_MAX": p.SLEEP_DELAY_MAX,
+        "RFB_SLEEP_STAMPS": p.SLEEP_STAMPS,
+        "RFB_SLEEP_STATE_LEN": p.SLEEP_STATE_LEN,
+        "RFB_SLEEP_CFG_N": p.SLEEP_CFG_N,
+        "RFB_SLEEP_CFG_READ": p.SLEEP_CFG_READ,
+        "RFB_SLEEP_REC_LEN": p.SLEEP_REC_LEN,
+        "RFB_SLEEP_LOG_CAP": p.SLEEP_LOG_CAP,
+        "RFB_SLEEP_LOG_LEN": p.SLEEP_LOG_LEN,
+        "RFB_SLEEP_BT_SEQ": p.SLEEP_BT_SEQ,
+    }
+    for name, v in p.SLEEP_ACTIONS.items():
+        values[f"RFB_SLEEP_{name.upper()}"] = v
+    for name, v in p.SLEEP_ARM.items():
+        values[f"RFB_SLEEP_ARM_{name.upper()}"] = v
+    for name, v in p.SLEEP_CFG_HEADER_NAMES.items():
+        values[f"RFB_SLEEP_CFG_{name}"] = p.SLEEP_CFG_KEYS[v]
+    for name, v in p.SLEEP_TRIG.items():
+        values[f"RFB_TRIG_{name.upper()}"] = v
+    return values
+
+
+def test_sleep_constants_match_header():
+    defines = _header_defines()
+    sleep = _sleep_values()
+    assert sorted(n for n in defines if n.startswith(("RFB_SLEEP_", "RFB_TRIG_"))) == sorted(sleep)
+    for name, value in sleep.items():
+        assert defines[name] == value, name
+    assert defines["RFB_OP_SLEEP"] == Op.SLEEP == 0x11
+    assert defines["RFB_PROTO_VERSION"] == p.PROTO_VERSION == 2
+
+
+SLEEP_RECORD = bytes([7, 1, 0x01, 0x0D, 0x1E, 0xA5, 0x0E,
+                      0x10, 0x27, 0, 0, 0x34, 0x12, 0x01, 0, 9])
+
+CFG_DEFAULTS = {"hfon": 1, "trig_usb": 2, "trig_rf": 0, "p70": 1, "rf_before": 0,
+                "rf_after": 1, "usb_pins": 1, "k1a_pullup_off": 1, "bt": 1}
+
+
+def test_decode_sleep_state():
+    data = bytes([1, 0x01, 3, 5, 4, 0x78, 0x56, 0x34, 0x12, 3, 10, 0, 20, 0, 0x2C, 0x01])
+    st = p.decode_sleep_state(data)
+    assert st == p.SleepState(arm=1, allow=1, sleeps=3, log_total=5, susp_irqs=4,
+                              now=0x12345678, stamps=[10, 20, 300])
+    full = bytes([0, 0, 0, 0, 0, 1, 0, 0, 0, 8]) + bytes(16)
+    assert len(full) == p.SLEEP_STATE_LEN
+    assert p.decode_sleep_state(full).stamps == [0] * 8
+    with pytest.raises(ValueError):
+        p.decode_sleep_state(data[:9])
+    with pytest.raises(ValueError):
+        p.decode_sleep_state(data[:-1])  # k = 3 needs 6 stamp bytes
+
+
+def test_decode_sleep_record():
+    r = p.decode_sleep_record(SLEEP_RECORD)
+    assert r == p.SleepRecord(seq=7, mode=1, wake=0x01, pins=0x0D, rows=0x1E, cfg=0x0EA5,
+                              t_before=10000, t_after=0x11234, susp_irqs=9)
+    assert p.unpack_sleep_cfg(r.cfg) == CFG_DEFAULTS
+    with pytest.raises(ValueError):
+        p.decode_sleep_record(SLEEP_RECORD[:15])
+
+
+def test_pack_unpack_cfg_roundtrip():
+    assert p.pack_sleep_cfg(CFG_DEFAULTS) == 0x0EA5
+    for v in (0, 0x0001, 0x0EA5, 0x0FD5, 0x0812):
+        d = p.unpack_sleep_cfg(v)
+        assert p.pack_sleep_cfg(d) == v
+    d = dict(CFG_DEFAULTS, trig_rf=2, rf_after=3)
+    assert p.unpack_sleep_cfg(p.pack_sleep_cfg(d)) == d
+    with pytest.raises(ValueError):
+        p.pack_sleep_cfg(dict(CFG_DEFAULTS, trig_usb=3))
+    with pytest.raises(ValueError):
+        p.pack_sleep_cfg({"hfon": 1})
 
 
 def test_constants_match_firmware_header():

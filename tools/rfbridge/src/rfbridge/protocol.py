@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import IntEnum
 
-PROTO_VERSION = 1
+PROTO_VERSION = 2
 
 REQ_ID = 8  # SET_REPORT(Feature) report ID
 RESP_ID = 9  # GET_REPORT(Feature) report ID
@@ -74,6 +74,53 @@ LEDS_LEN = 3
 LEDS_BRIGHTNESS_MAX = 255
 INFO_LEN = 28
 
+# SLEEP (K530 sleep hooks under host control)
+SLEEP_ACTIONS = {"read": 0, "disarm": 1, "arm_usb": 2, "now_rf": 3, "count": 4, "config": 5,
+                 "log": 6, "clear": 7}
+SLEEP_DELAY_MAX = 5000  # ms
+SLEEP_ARM = {"off": 0, "usbon": 1, "rf": 2, "cnt": 3}
+SLEEP_STAMPS = 8
+SLEEP_STATE_LEN = 26  # 10 + 2k
+SLEEP_TICK_MS = 10  # the firmware time base
+# CONFIG keys, tool names -> key number (data order). The header names differ
+# only for k1a_pullup_off (RFB_SLEEP_CFG_K1A_PU).
+SLEEP_CFG_KEYS = {"hfon": 0, "trig_usb": 1, "trig_rf": 2, "p70": 3, "rf_before": 4,
+                  "rf_after": 5, "usb_pins": 6, "k1a_pullup_off": 7, "bt": 8}
+SLEEP_CFG_HEADER_NAMES = {"HFON": "hfon", "TRIG_USB": "trig_usb", "TRIG_RF": "trig_rf",
+                          "P70": "p70", "RF_BEFORE": "rf_before", "RF_AFTER": "rf_after",
+                          "USB_PINS": "usb_pins", "K1A_PU": "k1a_pullup_off", "BT": "bt"}
+SLEEP_CFG_N = 9
+SLEEP_CFG_READ = 0xFF
+SLEEP_TRIG = {"low": 0, "falling": 1, "both": 2}
+SLEEP_RF_BEFORE = {"none": 0, "0b": 1}
+SLEEP_RF_AFTER = {"none": 0, "mot": 1, "0b": 2, "0c": 3}
+# Allowed values (by name) of each CONFIG key; 0/1 keys take 0, 1, off, on.
+SLEEP_CFG_VALUES = {
+    "hfon": {"0": 0, "1": 1, "off": 0, "on": 1},
+    "trig_usb": SLEEP_TRIG,
+    "trig_rf": SLEEP_TRIG,
+    "p70": {"0": 0, "1": 1, "off": 0, "on": 1},
+    "rf_before": SLEEP_RF_BEFORE,
+    "rf_after": SLEEP_RF_AFTER,
+    "usb_pins": {"0": 0, "1": 1, "off": 0, "on": 1},
+    "k1a_pullup_off": {"0": 0, "1": 1, "off": 0, "on": 1},
+    "bt": {"0": 0, "1": 1, "off": 0, "on": 1},
+}
+# packed cfg (record bytes 5-6): (key, shift, width)
+SLEEP_CFG_BITS = (("hfon", 0, 1), ("trig_usb", 1, 2), ("trig_rf", 3, 2), ("p70", 5, 1),
+                  ("rf_before", 6, 1), ("rf_after", 7, 2), ("usb_pins", 9, 1),
+                  ("k1a_pullup_off", 10, 1), ("bt", 11, 1))
+SLEEP_CFG_DEFAULT = 0x0EA5
+SLEEP_REC_LEN = 16
+SLEEP_LOG_CAP = 8
+SLEEP_LOG_LEN = 19
+SLEEP_BT_SEQ = 0xE000
+SLEEP_BT_CHUNKS = 3  # telemetry messages per record (6 bytes each, 4 seq slots)
+SLEEP_MODES = {1: "RF", 2: "USB"}
+# POWER_WAKE_* (smk src/sino51lib/power.h)
+POWER_WAKE = {"INT4": 0x01, "USB_RESUME": 0x02, "USB_RESET": 0x04, "USB_PLUG": 0x08}
+POWER_WAKE_USB_RESUME = POWER_WAKE["USB_RESUME"]
+
 FRAME_MAGIC = 0xAA
 FRAME_N_MAX = 29  # FRAME op: n = 1 + len(payload), 1..29
 
@@ -96,6 +143,7 @@ class Op(IntEnum):
     P76 = 0x0E
     TLOG = 0x0F
     LEDS = 0x10
+    SLEEP = 0x11
 
 
 class Status(IntEnum):
@@ -516,15 +564,140 @@ def find_telemetry_keys(report: bytes, base: int = TLOG_BASE_DEF) -> tuple[int, 
     return None
 
 
+# ------------------------------------------------------------------ SLEEP
+
+
+@dataclass(frozen=True)
+class SleepState:
+    arm: int  # SLEEP_ARM
+    allow: int  # K530_SLEEP_ALLOW_* | FORCE_RF
+    sleeps: int  # sleeps since boot (wraps)
+    log_total: int  # records written since boot (wraps at 256; the next seq)
+    susp_irqs: int  # usb_suspend_irqs (stops at 255)
+    now: int  # time base, 10 ms units, awake time since boot
+    stamps: list[int]  # 10 ms since COUNT, per change of susp_irqs
+
+    @property
+    def arm_name(self) -> str:
+        return next((k for k, v in SLEEP_ARM.items() if v == self.arm), f"arm {self.arm}")
+
+
+def decode_sleep_state(data: bytes) -> SleepState:
+    _need(data, 10, "SLEEP state")
+    k = data[9]
+    if k > SLEEP_STAMPS:
+        raise ValueError(f"SLEEP state k = {k} > {SLEEP_STAMPS}")
+    _need(data, 10 + 2 * k, "SLEEP state")
+    return SleepState(arm=data[0], allow=data[1], sleeps=data[2], log_total=data[3],
+                      susp_irqs=data[4], now=int.from_bytes(data[5:9], "little"),
+                      stamps=[data[10 + 2 * i] | data[11 + 2 * i] << 8 for i in range(k)])
+
+
+@dataclass(frozen=True)
+class SleepRecord:
+    seq: int
+    mode: int  # 1 RF, 2 USB
+    wake: int  # POWER_WAKE_* bits
+    pins: int  # bit0 P7.5, bit1 P7.6, bit2 K1a P1.0, bit3 K1b P5.6
+    rows: int  # bit r = smk row r level (0 = a key on that row)
+    cfg: int  # packed (SLEEP_CFG_BITS)
+    t_before: int  # 10 ms, awake time since boot
+    t_after: int
+    susp_irqs: int
+
+    @property
+    def mode_name(self) -> str:
+        return SLEEP_MODES.get(self.mode, f"mode {self.mode}")
+
+    @property
+    def wake_names(self) -> str:
+        names = [n for n, b in POWER_WAKE.items() if self.wake & b]
+        rest = self.wake & ~sum(POWER_WAKE.values())
+        if rest:
+            names.append(f"{rest:#04x}")
+        return "|".join(names) or "none"
+
+
+def decode_sleep_record(data: bytes) -> SleepRecord:
+    _need(data, SLEEP_REC_LEN, "SLEEP record")
+    return SleepRecord(seq=data[0], mode=data[1], wake=data[2], pins=data[3], rows=data[4],
+                       cfg=data[5] | data[6] << 8,
+                       t_before=int.from_bytes(data[7:11], "little"),
+                       t_after=int.from_bytes(data[11:15], "little"), susp_irqs=data[15])
+
+
+def decode_sleep_log(data: bytes) -> tuple[int, int, int, SleepRecord | None]:
+    """LOG data -> (total, held, index, record or None past the held ones)."""
+    _need(data, 3, "SLEEP log")
+    rec = decode_sleep_record(data[3:]) if len(data) > 3 else None
+    return data[0], data[1], data[2], rec
+
+
+def pack_sleep_cfg(d: dict) -> int:
+    """Packed cfg of a dict with every SLEEP_CFG_KEYS name (values as numbers)."""
+    v = 0
+    for name, shift, width in SLEEP_CFG_BITS:
+        if name not in d:
+            raise ValueError(f"sleep cfg: missing {name}")
+        x = d[name]
+        if x not in SLEEP_CFG_VALUES[name].values():
+            raise ValueError(f"sleep cfg: {name} = {x!r} is not allowed")
+        v |= x << shift
+    return v
+
+
+def unpack_sleep_cfg(v: int) -> dict:
+    return {name: (v >> shift) & ((1 << width) - 1) for name, shift, width in SLEEP_CFG_BITS}
+
+
+def sleep_cfg_value_name(name: str, value: int) -> str:
+    """The value's name as the CLI takes it ('both', '0c', '1')."""
+    names = SLEEP_CFG_VALUES[name]
+    if "on" in names:
+        return str(value)
+    return next((k for k, v in names.items() if v == value), str(value))
+
+
+def decode_sleep_cfg(data: bytes) -> dict:
+    """CONFIG data (SLEEP_CFG_N bytes in key order) -> {name: value}."""
+    _need(data, SLEEP_CFG_N, "SLEEP config")
+    return {name: data[i] for name, i in SLEEP_CFG_KEYS.items()}
+
+
 class TelemetryDecoder:
     """Feeds raw reports; returns a TlogRecord (or a ValueError text) when the
-    five frames of one record are complete. A frame out of order restarts."""
+    five frames of one record are complete. A frame out of order restarts.
+
+    Messages with seq >= SLEEP_BT_SEQ are chunks (seq - SLEEP_BT_SEQ) % 4 of
+    the sleep record (seq - SLEEP_BT_SEQ) // 4: they are kept, and the
+    SleepRecord is returned when its three chunks are in."""
 
     def __init__(self, base: int = TLOG_BASE_DEF):
         self.base = base
         self._parts: list[bytes] = []
+        self._sleep: dict[int, dict[int, bytes]] = {}
 
-    def feed(self, report: bytes) -> TlogRecord | str | None:
+    def feed(self, report: bytes) -> TlogRecord | SleepRecord | str | None:
+        got = self._feed_tlog(report)
+        if not isinstance(got, TlogRecord) or got.seq < SLEEP_BT_SEQ:
+            return got
+        idx, chunk = divmod(got.seq - SLEEP_BT_SEQ, 4)
+        if chunk >= SLEEP_BT_CHUNKS:
+            return f"sleep record {idx}: chunk {chunk} out of range"
+        if idx not in self._sleep and len(self._sleep) >= 4:
+            del self._sleep[next(iter(self._sleep))]  # drop the oldest partial record
+        parts = self._sleep.setdefault(idx, {})
+        parts[chunk] = bytes(got.ks) + bytes([got.rflags])
+        if len(parts) < SLEEP_BT_CHUNKS:
+            return None
+        del self._sleep[idx]
+        data = b"".join(parts[i] for i in range(SLEEP_BT_CHUNKS))
+        rec = decode_sleep_record(data)
+        if rec.seq != idx & 0xFF:
+            return f"sleep record {idx}: its seq byte is {rec.seq}"
+        return rec
+
+    def _feed_tlog(self, report: bytes) -> TlogRecord | str | None:
         hit = find_telemetry_keys(report, self.base)
         if hit is None:
             return None

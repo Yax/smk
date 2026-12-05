@@ -142,9 +142,45 @@ class FakeBridge:
             return Status.OK, hdr
         if op == Op.LEDS:
             return Status.OK, bytes([params[0], min(params[1], 255), params[0]])
+        if op == Op.SLEEP:
+            return self.sleep_default(params)
         if op == Op.INFO:
             return Status.OK, bytes.fromhex("A4E063C00F000088") + bytes(range(1, 21))
         return Status.BAD_OP, b""
+
+    # SLEEP: a small model of the firmware (rfbridge_proto.h). Tests may set
+    # sleep_records (16-byte records, oldest first) and sleep_total.
+    sleep_cfg = bytes([1, 2, 0, 1, 0, 1, 1, 1, 1])  # packed 0x0EA5
+    sleep_arm = 0
+    sleep_records: list = []
+    sleep_total = 0
+    sleep_now = 1000  # 10 ms units
+
+    def sleep_state(self) -> bytes:
+        return bytes([self.sleep_arm, 0, len(self.sleep_records), self.sleep_total & 0xFF, 0,
+                      *self.sleep_now.to_bytes(4, "little"), 0])
+
+    def sleep_default(self, params):
+        action = params[0]
+        if action == 5:
+            if params[1] != 0xFF:
+                cfg = bytearray(self.sleep_cfg)
+                cfg[params[1]] = params[2]
+                self.sleep_cfg = bytes(cfg)
+            return Status.OK, self.sleep_cfg
+        if action == 6:
+            held, idx = len(self.sleep_records), params[1]
+            hdr = bytes([self.sleep_total & 0xFF, held, idx])
+            return Status.OK, hdr + (bytes(self.sleep_records[idx]) if idx < held else b"")
+        if action == 7:
+            self.sleep_records = []
+        if action == 2:
+            self.sleep_arm = 1
+        if action in (1, 4):
+            self.sleep_arm = 0 if action == 1 else 3
+        if action > 7:
+            return Status.BAD_ARG, b""
+        return Status.OK, self.sleep_state()
 
 
 class FakeListener:

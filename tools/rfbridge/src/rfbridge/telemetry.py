@@ -19,6 +19,7 @@ from . import device
 from .protocol import (
     K_FIELDS,
     TLOG_RFLAGS,
+    SleepRecord,
     TelemetryDecoder,
     TlogHeader,
     TlogRecord,
@@ -200,6 +201,13 @@ def listen(session, name: str | None, base: int, csv_path: Path, seconds: float 
                 got = dec.feed(data)
                 if isinstance(got, str):
                     session.warn(f"{now} telemetry: {got}")
+                elif isinstance(got, SleepRecord):
+                    from . import sleeplog
+
+                    text = "sleep record " + sleeplog.format_record(got)
+                    session.say(f"{now} {text}")
+                    raw.write(f"{now} {text}\n")
+                    sleeplog.log_line("BT " + text)
                 elif got is not None:
                     n_rec += 1
                     write_csv(csv_path, [record_row(got, host_time=now)], append=True)
