@@ -27,9 +27,6 @@ void user_sleep_wake(void) {}
 #            include "bb_spi.h"
 #            include "rf_controller.h"
 #        endif
-#        ifdef RFBRIDGE_ENABLE
-#            include "rfb_leds.h"
-#        endif
 
 // USB sleep (bus suspended, cable in) and RF sleep (released USB, battery),
 // pins parked in the stock order (redragon re/NOTES.md "Sleep: full
@@ -157,16 +154,7 @@ void user_sleep_prepare(void)
     }
 
     WIN_LOCK_LED = 1;
-#        ifdef RFBRIDGE_ENABLE
-    // The bridge's LED power gate must see the boost go off: otherwise, after a
-    // battery wake, the tick lights the LEDs at once on a boost that has just
-    // started (rfb_leds.h, BOOST_SETTLE_MS). The LEDs are dark already.
-    __critical
-    {
-        rfb_leds_power((P7 & CABLE_DETECT_P7_5) ? true : false, 0);
-    }
-#        endif
-    LDO_CTRL = 0;
+    LDO_CTRL     = 0;
 
     // BK3632 link outputs: inputs without pull-up. MISO and ACK stay inputs.
     GPIO_INPUT(0, (uint8_t)(RF_BB_SPI_MOT_P0_5 | RF_BB_SPI_MOSI_P0_7));
