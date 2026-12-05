@@ -1,5 +1,7 @@
 #include "rfbridge.h"
 #include "rfb_link.h"
+#include "rfb_lpd.h"
+#include "flash.h"
 #include "report.h"
 #include "debug.h"
 #include "delay.h"
@@ -186,14 +188,52 @@ static uint8_t op_rxread(uint8_t *n)
     return RFB_ST_OK;
 }
 
+static uint8_t op_lpd(uint8_t *n)
+{
+    rfb_lpd_read(rfb_data);
+    *n = RFB_LPD_LEN;
+    return RFB_ST_OK;
+}
+
+static uint8_t op_lpdlog(uint8_t *n)
+{
+    if (P(0) > RFB_LPDLOG_STOP) {
+        return RFB_ST_BAD_ARG;
+    }
+    rfb_lpd_log(P(0), rfb_data);
+    *n = RFB_LPDLOG_LEN;
+    return RFB_ST_OK;
+}
+
+// Info block areas of INFO, in data order (sh68f90/diag_info.c addresses).
+static const __code uint16_t info_addr[] = {0x1006, 0x1100, 0x1209, 0x127B, 0x1000, 0x1004, 0x103C};
+static const __code uint8_t  info_len[]  = {4, 4, 5, 5, 4, 2, 4};
+
+static uint8_t op_info(uint8_t *n)
+{
+    uint8_t off = 0;
+    for (uint8_t i = 0; i < sizeof(info_len); i++) {
+        // MOVC reads with FAC set, interrupts off, FLASHCON = 0 after: no
+        // SSP key, program or erase command.
+        flash_read_into(FLASH_DATA, info_addr[i], rfb_data + off, info_len[i]);
+        off += info_len[i];
+    }
+    *n = off; // RFB_INFO_LEN
+    return RFB_ST_OK;
+}
+
 void rfbridge_task(void)
 {
     static bool link_ready = false;
 
     if (!link_ready) {
         rfb_link_init(); // idle state only: nothing goes to the BK3632
+        rfb_lpd_init();
         link_ready = true;
     }
+    // Background LPD sampler (only while LPDLOG runs): needs no host, so it
+    // keeps going while USB is detached.
+    rfb_lpd_log_task();
     if (!rfb_pending) {
         return;
     }
@@ -235,6 +275,15 @@ void rfbridge_task(void)
             break;
         case RFB_OP_CONFIG:
             st = op_config(&n);
+            break;
+        case RFB_OP_LPD:
+            st = op_lpd(&n);
+            break;
+        case RFB_OP_LPDLOG:
+            st = op_lpdlog(&n);
+            break;
+        case RFB_OP_INFO:
+            st = op_info(&n);
             break;
         default:
             st = RFB_ST_BAD_OP;

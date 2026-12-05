@@ -520,6 +520,16 @@ SBIT(PSPIL, 0xB8, 6);
 /**@}*/
 
 /**
+ * \name Bits from register LPDCON
+ * @{
+ */
+#define _LPDMD (1u << 3)
+#define _LPDIF (1u << 4)
+#define _LPDF  (1u << 6)
+#define _LPDEN (1u << 7)
+/**@}*/
+
+/**
  * \name Bits from register IEN0
  * @{
  */

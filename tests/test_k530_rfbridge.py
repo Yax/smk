@@ -977,3 +977,217 @@ class TestK530RfbWatch(RfbLinkCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- LPD (low-voltage detector) ----------------------------------------------
+OP_LPD, OP_LPDLOG = 0x0B, 0x0C
+LPDLOG_READ, LPDLOG_START, LPDLOG_STOP = 0, 1, 2
+LPDCON, LPDSEL = 0xB3, 0x89
+LPDEN, LPDF = 0x80, 0x40
+ELPD_BIT = 0x20               # IEN0.5
+USBRSTIF, SUSPIF = 0x01, 0x02
+LPD_PACE_STEPS = 98           # rfb_lpd.c: main loop passes per background sweep
+
+
+def lpd_k(mask):
+    return next((n for n in range(16) if mask >> n & 1), 16)
+
+
+def lpdlog_decode(d):
+    u16 = lambda i: d[i] | d[i + 1] << 8
+    return dict(running=d[0], count=u16(1), k_min=d[3], k_max=d[4], last_mask=u16(5),
+                last_k=d[7], last_cable=d[8], count_c0=u16(9), count_c1=u16(11),
+                k_min_c0=d[13], k_max_c0=d[14], k_min_c1=d[15], k_max_c1=d[16],
+                nonmono=u16(17))
+
+
+class TestK530RfbLpd(unittest.TestCase):
+    """LPD and LPDLOG. The simulator does not model the detector: the tests
+    break on rfb_lpd_below() (the only LPDF read) and set LPDF by hand for
+    the levels VDD is "below". delay_us is patched to RET (no time passes)."""
+
+    def setUp(self):
+        KB.matrix.clear()
+        KB.boot()
+
+    def tearDown(self):
+        KB.set_cable(True)    # the default: P7.5 high
+        KB.cmd("delete")
+
+    def set_cable(self, level):
+        KB.set_cable(bool(level))
+
+    def run_forced(self, below, loops):
+        """Run `loops` main loop passes. At each rfb_lpd_below() hit, set LPDF
+        if below(level) (level = LPDSEL). Returns [(LPDSEL, LPDCON as seen)]."""
+        bel, loop = KB._a("rfb_lpd_below"), KB._a("kb_update_switches")
+        hits = []
+        out = KB.batch(["delete", "break 0x%x" % bel, "break 0x%x %d" % (loop, loops), "run"])[-1]
+        try:
+            while KB.stopped_at(out) == bel:
+                sel, con = KB.get_sfr(LPDSEL), KB.get_sfr(LPDCON)
+                hits.append((sel, con))
+                KB.set_sfr(LPDCON, (con | LPDF) if below(sel) else (con & ~LPDF))
+                out = KB.batch(["run"])[-1]
+            self.assertEqual(KB.stopped_at(out), loop)
+        finally:
+            KB.cmd("delete")
+        return hits
+
+    def lpd_forced(self, seq, below):
+        KB.rfb_submit(seq, OP_LPD)
+        hits = self.run_forced(below, 1)
+        return KB.rfb_result(), hits
+
+    def assert_lpd_off(self):
+        self.assertEqual(KB.get_sfr(LPDCON), 0, "LPD left on")
+        self.assertEqual(KB.get_sfr(LPDSEL), 0, "LPDSEL not back to 0")
+        self.assertEqual(KB.get_sfr(IEN0) & ELPD_BIT, 0, "LPD interrupt enabled")
+
+    def test_symbols_present(self):
+        for name in ("rfb_lpd_sweep", "rfb_lpd_below", "rfb_lpd_log_task"):
+            self.assertTrue(name in KB.sym, f"firmware has no {name}")
+
+    def test_lpd_off_at_boot(self):
+        KB.run_main_loops(5)
+        self.assert_lpd_off()
+
+    def test_lpd_sweep_order_and_mask(self):
+        """VDD 3.30 V (below levels 7..15, 3.45 V up): one LPDF read per level
+        0..15 in order, each with LPD enabled; mask 0xFF80, k 7; LPD off
+        after, ELPD never set."""
+        for cable in (1, 0):
+            with self.subTest(cable=cable):
+                self.set_cable(cable)
+                (status, n, data), hits = self.lpd_forced(0x30 + cable, lambda lvl: lvl >= 7)
+                self.assertEqual((status, n), (ST_OK, 4))
+                self.assertEqual([s for s, _ in hits], list(range(16)))
+                for s, con in hits:
+                    self.assertEqual(con & LPDEN, LPDEN, f"level {s}: LPD not enabled")
+                self.assertEqual(data, [0x80, 0xFF, 7, cable])
+                self.assert_lpd_off()
+
+    def test_lpd_extremes_and_nonmonotonic(self):
+        for below, mask in ((lambda lvl: False, 0x0000), (lambda lvl: True, 0xFFFF),
+                            (lambda lvl: lvl in (3, 9, 10), 0x0608)):
+            (status, n, data), hits = self.lpd_forced(0x40, below)
+            with self.subTest(mask=hex(mask)):
+                self.assertEqual(status, ST_OK)
+                self.assertEqual(data[:3], [mask & 0xFF, mask >> 8, lpd_k(mask)])
+                self.assert_lpd_off()
+
+    def test_lpdlog_bad_arg(self):
+        status, n, _ = KB.rfb_exec(0x50, OP_LPDLOG, 3)
+        self.assertEqual((status, n), (ST_BAD_ARG, 0))
+
+    def test_lpdlog_sampler(self):
+        """START, then background sweeps every LPD_PACE_STEPS main loop passes
+        with no host request: stats per sample and per cable level; a USB
+        suspend and bus reset in between change nothing; STOP keeps the stats
+        and ends the sweeps; START resets them."""
+        st, n, d = KB.rfb_exec(0x51, OP_LPDLOG, LPDLOG_START)
+        self.assertEqual((st, n), (ST_OK, 19))
+        s = lpdlog_decode(d)
+        self.assertEqual((s["running"], s["count"], s["k_min"], s["k_max"], s["last_k"], s["last_cable"]),
+                         (1, 0, 0xFF, 0, 0xFF, 0xFF))
+
+        # Sample 1: cable 1, VDD below level 7 up. The sweep comes on the
+        # LPD_PACE_STEPS-th pass after START, not before.
+        self.set_cable(1)
+        self.assertEqual(self.run_forced(lambda lvl: lvl >= 7, LPD_PACE_STEPS - 1), [])
+        hits = self.run_forced(lambda lvl: lvl >= 7, 1)
+        self.assertEqual([h[0] for h in hits], list(range(16)))
+        self.assert_lpd_off()
+
+        # A USB suspend and a bus reset (cable cut and back): state kept.
+        _irq(KB, usbif1=SUSPIF)
+        _irq(KB, usbif1=USBRSTIF)
+        KB.cmd("pc 0x%x" % KB._a("kb_update_switches"))
+
+        # Sample 2: cable 0, VDD below level 5 up. Sample 3: cable 0,
+        # non-monotonic mask.
+        self.set_cable(0)
+        self.assertEqual(len(self.run_forced(lambda lvl: lvl >= 5, LPD_PACE_STEPS)), 16)
+        self.assertEqual(len(self.run_forced(lambda lvl: lvl in (6, 12), LPD_PACE_STEPS)), 16)
+        self.assert_lpd_off()
+
+        st, n, d = KB.rfb_exec(0x52, OP_LPDLOG, LPDLOG_READ)
+        self.assertEqual((st, n), (ST_OK, 19))
+        s = lpdlog_decode(d)
+        self.assertEqual(s, dict(running=1, count=3, k_min=5, k_max=7, last_mask=0x1040, last_k=6,
+                                 last_cable=0, count_c0=2, count_c1=1, k_min_c0=5, k_max_c0=6,
+                                 k_min_c1=7, k_max_c1=7, nonmono=1))
+
+        # STOP: stats kept, no more sweeps.
+        st, n, d = KB.rfb_exec(0x53, OP_LPDLOG, LPDLOG_STOP)
+        self.assertEqual(lpdlog_decode(d), dict(s, running=0))
+        self.assertEqual(self.run_forced(lambda lvl: False, 2 * LPD_PACE_STEPS), [])
+        self.assertEqual(lpdlog_decode(KB.rfb_exec(0x54, OP_LPDLOG, LPDLOG_READ)[2]), dict(s, running=0))
+        self.assert_lpd_off()
+
+        # START again: stats reset.
+        s = lpdlog_decode(KB.rfb_exec(0x55, OP_LPDLOG, LPDLOG_START)[2])
+        self.assertEqual((s["running"], s["count"], s["count_c0"], s["nonmono"]), (1, 0, 0, 0))
+        KB.rfb_exec(0x56, OP_LPDLOG, LPDLOG_STOP)
+
+
+# --- INFO (flash info block, read-only) -------------------------------------
+OP_INFO = 0x0D
+FLASHCON, FAC = 0xA7, 0x01
+EA_BIT = 0x80                 # IEN0.7
+INFO_AREAS = [(0x1006, 4), (0x1100, 4), (0x1209, 5), (0x127B, 5), (0x1000, 4), (0x1004, 2), (0x103C, 4)]
+IB_REGS = range(0xF2, 0xF8)   # IB_CON1..IB_CON5, XPAGE
+
+
+class TestK530RfbInfo(unittest.TestCase):
+    """INFO reads the info block with flash_read_into(FLASH_DATA, ...) only.
+    The simulator does not model FAC (MOVC reads code space either way), so
+    the tests check the call sequence, FLASHCON/EA around the MOVC reads, and
+    that no flash erase/program commit happens."""
+
+    def setUp(self):
+        KB.matrix.clear()
+        KB.boot()
+
+    def tearDown(self):
+        KB.cmd("delete")
+
+    def first_movc(self):
+        lo, hi = KB._a("flash_read_into"), map_code_end(KB, "flash_read_into")
+        code = K530Sim.parse_dump(KB.cmd("dump rom 0x%x 0x%x" % (lo, hi)))
+        return next(a for a in range(lo, hi + 1) if code.get(a) == 0x93)   # MOVC A,@A+DPTR
+
+    def test_info_reads_only(self):
+        self.assertEqual(KB.get_sfr(FLASHCON), 0)
+        ib_before = [KB.get_sfr(r) for r in IB_REGS]
+        KB.rfb_submit(0x60, OP_INFO)
+        entry, movc, loop = KB._a("flash_read_into"), self.first_movc(), KB._a("kb_update_switches")
+        calls, movcs, log = [], [], []
+        out = KB.batch(["delete"] + leds.flash_log(KB) + ["break 0x%x" % entry, "break 0x%x" % movc,
+                                                         "break 0x%x" % loop, "run"])[-1]
+        log.append(out)
+        while KB.stopped_at(out) in (entry, movc):
+            if KB.stopped_at(out) == entry:
+                sp = KB.get_sfr(SP)
+                st = KB.get_iram(sp - 6, 6)          # len, dst lo/hi, addr lo/hi, (ret)
+                window = K530Sim.parse_dump(KB.cmd("dump sfr 0x%02x 0x%02x" % (DPL, DPL)))[DPL]
+                calls.append((window, st[3] | st[4] << 8, st[0]))
+            else:
+                movcs.append((KB.get_sfr(FLASHCON), KB.get_sfr(IEN0) & EA_BIT))
+            out = KB.batch(["run"])[-1]
+            log.append(out)
+        self.assertEqual(KB.stopped_at(out), loop)
+        self.assertEqual(leds.flash_ops("".join(log)), [], "flash erase/program commit")
+        self.assertEqual(calls, [(1, a, n) for a, n in INFO_AREAS])     # FLASH_DATA = 1
+        self.assertEqual(len(movcs), sum(n for _, n in INFO_AREAS))
+        self.assertTrue(all(m == (FAC, 0) for m in movcs), movcs)
+        self.assertEqual(KB.get_sfr(FLASHCON), 0, "FLASHCON not restored")
+        self.assertEqual([KB.get_sfr(r) for r in IB_REGS], ib_before, "IB_CON/XPAGE written")
+        self.assertNotEqual(KB.get_sfr(IEN0) & EA_BIT, 0, "interrupts left off")
+        status, n, data = KB.rfb_result()
+        self.assertEqual((status, n), (ST_OK, 28))
+        want = []
+        for a, ln in INFO_AREAS:          # no FAC model: the code bytes at those addresses
+            rom = K530Sim.parse_dump(KB.cmd("dump rom 0x%x 0x%x" % (a, a + ln - 1)))
+            want += [rom[a + i] for i in range(ln)]
+        self.assertEqual(data, want)

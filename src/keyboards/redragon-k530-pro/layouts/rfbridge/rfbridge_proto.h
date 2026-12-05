@@ -25,6 +25,9 @@
 #define RFB_OP_WATCH  0x08
 #define RFB_OP_CONFIG 0x09
 #define RFB_OP_RXREAD 0x0A
+#define RFB_OP_LPD    0x0B
+#define RFB_OP_LPDLOG 0x0C
+#define RFB_OP_INFO   0x0D
 
 #define RFB_ST_OK      0
 #define RFB_ST_BUSY    1
@@ -72,3 +75,32 @@
 #define RFB_WATCH_ALL    0x07
 #define RFB_WATCH_MS_MAX 2000
 #define RFB_WATCH_K_MAX  6
+
+// LPD (low-voltage detector, SH68F90 LPDCON/LPDSEL): level n (0..15) is
+// 2.40 V + 0.15 V x n. A sweep selects each level, waits, reads LPDF:
+// mask bit n = 1 if VDD is below level n. k = index of the lowest set bit
+// (16 if none): VDD >= level k-1 (k > 0) and < level k (k < 16). LPD is off
+// (LPDCON = 0) outside a sweep; its interrupt is never enabled.
+// LPD (no params). Data: [mask u16, k, cable (P7.5 level)].
+#define RFB_LPD_LEVELS 16
+#define RFB_LPD_LEN    4
+// LPDLOG: p0 action. A background sweep every RFB_LPDLOG_PERIOD_MS (approx.,
+// main loop paced, see rfb_lpd.c) while running; it keeps going without USB.
+// Data (every action, after it): [running, count u16, k_min, k_max,
+// last_mask u16, last_k, last_cable, count_c0 u16, count_c1 u16,
+// k_min_c0, k_max_c0, k_min_c1, k_max_c1, nonmono u16]
+// c0/c1 = samples with cable (P7.5) 0/1. k_min = 0xFF and k_max = 0 while
+// there is no sample. Counts stop at 0xFFFF. nonmono = samples whose mask is
+// not 0xFFFF << k (levels disagree). last_k = last_cable = 0xFF before the
+// first sample. START resets the stats (also while running); STOP keeps them.
+#define RFB_LPDLOG_READ      0
+#define RFB_LPDLOG_START     1
+#define RFB_LPDLOG_STOP      2
+#define RFB_LPDLOG_LEN       19
+#define RFB_LPDLOG_PERIOD_MS 100
+
+// INFO (no params): read-only copy of the flash info block (FAC = 1, MOVC
+// reads only, as sh68f90/diag_info.c). Data: [code options 8 (0x1006-0x1009,
+// 0x1100-0x1103), part number 5 (0x1209), ID code 5 (0x127B), customer ID 4
+// (0x1000), operation number 2 (0x1004), serial number 4 (0x103C)].
+#define RFB_INFO_LEN 28
