@@ -158,6 +158,14 @@
 #define UNUSED_OUT_P1_MASK (uint8_t)(_P1_1 | _P1_2 | _P1_3 | _P1_4 | _P1_5)
 #define UNUSED_OUT_P2_MASK (uint8_t)(_P2_0)
 
+// Sleep pin masks (user_sleep.c). Rows per port (the INT4 wake pins); P7.0 is
+// an unused row of the reference design that stock also keeps as a wake pin.
+// P5.5 is the charge status input.
+#define KB_ROWS_P7_MASK    (uint8_t)(KB_R0_P7_1 | KB_R1_P7_2 | KB_R2_P7_3)
+#define KB_ROWS_P5_MASK    (uint8_t)(KB_R3_P5_3 | KB_R4_P5_4)
+#define UNUSED_ROW_P7_0    _P7_0
+#define CHARGE_STATUS_P5_5 _P5_5
+
 // BK3632 bit-banged SPI. The default image sends transmit-only frames (host
 // LEDs, layouts/default/host_leds.c) in push-pull drive with the timing proven
 // on the board (peripherals/bk3632/bb_spi.c bb_spi_send); MISO and ACK are

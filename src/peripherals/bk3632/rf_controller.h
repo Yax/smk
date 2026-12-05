@@ -34,6 +34,11 @@ void rf_send_usb_mode(void);
 // cmd 0x07 [leds & 7, 0]: host lock LEDs (bit 0 Num, 1 Caps, 2 Scroll); the
 // BK3632 drives the CAP LED (verified on the K530 Pro).
 void rf_send_host_leds(uint8_t leds);
+// cmd 0x0B [0, 0] and cmd 0x0C [0, 0] through bb_spi_send (transmit-only,
+// push-pull on the K530). rf_wake() / rf_wake_nudge() send the same frames
+// open-drain with the ACK wait (NuPhy).
+void rf_send_wake(void);
+void rf_send_wake_nudge(void);
 void rf_factory_reset_bonds(void);
 
 void rf_set_mac_mode_compat(bool is_mac);

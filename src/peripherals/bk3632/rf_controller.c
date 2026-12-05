@@ -578,6 +578,16 @@ void rf_send_host_leds(uint8_t leds)
     rf_send_short(0x07, leds & 0x07, 0x00);
 }
 
+void rf_send_wake(void)
+{
+    rf_send_short(0x0B, 0x00, 0x00);
+}
+
+void rf_send_wake_nudge(void)
+{
+    rf_send_short(0x0C, 0x00, 0x00);
+}
+
 // cmd 0x07. On the K530 Pro's BK3632 this frame sets the host lock LEDs
 // (rf_send_host_leds); the NuPhy driver uses it as sleep.
 void rf_sleep(uint8_t param)

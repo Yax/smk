@@ -10,7 +10,9 @@ keyboards += {
         'platform' : 'sh68f90',
         'isp_device' : 'redragon-k530-draconic-pro',  # sinowisp's spec for 258a:0049
         # startup.c calls startup_early_hook() (early_isp.c) before any data init.
-        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1'],
+        # SLEEP_RF_BOARD_LINK: user_sleep.c does the BK3632 actions around a
+        # sleep, the core sends nothing (src/smk/sleep.c).
+        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1', '-DSLEEP_RF_BOARD_LINK=1'],
         'src' : files(
             'early_isp.c',
             'user_matrix.c',
@@ -41,7 +43,11 @@ keyboards += {
             'rfbridge' : {
                 'dir' : kb_dir / 'layouts/rfbridge',
                 'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c', 'layouts/rfbridge/rfb_lpd.c', 'layouts/rfbridge/rfb_p76.c', 'layouts/rfbridge/rfb_tlog.c', 'layouts/rfbridge/rfb_leds.c', 'layouts/rfbridge/rfb_time.c', 'layouts/default/indicators.c'),
-                'cc_args' : ['-DRFBRIDGE_ENABLE=1'],
+                # The BK3632 driver without RF_ENABLED (no boot traffic) for the sleep
+                # hooks' wake frames; both sleeps built in, off until the host sets
+                # k530_sleep_cfg.allow (k530_sleep.h).
+                'wireless' : 'bk3632-usb-leds',
+                'cc_args' : ['-DRFBRIDGE_ENABLE=1', '-DK530_SLEEP_USB=1', '-DK530_SLEEP_RF=1', '-DK530_SLEEP_ALLOW_DEFAULT=0'],
             },
         },
         'options' : {
