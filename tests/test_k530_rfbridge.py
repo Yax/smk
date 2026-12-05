@@ -1512,27 +1512,28 @@ class TestK530RfbLeds(unittest.TestCase):
 
 # --- TLOG (time series in XRAM, BT telemetry) ---------------------------------
 OP_TLOG = 0x0F
-TL_READ, TL_START, TL_STOP, TL_RECORDS, TL_BTCFG, TL_SAMPLE = 0, 1, 2, 3, 4, 5
+TL_READ, TL_START, TL_STOP, TL_RECORDS, TL_BTCFG, TL_SAMPLE, TL_PROBECFG = 0, 1, 2, 3, 4, 5, 6
+NO = (0xFF, 0xFF, 0xFF, 0xFF)   # k_lit, k_blank0, k_blank50, k_blank2 without probe
 TL_F_BT, TL_F_ALWAYS, TL_F_LINK_ONCE, TL_F_LINK_EACH, TL_F_WAKE = 1, 2, 4, 8, 0x10
 R_CABLE, R_P76, R_LEDS, R_PULSE, R_BT, R_ACK = 1, 2, 4, 8, 0x10, 0x20
-TLOG_CAP = 480
+TLOG_CAP = 400
 
 
 def tlog_header(d):
     u16 = lambda i: d[i] | d[i + 1] << 8
     return dict(running=d[0], flags=d[1], probe_ms=d[2], period=u16(3), total=u16(5), cap=u16(7),
                 ticks=u16(9) | u16(11) << 16, next_in=u16(13), base=d[15], link=d[16],
-                bursts=u16(17), acks=u16(19), rec_len=d[21])
+                bursts=u16(17), acks=u16(19), rec_len=d[21], blank_ms=u16(22), mid_ms=u16(24))
 
 
 def tlog_records(d):
     k = d[2]
-    return d[0] | d[1] << 8, [tuple(d[3 + 3 * i:6 + 3 * i]) for i in range(k)]
+    return d[0] | d[1] << 8, [tuple(d[3 + 6 * i:9 + 6 * i]) for i in range(k)]
 
 
 def telemetry_frames(seq, rec, base=0x68):
     """The MOSI bytes of one telemetry burst (rfbridge_proto.h TLOG)."""
-    b = [seq & 0xFF, seq >> 8] + list(rec)
+    b = [seq & 0xFF, seq >> 8] + list(rec) + [0]
     c = 0x5A
     for x in b:
         c ^= x
@@ -1543,9 +1544,9 @@ def telemetry_frames(seq, rec, base=0x68):
         return [0xAA, n] + payload + [(0x55 - (0xAA + n + sum(payload))) & 0xFF]
 
     out = []
-    for f in range(3):
+    for f in range(5):
         nib = [b[2 * f] >> 4, b[2 * f] & 15, b[2 * f + 1] >> 4, b[2 * f + 1] & 15]
-        out += frame([0x02, 0, base + 13 + f] + [base + x for x in nib] + [0] + [0] * 21)
+        out += frame([0x02, 0, base + 11 + f] + [base + x for x in nib] + [0] + [0] * 21)
     out += frame([0x02] + [0] * 6 + [1] + [0] * 21)
     return out
 
@@ -1564,47 +1565,88 @@ class TestK530RfbTlog(unittest.TestCase):
 
     def test_tlog_defaults(self):
         st, n, d = self.tl(0x90, TL_READ)
-        self.assertEqual((st, n), (ST_OK, 22))
+        self.assertEqual((st, n), (ST_OK, 26))
         self.assertEqual(tlog_header(d), dict(running=0, flags=0, probe_ms=0, period=100, total=0, cap=TLOG_CAP,
                                               ticks=0, next_in=100, base=0x68, link=2, bursts=0, acks=0,
-                                              rec_len=3))
+                                              rec_len=6, blank_ms=2000, mid_ms=50))
 
     def test_tlog_bad_args(self):
         for params in ((TL_START, 0, 0, 0, 0), (TL_START, 1, 0, 201, 0), (TL_START, 1, 0, 0, 0x20),
                        (TL_BTCFG, 3, 2), (TL_BTCFG, 0xF1, 2), (TL_BTCFG, 0x68, 0), (TL_BTCFG, 0x68, 4),
-                       (6,)):
+                       (TL_PROBECFG, 5001 & 0xFF, 5001 >> 8), (TL_PROBECFG, 30, 0, 40, 0), (7,)):
             with self.subTest(params=params):
                 self.assertEqual(self.tl(0x91, *params), (ST_BAD_ARG, 0, []))
         self.assertEqual(tlog_header(self.tl(0x92, TL_READ)[2])["running"], 0)
 
     def test_tlog_records_with_probe(self):
-        """period 2 ticks, probe 5 ms, cable 0: every 2nd tick one record
-        [k with P7.6 = 1, k with P7.6 = 0, flags]; P7.6 is back to 1 after
-        each probe. USB suspend / bus reset in between change nothing."""
-        lpd = TestK530RfbLpd("test_symbols_present")
+        """period 2 ticks, probe 5 ms, blank 30 ms, cable 0: each record is
+        [k with P7.6 as driven, then with P7.6 held 0: k_lit, k_blank0,
+        k_blank50 one and k_blank2 three time base steps later, flags]. P7.6 stays 0 during the
+        wait (host ops still answer) and is back after it. USB suspend / bus
+        reset in between change nothing."""
         KB.set_cable(0)
+        self.assertEqual(self.tl(0x8F, TL_PROBECFG, 30, 0, 10, 0)[0], ST_OK)
         self.assertEqual(self.tl(0x93, TL_START, 2, 0, 5, 0)[0], ST_OK)
 
         def below(lvl):   # 4.65 V+ with P7.6 = 1, 2.85 V with P7.6 = 0
             return lvl >= (15 if KB.get_sfr(P7) & P7_6 else 3)
 
-        hits = run_steps(KB, 2 * TICK_STEPS, below)
-        self.assertEqual(len(hits), 32)
+        self.assertEqual(len(run_steps(KB, 2 * TICK_STEPS, below)), 48)   # k_now, k_lit, k_blank0
+        self.assertEqual(KB.get_sfr(P7) & P7_6, 0, "P7.6 not held 0 during the wait")
+        self.assertEqual(KB.rfb_exec(0x8E, 0x00)[0], ST_OK)               # PING during the wait
+        self.assertEqual(KB.get_sfr(P7) & P7_6, 0)
+        self.assertEqual(tlog_header(self.tl(0x8D, TL_READ)[2])["total"], 0)
+        self.assertEqual(len(run_steps(KB, 3, below)), 32)                # k_blank50, k_blank2
         self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6, "P7.6 not restored after the probe")
         _irq(KB, usbif1=SUSPIF)
         _irq(KB, usbif1=USBRSTIF)
         KB.cmd("pc 0x%x" % KB._a("kb_update_switches"))
         KB.set_cable(1)
-        hits = run_steps(KB, 2 * TICK_STEPS, below)   # cable 1: mirror P7.6 = 0
-        self.assertEqual(len(hits), 32)
+        self.assertEqual(len(run_steps(KB, 2 * TICK_STEPS - 3, below)), 48)   # cable 1: mirror P7.6 = 0
+        self.assertEqual(len(run_steps(KB, 3, below)), 32)
         h = tlog_header(self.tl(0x94, TL_READ)[2])
-        self.assertEqual((h["running"], h["total"], h["ticks"]), (1, 2, 4))
+        self.assertEqual((h["running"], h["total"], h["ticks"], h["blank_ms"]), (1, 2, 4, 30))
         self.assertEqual(tlog_records(self.tl(0x95, TL_RECORDS, 0, 0)[2]),
-                         (0, [(15, 3, R_P76), (3, 3, R_CABLE)]))
+                         (0, [(15, 3, 3, 3, 3, R_P76), (3, 3, 3, 3, 3, R_CABLE)]))
         self.assertEqual(tlog_records(self.tl(0x96, TL_RECORDS, 2, 0)[2]), (2, []))
         st, _, d = self.tl(0x97, TL_STOP)
         self.assertEqual(tlog_header(d)["running"], 0)
         self.assertEqual(run_steps(KB, 3 * TICK_STEPS, below), [])
+
+    def test_tlog_probe_blanks_leds_and_restores(self):
+        """LED drain on: from k_blank0 to k_blank2 the LEDs are dark (no sink
+        raised) while the LED tick runs; after the record they light again.
+        STOP during the wait releases P7.6 and the LEDs and drops the record."""
+        KB.set_cable(0)
+        KB.rfb_exec(0x80, OP_LEDS, 1, 255)
+        self.assertEqual(self.tl(0x81, TL_PROBECFG, 20, 0, 10, 0)[0], ST_OK)
+        self.assertEqual(self.tl(0x82, TL_START, 0xFF, 0xFF, 5, 0)[0], ST_OK)
+        sweep = KB._a("rfb_lpd_sweep")
+        KB.rfb_submit(0x83, OP_TLOG, TL_SAMPLE)
+        out = KB.batch(["delete", "break 0x%x 3" % sweep, "commands delete", "run"])[-1]
+        self.assertEqual(KB.stopped_at(out), sweep)                       # k_blank0 sweep
+        KB.run_main_loops(1)
+        run_steps(KB, 1)
+        r = leds.Regs("\n".join(KB.batch(leds.SNAPSHOT.split(";"))))
+        self.assertEqual(r.sinks_high(), set(), "an LED is lit during the blank wait")
+        self.assertNotEqual(KB.get_sfr(IEN0) & ET2_BIT, 0, "LED tick stopped")
+        self.assertEqual(KB.get_sfr(P7) & P7_6, 0)
+        run_steps(KB, 2)                                                  # k_blank2, then back
+        self.assertEqual(tlog_header(self.tl(0x84, TL_READ)[2])["total"], 1)
+        self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6)
+        self.assertTrue(all(len(x.sinks_high()) == 1 for x in leds.snapshots_after(KB, "led_enable_sink", 3)))
+        KB.run_main_loops(1)
+        rec = tlog_records(self.tl(0x85, TL_RECORDS, 0, 0)[2])[1][0]
+        self.assertEqual(rec[5] & (R_LEDS | R_P76), R_LEDS | R_P76)
+        # STOP in the middle of a sequence
+        KB.rfb_exec(0x86, OP_TLOG, TL_SAMPLE)
+        self.assertEqual(KB.get_sfr(P7) & P7_6, 0)
+        h = tlog_header(self.tl(0x87, TL_STOP)[2])
+        self.assertEqual(h["total"], 1)
+        self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6)
+        self.assertTrue(all(len(x.sinks_high()) == 1 for x in leds.snapshots_after(KB, "led_enable_sink", 3)))
+        KB.run_main_loops(1)
+        KB.rfb_exec(0x88, OP_LEDS, 0, 0)
 
     def test_tlog_ring_wraps(self):
         """SAMPLE beyond the ring: RECORDS from 0 starts at the oldest held."""
@@ -1618,9 +1660,9 @@ class TestK530RfbTlog(unittest.TestCase):
         h = tlog_header(KB.rfb_result()[2])
         self.assertEqual(h["total"], TLOG_CAP + 3)
         seq, recs = tlog_records(self.tl(0x9A, TL_RECORDS, 0, 0)[2])
-        self.assertEqual((seq, len(recs)), (3, 8))
+        self.assertEqual((seq, len(recs)), (3, 4))
         seq, recs = tlog_records(self.tl(0x9B, TL_RECORDS, (TLOG_CAP + 1) & 0xFF, (TLOG_CAP + 1) >> 8)[2])
-        self.assertEqual((seq, recs), (TLOG_CAP + 1, [(16, 0xFF, R_P76), (16, 0xFF, R_CABLE)]))
+        self.assertEqual((seq, recs[:2]), (TLOG_CAP + 1, [(16,) + NO + (R_P76,), (16,) + NO + (R_CABLE,)]))
 
     def test_tlog_bt_telemetry_frames(self):
         """BT on: link-mode [0, 2] once, then 3 key frames and the empty one,
@@ -1631,23 +1673,23 @@ class TestK530RfbTlog(unittest.TestCase):
         KB.set_cable(0)
         link = [0xAA, 3, 0x01, 0, 2, (0x55 - (0xAA + 3 + 1 + 2)) & 0xFF]
         KB.rfb_submit(0xA2, OP_TLOG, TL_SAMPLE)
-        self.assertEqual(KB.capture_spi(), link + telemetry_frames(0, (16, 0xFF, R_P76)))
+        self.assertEqual(KB.capture_spi(), link + telemetry_frames(0, (16,) + NO + (R_P76,)))
         KB.rfb_submit(0xA3, OP_TLOG, TL_SAMPLE)
-        self.assertEqual(KB.capture_spi(), telemetry_frames(1, (16, 0xFF, R_P76)))
+        self.assertEqual(KB.capture_spi(), telemetry_frames(1, (16,) + NO + (R_P76,)))
         KB.set_cable(1)
         KB.rfb_submit(0xA4, OP_TLOG, TL_SAMPLE)
         self.assertEqual(KB.capture_spi(), [])
         h = tlog_header(KB.rfb_result()[2])
         self.assertEqual((h["total"], h["bursts"], h["acks"]), (3, 2, 0))
         self.assertEqual(tlog_records(self.tl(0xA5, TL_RECORDS, 0, 0)[2])[1],
-                         [(16, 0xFF, R_P76 | R_BT), (16, 0xFF, R_P76 | R_BT), (16, 0xFF, R_CABLE)])
+                         [(16,) + NO + (R_P76 | R_BT,), (16,) + NO + (R_P76 | R_BT,), (16,) + NO + (R_CABLE,)])
 
     def test_tlog_bt_always_and_base(self):
         self.assertEqual(self.tl(0xA6, TL_BTCFG, 0xA0, 3)[0], ST_OK)
         self.assertEqual(self.tl(0xA7, TL_START, 0xFF, 0xFF, 0, TL_F_BT | TL_F_ALWAYS)[0], ST_OK)
         KB.set_cable(1)
         KB.rfb_submit(0xA8, OP_TLOG, TL_SAMPLE)
-        self.assertEqual(KB.capture_spi(), telemetry_frames(0, (16, 0xFF, R_CABLE), base=0xA0))
+        self.assertEqual(KB.capture_spi(), telemetry_frames(0, (16,) + NO + (R_CABLE,), base=0xA0))
 
 
 class TestK530RfbTimeBase(unittest.TestCase):

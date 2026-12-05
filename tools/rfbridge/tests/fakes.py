@@ -130,14 +130,15 @@ class FakeBridge:
             return Status.OK, bytes([2 if mode == 0xFF else mode, 1 if mode != 0 else 0, 0, 0, 0, 0, 0, 0, 0])
         if op == Op.TLOG:
             self.tlog = getattr(self, "tlog", None)
-            if params[0] == 3:   # RECORDS: 10 records seq 0..9, 8 per answer
+            if params[0] == 3:   # RECORDS: 10 records seq 0..9, 4 per answer
                 seq = params[1] | params[2] << 8
-                k = max(0, min(8, 10 - seq))
-                recs = b"".join(bytes([15, 3 if i % 2 else 0xFF, 0x02]) for i in range(k))
+                k = max(0, min(4, 10 - seq))
+                recs = b"".join(bytes([15, 9, 8, 7, 3, 0x02] if i % 2 else [15] + [0xFF] * 4 + [0x02])
+                                for i in range(k))
                 return Status.OK, bytes([seq & 0xFF, seq >> 8, k]) + recs
             hdr = bytes([1 if params[0] in (1, 4, 5) else 0, params[4] if params[0] == 1 else 0,
                          params[3] if params[0] == 1 else 0, 100, 0, 10, 0, 0xE0, 0x01,
-                         0xE8, 0x03, 0, 0, 0, 0, 0x68, 2, 0, 0, 0, 0, 3])
+                         0xE8, 0x03, 0, 0, 0, 0, 0x68, 2, 0, 0, 0, 0, 6, 0xD0, 0x07, 50, 0])
             return Status.OK, hdr
         if op == Op.LEDS:
             return Status.OK, bytes([params[0], min(params[1], 255), params[0]])

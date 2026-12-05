@@ -66,6 +66,10 @@ def _python_values() -> dict[str, int]:
         "RFB_TLOG_LINK_DEF": p.TLOG_LINK_DEF,
         "RFB_TLOG_GAP_MS": p.TLOG_GAP_MS,
         "RFB_TLOG_MARK": p.TLOG_MARK,
+        "RFB_TLOG_FRAMES": p.TLOG_FRAMES,
+        "RFB_TLOG_BLANK_DEF": p.TLOG_BLANK_DEF,
+        "RFB_TLOG_BLANK_MAX": p.TLOG_BLANK_MAX,
+        "RFB_TLOG_MID_DEF": p.TLOG_MID_DEF,
         "RFB_LEDS_OFF": p.LEDS_OFF,
         "RFB_LEDS_ON": p.LEDS_ON,
         "RFB_LEDS_LEN": p.LEDS_LEN,
@@ -298,41 +302,45 @@ def test_decode_p76():
 
 
 def test_decode_tlog_header_and_records():
-    hdr = bytes([1, 0x05, 50, 100, 0, 0xE3, 0x01, 0xE0, 0x01, 1, 2, 3, 4, 7, 0,
-                 0x68, 2, 9, 0, 8, 0, 3])
+    hdr = bytes([1, 0x05, 50, 100, 0, 0x93, 0x01, 0x90, 0x01, 1, 2, 3, 4, 7, 0,
+                 0x68, 2, 9, 0, 8, 0, 6, 0xD0, 0x07, 50, 0])
     h = p.decode_tlog_header(hdr)
-    assert (h.running, h.flags, h.probe_ms, h.period, h.total, h.cap) == (1, 5, 50, 100, 483, 480)
+    assert (h.running, h.flags, h.probe_ms, h.period, h.total, h.cap) == (1, 5, 50, 100, 403, 400)
     assert (h.ticks, h.next_in, h.base, h.link, h.bursts, h.acks, h.rec_len) == (
-        0x04030201, 7, 0x68, 2, 9, 8, 3)
-    assert h.oldest == 3
-    recs = p.decode_tlog_records(bytes([5, 0, 2, 15, 3, 0x02, 16, 0xFF, 0x01]))
-    assert recs == [p.TlogRecord(5, 15, 3, 2), p.TlogRecord(6, 16, 0xFF, 1)]
+        0x04030201, 7, 0x68, 2, 9, 8, 6)
+    assert (h.blank_ms, h.mid_ms, h.oldest) == (2000, 50, 3)
+    recs = p.decode_tlog_records(bytes([5, 0, 2, 15, 9, 8, 7, 3, 0x02, 16, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]))
+    assert recs == [p.TlogRecord(5, 15, 9, 8, 7, 3, 2), p.TlogRecord(6, 16, 0xFF, 0xFF, 0xFF, 0xFF, 1)]
     assert recs[0].flag("p76") == 1 and recs[1].flag("cable") == 1
     assert p.decode_tlog_records(bytes([9, 0, 0])) == []
 
 
 def test_telemetry_roundtrip_any_offset_and_order():
     dec = p.TelemetryDecoder(0x68)
-    keys = p.telemetry_keys(0x1234, 15, 3, 0x12)
-    assert keys[0][0] == 0x68 + 13 and all(0x68 <= x <= 0x77 for k in keys for x in k[1:])
+    rec = (15, 9, 8, 7, 3, 0x12)
+    keys = p.telemetry_keys(0x1234, rec)
+    assert len(keys) == 5 and keys[0][0] == 0x68 + 11
+    assert all(0x68 <= x <= 0x77 for k in keys for x in k[1:])
     out = None
     for k in keys:
         # BLE report: ID 01, mods, reserved, k1..k6
         assert out is None
         out = dec.feed(bytes([1, 0, 0]) + k + b"\x00")
-    assert out == p.TlogRecord(0x1234, 15, 3, 0x12)
+    assert out == p.TlogRecord(0x1234, *rec)
     assert dec.feed(bytes(9)) is None                     # the release
     assert dec.feed(bytes([1, 0, 0, 0x68, 0, 0, 0, 0, 0])) is None   # F13 alone: not ours
     assert dec.feed(bytes([0, 0]) + keys[1]) == "frame 1 out of order"
-    bad = bytearray(keys[2])
+    bad = bytearray(keys[4])
     bad[4] ^= 1
-    dec.feed(keys[0])
-    dec.feed(keys[1])
+    for k in keys[:4]:
+        dec.feed(k)
     assert "checksum" in dec.feed(bytes(bad))
 
 
 def test_telemetry_matches_firmware_frames():
     """Same bytes as tests/test_k530_rfbridge.telemetry_frames (sim)."""
-    b = p.telemetry_bytes(0, 16, 0xFF, 2)
-    assert b == bytes([0, 0, 16, 0xFF, 2, 0x5A ^ 16 ^ 0xFF ^ 2])
-    assert p.telemetry_keys(0, 16, 0xFF, 2)[1] == bytes([0x68 + 14, 0x68 + 1, 0x68, 0x68 + 15, 0x68 + 15])
+    b = p.telemetry_bytes(0, (16, 0xFF, 0xFF, 0xFF, 0xFF, 2))
+    c = 0x5A ^ 16 ^ 2
+    assert b == bytes([0, 0, 16, 0xFF, 0xFF, 0xFF, 0xFF, 2, 0, c])
+    assert p.telemetry_keys(0, (16, 0xFF, 0xFF, 0xFF, 0xFF, 2))[1] == bytes(
+        [0x68 + 12, 0x68 + 1, 0x68, 0x68 + 15, 0x68 + 15])

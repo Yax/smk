@@ -44,15 +44,16 @@ P76_MODES = {"low": 0, "high": 1, "mirror": 2, "pulse": 3, "read": 0xFF}
 P76_LEN = 9
 
 # TLOG (time series + BT telemetry)
-TLOG_ACTIONS = {"read": 0, "start": 1, "stop": 2, "records": 3, "btcfg": 4, "sample": 5}
+TLOG_ACTIONS = {"read": 0, "start": 1, "stop": 2, "records": 3, "btcfg": 4, "sample": 5,
+                "probecfg": 6}
 TLOG_FLAGS = {"bt": 0x01, "always": 0x02, "link_once": 0x04, "link_each": 0x08, "wake": 0x10}
 TLOG_F_ALL = 0x1F
 TLOG_RFLAGS = {"cable": 0x01, "p76": 0x02, "leds": 0x04, "pulse": 0x08, "bt": 0x10,
                "ack": 0x20, "nonmon": 0x40}
-TLOG_CAP = 480
-TLOG_REC_LEN = 3
-TLOG_READ_MAX = 8
-TLOG_HDR_LEN = 22
+TLOG_CAP = 400
+TLOG_REC_LEN = 6
+TLOG_READ_MAX = 4
+TLOG_HDR_LEN = 26
 TLOG_PROBE_MAX = 200
 TLOG_PERIOD_DEF = 100  # ticks
 TLOG_BASE_DEF = 0x68
@@ -60,7 +61,11 @@ TLOG_BASE_MIN = 0x04
 TLOG_BASE_MAX = 0xF0
 TLOG_LINK_DEF = 2
 TLOG_GAP_MS = 20
-TLOG_MARK = 13
+TLOG_MARK = 11
+TLOG_FRAMES = 5
+TLOG_BLANK_DEF = 2000  # ms
+TLOG_BLANK_MAX = 5000
+TLOG_MID_DEF = 50  # ms
 
 # LEDS (LED drain)
 LEDS_OFF = 0
@@ -427,6 +432,8 @@ class TlogHeader:
     bursts: int
     acks: int
     rec_len: int
+    blank_ms: int = 0
+    mid_ms: int = 0
 
     @property
     def oldest(self) -> int:
@@ -442,52 +449,65 @@ def decode_tlog_header(data: bytes) -> TlogHeader:
     return TlogHeader(running=data[0], flags=data[1], probe_ms=data[2], period=u16(3),
                       total=u16(5), cap=u16(7), ticks=u16(9) | u16(11) << 16, next_in=u16(13),
                       base=data[15], link=data[16], bursts=u16(17), acks=u16(19),
-                      rec_len=data[21])
+                      rec_len=data[21], blank_ms=u16(22) if len(data) >= 24 else 0,
+                      mid_ms=u16(24) if len(data) >= 26 else 0)
 
 
 @dataclass(frozen=True)
 class TlogRecord:
     seq: int
-    k_now: int
-    k_probe: int  # 0xFF: no probe
+    k_now: int     # LPD k with P7.6 as driven
+    k_lit: int     # P7.6 = 0 for probe_ms, LEDs as they were (0xFF: no probe)
+    k_blank0: int  # ... LEDs blanked, at once
+    k_blank50: int  # ... mid_ms after the blank
+    k_blank2: int  # ... blank_ms after the blank
     rflags: int
 
     def flag(self, name: str) -> int:
         return 1 if self.rflags & TLOG_RFLAGS[name] else 0
 
+    @property
+    def ks(self) -> tuple[int, int, int, int, int]:
+        return (self.k_now, self.k_lit, self.k_blank0, self.k_blank50, self.k_blank2)
+
+
+K_FIELDS = ("k_now", "k_lit", "k_blank0", "k_blank50", "k_blank2")
+
 
 def decode_tlog_records(data: bytes) -> list[TlogRecord]:
     _need(data, 3, "TLOG records")
     seq, k = data[0] | data[1] << 8, data[2]
-    _need(data, 3 + k * TLOG_REC_LEN, "TLOG records")
-    return [TlogRecord(seq + i, *data[3 + 3 * i: 6 + 3 * i]) for i in range(k)]
+    n = TLOG_REC_LEN
+    _need(data, 3 + k * n, "TLOG records")
+    return [TlogRecord(seq + i, *data[3 + n * i: 3 + n * (i + 1)]) for i in range(k)]
 
 
-def telemetry_bytes(seq: int, k_now: int, k_probe: int, rflags: int) -> bytes:
-    """The 6 telemetry bytes of one record (rfbridge_proto.h TLOG)."""
-    b = [seq & 0xFF, seq >> 8 & 0xFF, k_now, k_probe, rflags]
+def telemetry_bytes(seq: int, rec) -> bytes:
+    """The 10 telemetry bytes of one record: [seq u16, the 6 record bytes
+    (k_now, k_lit, k_blank0, k_blank50, k_blank2, rflags), 0, chk]."""
+    b = [seq & 0xFF, seq >> 8 & 0xFF, *rec, 0]
     c = 0x5A
     for x in b:
         c ^= x
     return bytes(b + [c])
 
 
-def telemetry_keys(seq: int, k_now: int, k_probe: int, rflags: int,
-                   base: int = TLOG_BASE_DEF) -> list[bytes]:
-    """The k1..k5 of the three telemetry key frames (as the firmware sends)."""
-    b = telemetry_bytes(seq, k_now, k_probe, rflags)
+def telemetry_keys(seq: int, rec, base: int = TLOG_BASE_DEF) -> list[bytes]:
+    """The k1..k5 of the five telemetry key frames (as the firmware sends)."""
+    b = telemetry_bytes(seq, rec)
     return [bytes([base + TLOG_MARK + f, base + (b[2 * f] >> 4), base + (b[2 * f] & 15),
-                   base + (b[2 * f + 1] >> 4), base + (b[2 * f + 1] & 15)]) for f in range(3)]
+                   base + (b[2 * f + 1] >> 4), base + (b[2 * f + 1] & 15)])
+            for f in range(TLOG_FRAMES)]
 
 
 def find_telemetry_keys(report: bytes, base: int = TLOG_BASE_DEF) -> tuple[int, bytes] | None:
-    """(frame index 0..2, its two data bytes) if ``report`` (a raw input
+    """(frame index 0..4, its two data bytes) if ``report`` (a raw input
     report from the wireless side) holds a telemetry key frame, else None.
     The five keys are searched at any offset (report ID and layout of the
     BLE report are not assumed)."""
     for o in range(len(report) - 4):
         f = report[o] - base - TLOG_MARK
-        if f not in (0, 1, 2):
+        if not 0 <= f < TLOG_FRAMES:
             continue
         nib = [x - base for x in report[o + 1: o + 5]]
         if all(0 <= x < 16 for x in nib):
@@ -497,7 +517,7 @@ def find_telemetry_keys(report: bytes, base: int = TLOG_BASE_DEF) -> tuple[int, 
 
 class TelemetryDecoder:
     """Feeds raw reports; returns a TlogRecord (or a ValueError text) when the
-    three frames of one record are complete. A frame out of order restarts."""
+    five frames of one record are complete. A frame out of order restarts."""
 
     def __init__(self, base: int = TLOG_BASE_DEF):
         self.base = base
@@ -515,15 +535,15 @@ class TelemetryDecoder:
         else:
             self._parts = []
             return f"frame {f} out of order"
-        if len(self._parts) < 3:
+        if len(self._parts) < TLOG_FRAMES:
             return None
         b, self._parts = b"".join(self._parts), []
         c = 0x5A
-        for x in b[:5]:
+        for x in b[:-1]:
             c ^= x
-        if c != b[5]:
+        if c != b[-1]:
             return f"checksum mismatch in {b.hex()}"
-        return TlogRecord(seq=b[0] | b[1] << 8, k_now=b[2], k_probe=b[3], rflags=b[4])
+        return TlogRecord(b[0] | b[1] << 8, *b[2:8])
 
 
 # ------------------------------------------------------------------ INFO

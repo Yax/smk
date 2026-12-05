@@ -23,3 +23,7 @@ void rfb_p76_tick(void);
 // argument before it changes anything; returns an RFB_ST_* status. Writes
 // RFB_P76_LEN bytes to out on OK.
 uint8_t rfb_p76_op(const __xdata uint8_t *p, __xdata uint8_t *out);
+
+// TLOG probe: hold P7.6 = 0 whatever the mode while on; off = the mode's
+// level again. Applied at once.
+void rfb_p76_force_low(bool on);

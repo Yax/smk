@@ -69,6 +69,9 @@ from .protocol import (
     TLOG_FLAGS,
     TLOG_LINK_DEF,
     TLOG_PROBE_MAX,
+    TLOG_BLANK_DEF,
+    TLOG_BLANK_MAX,
+    TLOG_MID_DEF,
     decode_lpdlog_buckets,
     decode_p76,
     decode_tlog_header,
@@ -245,12 +248,17 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
     p.add_argument("--count", type=int, default=0, metavar="N",
                    help="pulse with --every: N pulses (1..255), 0 = until changed (default)")
     p = sub.add_parser("tlog", help="time series in the keyboard's RAM (+ BT telemetry)")
-    p.add_argument("action", choices=[a for a in TLOG_ACTIONS if a != "records"] + ["dump"])
+    p.add_argument("action", choices=[a for a in TLOG_ACTIONS if a not in ("records", "probecfg")] + ["dump"])
     p.add_argument("--period", type=float, default=10.0, metavar="S",
                    help="start: one record every S seconds (0.1..6553.5, 100 ms ticks of the "
                         "firmware's hardware time base; default 10)")
     p.add_argument("--probe", type=int, default=0, metavar="MS",
-                   help=f"start: per record, P7.6 = 0 for MS ms then a second LPD sweep (0..{TLOG_PROBE_MAX})")
+                   help=f"start: per record, P7.6 = 0 for MS ms (0..{TLOG_PROBE_MAX}), then sweeps "
+                        "k_lit, blank the LEDs, k_blank0, k_blank50 (--mid), k_blank2 (--blank)")
+    p.add_argument("--blank", type=int, default=TLOG_BLANK_DEF, metavar="MS",
+                   help=f"start: k_blank2 this long after the blank (0..{TLOG_BLANK_MAX}, default {TLOG_BLANK_DEF})")
+    p.add_argument("--mid", type=int, default=TLOG_MID_DEF, metavar="MS",
+                   help=f"start: k_blank50 this long after the blank (0..--blank, default {TLOG_MID_DEF})")
     for flag, name in (("--bt", "bt"), ("--always", "always"), ("--link-once", "link_once"),
                        ("--link-each", "link_each"), ("--wake", "wake")):
         p.add_argument(flag, dest="tf_" + name, action="store_true",
@@ -394,7 +402,7 @@ def format_tlog_header(h) -> str:
     fl = " ".join(n for n, v in TLOG_FLAGS.items() if h.flags & v) or "-"
     return (f"{'running' if h.running else 'stopped'}: {h.total} records (ring {h.cap}, "
             f"oldest held {h.oldest}), one per {h.period} ticks (~{h.period / 10:g} s), "
-            f"probe {h.probe_ms} ms, flags {fl}\n"
+            f"probe {h.probe_ms} ms (blank: {h.mid_ms} / {h.blank_ms} ms), flags {fl}\n"
             f"ticks {h.ticks}, next in {h.next_in}; BT base {h.base:#04x} link {h.link}, "
             f"bursts {h.bursts}, all-ACK bursts {h.acks}")
 
@@ -924,6 +932,10 @@ class Session:
             period = round(args.period * 10)
             if not 1 <= period <= 0xFFFF or not 0 <= args.probe <= TLOG_PROBE_MAX:
                 raise UsageError(f"tlog start: --period 0.1..6553.5 s, --probe 0..{TLOG_PROBE_MAX} ms")
+            if not 0 <= args.mid <= args.blank <= TLOG_BLANK_MAX:
+                raise UsageError(f"tlog start: 0 <= --mid <= --blank <= {TLOG_BLANK_MAX} ms")
+            self.req(Op.TLOG, TLOG_ACTIONS["probecfg"], args.blank & 0xFF, args.blank >> 8,
+                     args.mid & 0xFF, args.mid >> 8)
             flags = 0
             for name, v in TLOG_FLAGS.items():
                 if getattr(args, "tf_" + name):

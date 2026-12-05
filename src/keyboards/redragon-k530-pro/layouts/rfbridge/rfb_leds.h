@@ -15,3 +15,7 @@ void rfb_leds_init(void);
 
 // LEDS op; p = params p0..p4. Writes RFB_LEDS_LEN bytes to out on OK.
 uint8_t rfb_leds_op(const __xdata uint8_t *p, __xdata uint8_t *out);
+
+// TLOG probe: LEDs dark (true) or back (false) while the drain is on; the
+// tick and the frame buffer keep running. Does nothing while off.
+void rfb_leds_blank(bool blank);

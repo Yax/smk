@@ -23,11 +23,19 @@ static uint8_t mirror_level(void)
     return (P7 & CABLE_DETECT_P7_5) ? 0 : 1;
 }
 
+static __xdata bool force_low;
+
+void rfb_p76_force_low(bool on)
+{
+    force_low = on;
+    rfb_p76_apply();
+}
+
 void rfb_p76_apply(void)
 {
     uint8_t lvl;
 
-    if (p76.mode == RFB_P76_LOW) {
+    if (force_low || p76.mode == RFB_P76_LOW) {
         lvl = 0;
     } else if (p76.mode == RFB_P76_HIGH) {
         lvl = 1;

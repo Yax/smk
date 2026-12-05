@@ -152,25 +152,39 @@
 //     is max(0, total - RFB_TLOG_CAP).
 //   BTCFG (4): p1 usage base (RFB_TLOG_BASE_MIN..MAX), p2 BT link for
 //     link-mode (1..3). Header after.
-//   SAMPLE (5): take one record now (also while stopped; with the flags of
-//     the last START), then the header.
+//   SAMPLE (5): start one record now (also while stopped; with the flags of
+//     the last START), then the header. Ignored while a record is in progress.
+//   PROBECFG (6): p1..p2 blank_ms (u16, 0..RFB_TLOG_BLANK_MAX; default
+//     RFB_TLOG_BLANK_DEF), p3..p4 mid_ms (u16, 0..blank_ms; default
+//     RFB_TLOG_MID_DEF). Header after.
 // Header: [running, flags, probe_ms, period u16, total u16, cap u16,
 //   ticks u32 (since START), next_in u16 (ticks to the next record),
-//   usage_base, bt_link, bt_bursts u16, bt_acks u16, rec_len]
-// Record: [k_now, k_probe, rflags]. k_now = LPD k with P7.6 as driven
-//   (bit RFB_TLOG_R_P76); k_probe = LPD k after P7.6 = 0 for probe_ms
-//   (0xFF if probe_ms = 0), then P7.6 is restored at once.
+//   usage_base, bt_link, bt_bursts u16, bt_acks u16, rec_len, blank_ms u16,
+//   mid_ms u16]
+// Record: [k_now, k_lit, k_blank0, k_blank50, k_blank2, rflags]. k_now = LPD k with
+//   P7.6 as driven (bit RFB_TLOG_R_P76). With probe_ms > 0 the record then
+//   runs a sequence, all with P7.6 held 0 (boost off): wait probe_ms
+//   (blocking, <= 200 ms), sweep = k_lit (LEDs as they are); blank the LEDs
+//   if the drain is on (the LED tick keeps running, the frame buffer is
+//   kept), wait 2 ms, sweep = k_blank0; on the time base (main loop and host
+//   ops keep running) sweep = k_blank50 mid_ms after the blank and
+//   k_blank2 blank_ms after it (10 ms steps); unblank, P7.6
+//   back to its mode. The record is stored (and sent) at the end. Without
+//   probe the four are 0xFF. STOP / START abort a sequence (unblank,
+//   P7.6 back) and drop that record.
 // BT telemetry (flag BT; only while cable = 0 unless ALWAYS): after each
-//   record, three cmd 0x02 key frames then the empty one (flag 1). Frame i
-//   (0..2): k1 = base + 13 + i, k2..k5 = base + nibble (high first) of
-//   telemetry bytes 2i, 2i+1. Telemetry bytes: [seq u16, k_now, k_probe,
-//   rflags, chk = 0x5A ^ the 5 before]. Frames are RFB_TLOG_GAP_MS apart.
+//   record, five cmd 0x02 key frames then the empty one (flag 1). Frame i
+//   (0..4): k1 = base + 11 + i, k2..k5 = base + nibble (high first) of
+//   telemetry bytes 2i, 2i+1. Telemetry bytes: [seq u16, the 6 record
+//   bytes, 0, chk = 0x5A ^ the 9 before]. Frames are
+//   RFB_TLOG_GAP_MS apart.
 #define RFB_TLOG_READ    0
 #define RFB_TLOG_START   1
 #define RFB_TLOG_STOP    2
 #define RFB_TLOG_RECORDS 3
 #define RFB_TLOG_BTCFG   4
 #define RFB_TLOG_SAMPLE  5
+#define RFB_TLOG_PROBECFG 6
 
 #define RFB_TLOG_F_BT        0x01 // BT telemetry frames
 #define RFB_TLOG_F_ALWAYS    0x02 // ... also while cable = 1
@@ -187,10 +201,10 @@
 #define RFB_TLOG_R_ACK    0x20 // ... and ACK toggled on every one of them
 #define RFB_TLOG_R_NONMON 0x40 // a sweep mask was not monotonic
 
-#define RFB_TLOG_CAP        480
-#define RFB_TLOG_REC_LEN    3
-#define RFB_TLOG_READ_MAX   8
-#define RFB_TLOG_HDR_LEN    22
+#define RFB_TLOG_CAP        400
+#define RFB_TLOG_REC_LEN    6
+#define RFB_TLOG_READ_MAX   4
+#define RFB_TLOG_HDR_LEN    26
 #define RFB_TLOG_PROBE_MAX  200
 #define RFB_TLOG_PERIOD_DEF 100 // ticks (~10 s)
 #define RFB_TLOG_BASE_DEF   0x68 // F13: proven to reach the host
@@ -198,7 +212,11 @@
 #define RFB_TLOG_BASE_MAX   0xF0
 #define RFB_TLOG_LINK_DEF   2    // BT2
 #define RFB_TLOG_GAP_MS     20
-#define RFB_TLOG_MARK       13   // k1 = base + 13 + frame index
+#define RFB_TLOG_MARK       11   // k1 = base + 11 + frame index
+#define RFB_TLOG_FRAMES     5
+#define RFB_TLOG_BLANK_DEF  2000 // ms
+#define RFB_TLOG_BLANK_MAX  5000
+#define RFB_TLOG_MID_DEF    50 // ms
 
 // LEDS: LED drain, the default layout's verified RGB matrix driver (layouts/
 // default/indicators.c) with FX_SOLID: all key LEDs static white at a

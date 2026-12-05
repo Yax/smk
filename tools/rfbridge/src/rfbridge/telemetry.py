@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import device
 from .protocol import (
+    K_FIELDS,
     TLOG_RFLAGS,
     TelemetryDecoder,
     TlogHeader,
@@ -29,7 +30,8 @@ TICK_S_NOMINAL = 0.1
 RESCAN_S = 2.0
 READ_POLL_S = 0.5
 
-CSV_FIELDS = ["host_time", "seq", "est_time", "k_now", "v_now", "k_probe", "v_probe",
+CSV_FIELDS = ["host_time", "seq", "est_time", "k_now", "v_now", "k_lit", "v_lit",
+              "k_blank0", "v_blank0", "k_blank50", "v_blank50", "k_blank2", "v_blank2",
               "cable", "p76", "leds", "pulse", "bt", "ack", "nonmon", "rflags"]
 
 
@@ -73,9 +75,10 @@ def k_volts(k: int) -> str:
 
 def record_row(r: TlogRecord, host_time: str = "", est_time: str = "") -> dict:
     row = {"host_time": host_time, "seq": r.seq, "est_time": est_time,
-           "k_now": r.k_now, "v_now": k_volts(r.k_now),
-           "k_probe": "" if r.k_probe == 0xFF else r.k_probe, "v_probe": k_volts(r.k_probe),
            "rflags": f"{r.rflags:02X}"}
+    for name, k in zip(K_FIELDS, r.ks):
+        row[name] = "" if k == 0xFF else k
+        row["v_" + name[2:]] = k_volts(k)
     for name in TLOG_RFLAGS:
         row[name] = r.flag(name)
     return row
@@ -140,8 +143,9 @@ def write_csv(path: Path, rows: list[dict], append: bool = False) -> None:
 
 def format_record(r: TlogRecord, when: str = "") -> str:
     fl = " ".join(n for n in TLOG_RFLAGS if r.flag(n))
-    probe = "-" if r.k_probe == 0xFF else f"{r.k_probe:2d} ({k_volts(r.k_probe)} V)"
-    return f"{r.seq:5d} {when:19s} k_now {r.k_now:2d} ({k_volts(r.k_now)} V)  k_probe {probe}  [{fl}]"
+    ks = "  ".join(f"{name[2:]} " + ("-" if k == 0xFF else f"{k:2d} ({k_volts(k)} V)")
+                   for name, k in zip(K_FIELDS, r.ks))
+    return f"{r.seq:5d} {when:19s} {ks}  [{fl}]"
 
 
 def listen(session, name: str | None, base: int, csv_path: Path, seconds: float | None,

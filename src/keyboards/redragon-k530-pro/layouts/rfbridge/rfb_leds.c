@@ -68,3 +68,13 @@ uint8_t rfb_leds_op(const __xdata uint8_t *p, __xdata uint8_t *out)
     out[2] = (ET2 && TR2) ? 1 : 0;
     return RFB_ST_OK;
 }
+
+void rfb_leds_blank(bool blank)
+{
+    if (on) {
+        // FX_OFF: indicators_update_step() raises no sink (and renders nothing:
+        // the frame buffer is kept), so the next subframe is dark; FX_SOLID
+        // lights the same frame again.
+        user_settings.led_effect = blank ? FX_OFF : FX_SOLID;
+    }
+}

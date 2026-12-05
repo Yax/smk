@@ -631,9 +631,17 @@ def test_tlog_start_flags_and_state(tmp_path, monkeypatch):
     monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
     rc, out, err, b = run(["tlog", "start", "--period", "10", "--probe", "50", "--bt", "--link-once"])
     assert rc == 0, err
-    assert b.calls == [(Op.TLOG, (1, 100, 0, 50, 0x05))]
+    assert b.calls == [(Op.TLOG, (6, 0xD0, 0x07, 50, 0)), (Op.TLOG, (1, 100, 0, 50, 0x05))]
     assert "flags bt link_once" in out
     assert json.loads((tmp_path / "tlog-state.json").read_text())["period_ticks"] == 100
+
+
+def test_tlog_start_blank_mid_args():
+    rc, out, err, b = run(["tlog", "start", "--probe", "50", "--blank", "3000", "--mid", "100"])
+    assert rc == 0, err
+    assert b.calls[0] == (Op.TLOG, (6, 3000 & 0xFF, 3000 >> 8, 100, 0))
+    assert run(["tlog", "start", "--blank", "100", "--mid", "200"])[0] == 2
+    assert run(["tlog", "start", "--blank", "6000"])[0] == 2
 
 
 def test_tlog_start_bad_period():
@@ -653,11 +661,12 @@ def test_tlog_dump_reads_all_and_writes_csv(tmp_path, monkeypatch):
     csv_path = tmp_path / "d.csv"
     rc, out, err, b = run(["tlog", "dump", "--csv", str(csv_path)])
     assert rc == 0, err
-    assert b.calls == [(Op.TLOG, (0,)), (Op.TLOG, (3, 0, 0)), (Op.TLOG, (3, 8, 0))]
+    assert b.calls == [(Op.TLOG, (0,)), (Op.TLOG, (3, 0, 0)), (Op.TLOG, (3, 4, 0)), (Op.TLOG, (3, 8, 0))]
     rows = csv_path.read_text().splitlines()
     assert len(rows) == 11 and rows[0].startswith("host_time,seq,est_time,k_now")
     assert "firmware time base, 100 ms/tick" in out
-    assert "k_probe  3 (2.70-2.85 V)" in out
+    assert "lit  9 (3.60-3.75 V)  blank0  8 (3.45-3.60 V)  blank50  7 (3.30-3.45 V)  blank2  3 (2.70-2.85 V)" in out
+    assert rows[0].startswith("host_time,seq,est_time,k_now,v_now,k_lit")
 
 
 def test_leds_on_off():
@@ -672,7 +681,7 @@ def test_leds_on_off():
 def test_telemetry_listen_decodes_and_survives_gone(tmp_path):
     from rfbridge import protocol as p
 
-    keys = p.telemetry_keys(7, 15, 3, 0x12)
+    keys = p.telemetry_keys(7, (15, 9, 8, 7, 3, 0x12))
     reports = [(0.0, bytes([1, 0, 0]) + keys[0] + b"\0"), d.DeviceGone("/dev/hidraw3: gone")]
     later = [(0.0, bytes([1, 0, 0]) + k + b"\0") for k in keys] + [(0.0, bytes(9))]
     lis = [FakeListener(reports), FakeListener(later)]

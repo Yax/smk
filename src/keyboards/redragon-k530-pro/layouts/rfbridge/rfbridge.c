@@ -250,7 +250,7 @@ static void background_task(void)
 {
     uint16_t now = rfb_time_now();
 
-    if (rfb_tlog_running()) {
+    if (rfb_tlog_active()) {
         rfb_tlog_poll(now);
     }
     if (!rfb_lpd_logging() && !rfb_p76_timed()) {

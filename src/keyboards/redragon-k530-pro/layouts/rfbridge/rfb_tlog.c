@@ -17,7 +17,13 @@ static __xdata struct {
     uint16_t period, total, bursts, acks;
     uint16_t last_now;          // time base at the last poll
     uint32_t elapsed, next_due; // 10 ms steps since START; when the next record is due
+    uint16_t blank_ms, mid_ms;
+    bool     busy, mid_done;              // a probe sequence is waiting (blank_ms)
+    uint16_t wait_t0;           // time base when the wait began
+    uint8_t  fl;                // rflags of the record in progress
 } tl;
+
+static __xdata uint8_t cur[RFB_TLOG_REC_LEN]; // the record in progress
 
 static __xdata uint8_t tx_info[4];
 
@@ -35,6 +41,9 @@ void rfb_tlog_init(void)
     tl.base    = RFB_TLOG_BASE_DEF;
     tl.link    = RFB_TLOG_LINK_DEF;
     tl.link_sent = false;
+    tl.blank_ms  = RFB_TLOG_BLANK_DEF;
+    tl.mid_ms    = RFB_TLOG_MID_DEF;
+    tl.busy      = false;
 }
 
 bool rfb_tlog_running(void)
@@ -93,17 +102,19 @@ static bool send_keys(const __xdata uint8_t *k5)
     return send_frame(29);
 }
 
-bool rfb_tlog_send(uint16_t seq, const __xdata uint8_t *rec3)
+bool rfb_tlog_send(uint16_t seq, const __xdata uint8_t *rec)
 {
-    static __xdata uint8_t b[6], k5[5];
+    static __xdata uint8_t b[2 * RFB_TLOG_FRAMES], k5[5];
     bool all = true;
 
     b[0] = (uint8_t)seq;
     b[1] = (uint8_t)(seq >> 8);
-    b[2] = rec3[0];
-    b[3] = rec3[1];
-    b[4] = rec3[2];
-    b[5] = 0x5A ^ b[0] ^ b[1] ^ b[2] ^ b[3] ^ b[4];
+    b[8] = 0;
+    b[9] = 0x5A ^ b[0] ^ b[1];
+    for (uint8_t i = 0; i < RFB_TLOG_REC_LEN; i++) {
+        b[2 + i] = rec[i];
+        b[9] ^= rec[i];
+    }
 
     if ((tl.flags & RFB_TLOG_F_WAKE)) {
         send_short(0x0B, 0, 0);
@@ -114,7 +125,7 @@ bool rfb_tlog_send(uint16_t seq, const __xdata uint8_t *rec3)
         tl.link_sent = true;
         gap();
     }
-    for (uint8_t f = 0; f < 3; f++) {
+    for (uint8_t f = 0; f < RFB_TLOG_FRAMES; f++) {
         k5[0] = tl.base + RFB_TLOG_MARK + f;
         k5[1] = tl.base + (b[2 * f] >> 4);
         k5[2] = tl.base + (b[2 * f] & 0x0F);
@@ -131,50 +142,47 @@ bool rfb_tlog_send(uint16_t seq, const __xdata uint8_t *rec3)
     return all;
 }
 
-static void take_record(void)
+// One sweep; its k, and RFB_TLOG_R_NONMON into tl.fl if the mask is not
+// monotonic.
+static uint8_t sweep_k(void)
 {
-    __xdata uint8_t *r = ring[tl.total % RFB_TLOG_CAP];
-    uint8_t  fl  = 0;
     uint16_t mask = rfb_lpd_sweep();
     uint8_t  k    = rfb_lpd_k(mask);
-
     if (!monotonic(mask, k)) {
-        fl |= RFB_TLOG_R_NONMON;
+        tl.fl |= RFB_TLOG_R_NONMON;
     }
-    if (rfb_p76_level()) {
-        fl |= RFB_TLOG_R_P76;
+    return k;
+}
+
+static void wait_ms(uint8_t ms)
+{
+    for (uint8_t i = 0; i < ms; i++) {
+        watchdog_kick();
+        delay_us(1000);
     }
-    r[0] = k;
-    r[1] = 0xFF;
-    if (tl.probe_ms) {
-        // P7.6 low for probe_ms, one sweep, then the mode's level at once.
-        // Blocking: no main loop pass (and no other P7.6 write) in between.
-        LDO_CTRL = 0;
-        for (uint8_t i = 0; i < tl.probe_ms; i++) {
-            watchdog_kick();
-            delay_us(1000);
-        }
-        mask = rfb_lpd_sweep();
-        rfb_p76_apply();
-        k    = rfb_lpd_k(mask);
-        r[1] = k;
-        if (!monotonic(mask, k)) {
-            fl |= RFB_TLOG_R_NONMON;
-        }
-    }
+}
+
+// The rest of a record (after the sequence, if any): flags, store, send.
+static void finish_record(void)
+{
+    __xdata uint8_t *r = ring[tl.total % RFB_TLOG_CAP];
+
     if (cable()) {
-        fl |= RFB_TLOG_R_CABLE;
+        tl.fl |= RFB_TLOG_R_CABLE;
     }
     if (rfb_leds_on()) {
-        fl |= RFB_TLOG_R_LEDS;
+        tl.fl |= RFB_TLOG_R_LEDS;
     }
     if (rfb_p76_timed()) {
-        fl |= RFB_TLOG_R_PULSE;
+        tl.fl |= RFB_TLOG_R_PULSE;
     }
-    r[2] = fl;
-    if ((tl.flags & RFB_TLOG_F_BT) && (!(fl & RFB_TLOG_R_CABLE) || (tl.flags & RFB_TLOG_F_ALWAYS))) {
+    cur[5] = tl.fl;
+    for (uint8_t i = 0; i < RFB_TLOG_REC_LEN; i++) {
+        r[i] = cur[i];
+    }
+    if ((tl.flags & RFB_TLOG_F_BT) && (!(tl.fl & RFB_TLOG_R_CABLE) || (tl.flags & RFB_TLOG_F_ALWAYS))) {
         bool ack = rfb_tlog_send(tl.total, r);
-        r[2] |= RFB_TLOG_R_BT | (ack ? RFB_TLOG_R_ACK : 0);
+        r[5] |= RFB_TLOG_R_BT | (ack ? RFB_TLOG_R_ACK : 0);
         if (tl.bursts != 0xFFFF) {
             tl.bursts++;
         }
@@ -187,15 +195,75 @@ static void take_record(void)
     }
 }
 
+// Ends a probe sequence: LEDs back, P7.6 back to its mode.
+static void probe_release(void)
+{
+    rfb_leds_blank(false);
+    rfb_p76_force_low(false);
+    tl.busy = false;
+}
+
+static void begin_record(void)
+{
+    tl.fl = 0;
+    if (rfb_p76_level()) {
+        tl.fl |= RFB_TLOG_R_P76;
+    }
+    cur[0] = sweep_k();
+    cur[1] = cur[2] = cur[3] = cur[4] = 0xFF;
+    if (!tl.probe_ms) {
+        finish_record();
+        return;
+    }
+    rfb_p76_force_low(true); // boost off until probe_release()
+    wait_ms(tl.probe_ms);
+    cur[1] = sweep_k(); // k_lit
+    rfb_leds_blank(true);
+    wait_ms(2); // the lit subframe ends (subframes are <= 0.5 ms)
+    cur[2] = sweep_k(); // k_blank0
+    tl.wait_t0  = rfb_time_now();
+    tl.mid_done = false;
+    tl.busy     = true; // k_blank50 and k_blank2 later, from rfb_tlog_poll()
+}
+
+static void probe_step(uint16_t now)
+{
+    uint16_t dt = (uint16_t)(now - tl.wait_t0);
+    if (!tl.mid_done) {
+        if (dt < (tl.mid_ms + 9) / 10) {
+            return;
+        }
+        cur[3]      = sweep_k(); // k_blank50
+        tl.mid_done = true;
+    }
+    if (dt < (tl.blank_ms + 9) / 10) {
+        return;
+    }
+    cur[4] = sweep_k(); // k_blank2
+    probe_release();
+    finish_record();
+}
+
+bool rfb_tlog_active(void)
+{
+    return tl.running || tl.busy;
+}
+
 void rfb_tlog_poll(uint16_t now)
 {
-    tl.elapsed += (uint16_t)(now - tl.last_now); // polled far more often than the 655 s wrap
+    if (tl.running) {
+        tl.elapsed += (uint16_t)(now - tl.last_now); // polled far more often than the 655 s wrap
+    }
     tl.last_now = now;
-    if (tl.elapsed >= tl.next_due) {
-        // One record per poll; a late poll (a long WATCH) takes the missed
-        // ones on the next passes, each at its own slot in `seq`.
+    if (tl.busy) {
+        probe_step(now);
+        return;
+    }
+    if (tl.running && tl.elapsed >= tl.next_due) {
+        // One record at a time; a late poll (a long WATCH, a probe longer
+        // than the period) takes the missed ones next, each in its own seq.
         tl.next_due += (uint32_t)tl.period * 10;
-        take_record();
+        begin_record();
     }
 }
 
@@ -225,6 +293,10 @@ static void header(__xdata uint8_t *out, uint8_t *n)
     out[19] = (uint8_t)tl.acks;
     out[20] = (uint8_t)(tl.acks >> 8);
     out[21] = RFB_TLOG_REC_LEN;
+    out[22] = (uint8_t)tl.blank_ms;
+    out[23] = (uint8_t)(tl.blank_ms >> 8);
+    out[24] = (uint8_t)tl.mid_ms;
+    out[25] = (uint8_t)(tl.mid_ms >> 8);
     *n      = RFB_TLOG_HDR_LEN;
 }
 
@@ -241,9 +313,9 @@ static void records(uint16_t seq, __xdata uint8_t *out, uint8_t *n)
     while (k < RFB_TLOG_READ_MAX && seq < tl.total) {
         const __xdata uint8_t *r = ring[seq % RFB_TLOG_CAP];
         __xdata uint8_t       *o = out + 3 + k * RFB_TLOG_REC_LEN;
-        o[0] = r[0];
-        o[1] = r[1];
-        o[2] = r[2];
+        for (uint8_t i = 0; i < RFB_TLOG_REC_LEN; i++) {
+            o[i] = r[i];
+        }
         k++;
         seq++;
     }
@@ -262,6 +334,9 @@ uint8_t rfb_tlog_op(const __xdata uint8_t *p, __xdata uint8_t *out, uint8_t *n)
             if (u == 0 || p[3] > RFB_TLOG_PROBE_MAX || (p[4] & ~RFB_TLOG_F_ALL)) {
                 return RFB_ST_BAD_ARG;
             }
+            if (tl.busy) {
+                probe_release(); // that record is dropped
+            }
             tl.period    = u;
             tl.probe_ms  = p[3];
             tl.flags     = p[4];
@@ -275,8 +350,20 @@ uint8_t rfb_tlog_op(const __xdata uint8_t *p, __xdata uint8_t *out, uint8_t *n)
             tl.running   = true;
             break;
         case RFB_TLOG_STOP:
+            if (tl.busy) {
+                probe_release(); // that record is dropped
+            }
             tl.running = false;
             break;
+        case RFB_TLOG_PROBECFG: {
+            uint16_t mid = (uint16_t)p[3] | ((uint16_t)p[4] << 8);
+            if (u > RFB_TLOG_BLANK_MAX || mid > u) {
+                return RFB_ST_BAD_ARG;
+            }
+            tl.blank_ms = u;
+            tl.mid_ms   = mid;
+            break;
+        }
         case RFB_TLOG_RECORDS:
             records(u, out, n);
             return RFB_ST_OK;
@@ -288,7 +375,9 @@ uint8_t rfb_tlog_op(const __xdata uint8_t *p, __xdata uint8_t *out, uint8_t *n)
             tl.link = p[2];
             break;
         case RFB_TLOG_SAMPLE:
-            take_record();
+            if (!tl.busy) {
+                begin_record();
+            }
             break;
         default:
             return RFB_ST_BAD_ARG;
