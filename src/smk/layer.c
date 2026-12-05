@@ -136,8 +136,3 @@ uint16_t layer_get_keycode(uint8_t row, uint8_t col, bool pressed)
     }
     return keymaps[key_layer[col][row]][row][col];
 }
-
-void set_action_layer(uint8_t layer)
-{
-    layer_state_set(layer ? (uint8_t)1 << layer : 0);
-}

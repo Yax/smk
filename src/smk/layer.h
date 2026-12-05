@@ -46,7 +46,3 @@ uint8_t update_tri_layer_state(uint8_t state, uint8_t layer1, uint8_t layer2, ui
 // layer of the key. Release: reads the stored layer. Returns the keycode on
 // that layer.
 uint16_t layer_get_keycode(uint8_t row, uint8_t col, bool pressed);
-
-// Temporary: layer_state_set(layer ? 1 << layer : 0). Only the K530 default
-// layout calls it; it goes away when that layout uses layer_on/layer_off.
-void set_action_layer(uint8_t layer);
