@@ -180,7 +180,7 @@ class TestKeyboardReport(unittest.TestCase):
 class TestKeyEvent(unittest.TestCase):
     """End to end with NO cold injection: a physical key press propagates through
     the real scan path (Timer2 ISR -> matrix scan -> matrix_task ->
-    process_key_state -> HID report on EP1).
+    process_key_event -> HID report on EP1).
 
     The key matrix is the *board's* hardware, emulated test-side
     (devices.KeyMatrix): the simulator exposes the GPIO ports, and the test pulls

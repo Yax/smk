@@ -32,7 +32,7 @@ def setUpModule():
 
 class TestWorstCaseStack(unittest.TestCase):
     """Drive the deepest stack path reachable in simulation -- a real key press
-    (matrix scan -> process_key_state -> EP1 report) with the deepest USB ISR
+    (matrix scan -> process_key_event -> EP1 report) with the deepest USB ISR
     (GET_DESCRIPTOR's descriptor handler) nested over it -- and verify the firmware
     reaches the end without overflowing the stack. The peak is read back from a
     sentinel the harness paints after boot; uCsim's stack tracking is the backstop.
@@ -47,7 +47,7 @@ class TestWorstCaseStack(unittest.TestCase):
             kb.boot(usb=True)
             kb.paint_stack()                  # sentinel above the live frame
             kb.mark_usb_configured()          # enumerated host: usb_send_* gates on CONFIGURED
-            kb.matrix.press(1, 2)             # KC_A: real scan -> process_key_state -> EP1
+            kb.matrix.press(1, 2)             # KC_A: real scan -> process_key_event -> EP1
             reps = kb.scan_for_report()
             kb.nest_usb_descriptor()          # deepest USB ISR nested over the main loop
             peak = kb.stack_highwater()

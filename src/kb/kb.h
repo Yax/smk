@@ -15,5 +15,6 @@ bool kb_process_record(uint16_t keycode, bool key_pressed);
 // layout hook (layer.c). Returns the mask to store; the default returns state.
 uint8_t kb_layer_state_set(uint8_t state);
 uint8_t kb_default_layer_state_set(uint8_t state);
+
 void kb_update_switches();
 void kb_update();

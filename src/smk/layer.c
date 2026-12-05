@@ -114,6 +114,9 @@ uint8_t update_tri_layer_state(uint8_t state, uint8_t layer1, uint8_t layer2, ui
 
 // QMK layer_switch_get_layer(): the highest active layer that is not
 // transparent at this position; layer 0 if every active layer is.
+// Unlike QMK, which returns KC_TRNS for a layer above the keymap's layer
+// count, an active bit above that count reads past keymaps[]: a layout error
+// the core does not detect.
 static uint8_t layer_switch_get_layer(uint8_t row, uint8_t col)
 {
     uint8_t layers = layer_state | default_layer_state;
