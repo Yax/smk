@@ -31,6 +31,10 @@ extern volatile __data uint8_t rfb_leds_p76; // P7.6 level last driven
 
 bool rfb_leds_on(void);
 
+// After a K530 sleep on battery (k530_sleep_state.count changed): gate DOWN
+// and dark. Call with interrupts off; the tick ISR runs the same check.
+void rfb_leds_sleep_check(void);
+
 // Called once from rfbridge_task's first pass: LED effect off in RAM (the
 // settings sector may hold another image's effect; nothing is written).
 void rfb_leds_init(void);

@@ -43,6 +43,8 @@ void rfb_p76_apply(void)
     {
         uint8_t cable = (P7 & CABLE_DETECT_P7_5) ? 1 : 0;
 
+        rfb_leds_sleep_check(); // a sleep since the last pass restarts the settle wait
+
         if (force_low || p76.mode == RFB_P76_LOW) {
             lvl = 0;
         } else if (p76.mode == RFB_P76_HIGH) {

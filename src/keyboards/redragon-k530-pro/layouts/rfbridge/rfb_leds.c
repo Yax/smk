@@ -8,6 +8,7 @@
 #include "tick.h"
 #include "user_matrix.h"
 #include "kbdef.h"
+#include "k530_sleep.h"
 
 // The driver is layouts/default/indicators.c, unchanged (verified on the
 // board: PWM polarity, colour planes, row-5 swap): FX_SOLID = white at
@@ -24,6 +25,11 @@ _Static_assert(RFB_LEDS_BRIGHTNESS_MAX <= 255, "brightness is 8-bit");
 
 static __xdata bool     on, host_blank;
 static __xdata uint16_t settle_t0;
+// k530_sleep_state.count the gate has seen. A K530 sleep (user_sleep.c) sets
+// P7.6 = 0 and then = !P7.5 at the wake, inside sleep_task(), so the gate never
+// sees the boost go off. A new count on battery means "boost just restarted":
+// dark and DOWN, so the next rfb_leds_power() starts the settle wait over.
+static __xdata uint8_t sleep_seen;
 
 volatile __data uint8_t rfb_leds_pwr = RFB_PWR_DOWN;
 volatile __data uint8_t rfb_leds_p76 = 1;
@@ -42,6 +48,34 @@ void rfb_leds_init(void)
     // time base (a settle_t0 taken before it would be meaningless). The next
     // main loop pass starts the settle time on battery.
     rfb_leds_pwr = RFB_PWR_DOWN;
+    sleep_seen   = k530_sleep_state.count;
+}
+
+// Tick ISR (indicators_pre_update, before each subframe) and rfb_p76_apply
+// (interrupts off). sleep_task() resumes the tick before the next bridge
+// pass, so the ISR side is the one that closes the window. No locals: it
+// runs in both contexts.
+static void sleep_check(void)
+{
+    if (k530_sleep_state.count != sleep_seen) {
+        sleep_seen = k530_sleep_state.count;
+        if (!(P7 & CABLE_DETECT_P7_5)) {
+            rfb_leds_pwr             = RFB_PWR_DOWN;
+            user_settings.led_effect = FX_OFF; // this subframe raises no sink
+        }
+    }
+}
+
+void rfb_leds_sleep_check(void)
+{
+    sleep_check();
+}
+
+// Overrides the empty default of src/user (user.lib): runs in the tick ISR
+// right before indicators_update_step().
+void indicators_pre_update(void)
+{
+    sleep_check();
 }
 
 static bool power_ok(void)
