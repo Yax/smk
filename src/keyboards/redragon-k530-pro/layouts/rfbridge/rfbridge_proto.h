@@ -87,8 +87,9 @@
 // LPD (no params). Data: [mask u16, k, cable (P7.5 level)].
 #define RFB_LPD_LEVELS 16
 #define RFB_LPD_LEN    4
-// LPDLOG: p0 action. A background sweep every RFB_LPDLOG_PERIOD_MS (approx.,
-// main loop paced, see rfb_lpd.c) while running; it keeps going without USB.
+// LPDLOG: p0 action. A background sweep every RFB_LPDLOG_PERIOD_MS (100 ms
+// ticks of the 10 ms hardware time base, rfb_time.c) while running; it keeps
+// going without USB.
 // Data (READ/START/STOP, after the action): [running, count u16, k_min,
 // k_max, last_mask u16, last_k, last_cable, count_c0 u16, count_c1 u16,
 // k_min_c0, k_max_c0, k_min_c1, k_max_c1, nonmono u16, last_p76]
@@ -121,8 +122,7 @@
 // boot default), PULSE (3), READ (0xFF, changes nothing).
 // PULSE: p1 low ticks (1..255), p2 period ticks (0 = one pulse; else
 // > low), p3 count (pulses, 0 = endless; must be 1 with period 0). A tick is
-// one background pace step, ~RFB_LPDLOG_PERIOD_MS (main loop paced, as
-// LPDLOG). Each pulse starts with P7.6 = 0 for `low` ticks, then MIRROR
+// one 100 ms tick of the hardware time base (as LPDLOG). Each pulse starts with P7.6 = 0 for `low` ticks, then MIRROR
 // until the period ends. After the last pulse the mode is MIRROR. The
 // firmware runs the schedule itself: it needs no host, so a pulse always ends
 // even with USB gone. A reset (brown-out) gives MIRROR again.
@@ -136,8 +136,9 @@
 #define RFB_P76_READ   0xFF
 #define RFB_P76_LEN    9
 
-// TLOG: time series in XRAM, one record every `period` background ticks
-// (~100 ms each, main loop paced; host calibrates with `ticks`). It needs no
+// TLOG: time series in XRAM, one record every `period` x 100 ms of the
+// hardware time base (PWM2 bank, 10 ms steps, rfb_time.c), counted from
+// START; ticks = 100 ms units since START. It needs no
 // host: it runs on while USB is gone (suspend / bus reset / cable cut) and
 // is only stopped by STOP, a new START or a reset.
 // p0 action:

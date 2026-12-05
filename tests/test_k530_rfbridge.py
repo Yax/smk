@@ -995,7 +995,71 @@ LPDCON, LPDSEL = 0xB3, 0x89
 LPDEN, LPDF = 0x80, 0x40
 ELPD_BIT = 0x20               # IEN0.5
 USBRSTIF, SUSPIF = 0x01, 0x02
-LPD_PACE_STEPS = 98           # rfbridge.c PACE_STEPS: main loop passes per background tick
+TICK_STEPS = 10               # rfbridge.c RFB_TICK_STEPS: 10 ms time base steps per 100 ms tick
+
+
+def _map_addr(kb, pattern):
+    """Address of the first .map line matching `pattern` (static symbols too)."""
+    rx = re.compile(r"^\s*[A-Z]?:?\s*([0-9A-Fa-f]{8})\s+" + pattern)
+    with open(Path(kb.firmware).with_suffix(".map")) as f:
+        for line in f:
+            m = rx.match(line)
+            if m:
+                return int(m.group(1), 16)
+    raise AssertionError(f"{pattern} not in the .map")
+
+
+def time_now(kb):
+    """rfb_time_10ms (iram): 10 ms steps of the PWM2 time base."""
+    lo, hi = kb.get_iram(_map_addr(kb, r"_rfb_time_10ms\s"), 2)
+    return lo | hi << 8
+
+
+def tick_t0(kb):
+    lo, hi = kb.get_xram(_map_addr(kb, r"Frfbridge\$tick_t0\$"), 2)
+    return lo | hi << 8
+
+
+def run_steps(kb, steps, below=None, on_below=None):
+    """Run until `steps` more time base interrupts (the PWM2 bank, modelled by
+    the simulator) have been taken, then two more main loop passes, so that
+    the pass that sees the new time has run. At each rfb_lpd_below() hit set
+    LPDF per below(LPDSEL). Returns the [(LPDSEL, LPDCON)] hits."""
+    isr, loop = kb._a("rfb_time_interrupt_handler"), kb._a("kb_update_switches")
+    bel = kb._a("rfb_lpd_below")
+    hits = []
+    cmds = ["delete", "break 0x%x" % bel]
+    if steps > 0:
+        cmds.append("break 0x%x %d" % (isr, steps))
+    else:
+        cmds.append("break 0x%x 2" % loop)
+    out = kb.batch(cmds + ["run"])[-1]
+    try:
+        while True:
+            pc = kb.stopped_at(out)
+            if pc == bel:
+                sel, con = kb.get_sfr(LPDSEL), kb.get_sfr(LPDCON)
+                hits.append((sel, con))
+                lvl = below(sel) if below else False
+                kb.set_sfr(LPDCON, (con | LPDF) if lvl else (con & ~LPDF))
+                out = kb.batch(["run"])[-1]
+            elif pc == isr:
+                out = kb.batch(["delete 2" if False else "delete", "break 0x%x" % bel,
+                                "break 0x%x 2" % loop, "run"])[-1]
+            elif pc == loop:
+                break
+            else:
+                raise AssertionError("stopped at %r" % (pc,))
+    finally:
+        kb.cmd("delete")
+    return hits
+
+
+def run_ticks(kb, k, below=None, early=False):
+    """Run to the k-th 100 ms tick after the current tick base (tick_t0), or
+    with early=True to one step before it."""
+    steps = (tick_t0(kb) + TICK_STEPS * k - time_now(kb)) & 0xFFFF
+    return run_steps(kb, steps - (1 if early else 0), below)
 
 
 def lpd_k(mask):
@@ -1097,7 +1161,7 @@ class TestK530RfbLpd(unittest.TestCase):
         self.assertEqual((status, n), (ST_BAD_ARG, 0))
 
     def test_lpdlog_sampler(self):
-        """START, then background sweeps every LPD_PACE_STEPS main loop passes
+        """START, then background sweeps every 100 ms tick of the time base
         with no host request: stats per sample and per cable level; a USB
         suspend and bus reset in between change nothing; STOP keeps the stats
         and ends the sweeps; START resets them."""
@@ -1110,12 +1174,11 @@ class TestK530RfbLpd(unittest.TestCase):
         self.assertEqual((st, n), (ST_OK, LPDLOG_BKT_LEN))
         self.assertEqual(lpdlog_buckets(d), (1, 0xFF, [(0, 0xFF, 0, 0)] * 4))
 
-        # Sample 1: cable 1, VDD below level 7 up. The sweep comes on the
-        # LPD_PACE_STEPS-th pass after START, not before.
-        # (The BUCKETS request above took one of those passes.)
+        # Sample 1: cable 1, VDD below level 7 up. The sweep comes with the
+        # first 100 ms tick (10 time base steps) after START, not a step before.
         self.set_cable(1)
-        self.assertEqual(self.run_forced(lambda lvl: lvl >= 7, LPD_PACE_STEPS - 2), [])
-        hits = self.run_forced(lambda lvl: lvl >= 7, 1)
+        self.assertEqual(run_ticks(KB, 1, lambda lvl: lvl >= 7, early=True), [])
+        hits = run_ticks(KB, 1, lambda lvl: lvl >= 7)
         self.assertEqual([h[0] for h in hits], list(range(16)))
         self.assert_lpd_off()
 
@@ -1127,8 +1190,8 @@ class TestK530RfbLpd(unittest.TestCase):
         # Sample 2: cable 0, VDD below level 5 up. Sample 3: cable 0,
         # non-monotonic mask.
         self.set_cable(0)
-        self.assertEqual(len(self.run_forced(lambda lvl: lvl >= 5, LPD_PACE_STEPS)), 16)
-        self.assertEqual(len(self.run_forced(lambda lvl: lvl in (6, 12), LPD_PACE_STEPS)), 16)
+        self.assertEqual(len(run_ticks(KB, 1, lambda lvl: lvl >= 5)), 16)
+        self.assertEqual(len(run_ticks(KB, 1, lambda lvl: lvl in (6, 12))), 16)
         self.assert_lpd_off()
 
         st, n, d = KB.rfb_exec(0x52, OP_LPDLOG, LPDLOG_READ)
@@ -1147,7 +1210,7 @@ class TestK530RfbLpd(unittest.TestCase):
         # STOP: stats kept, no more sweeps.
         st, n, d = KB.rfb_exec(0x53, OP_LPDLOG, LPDLOG_STOP)
         self.assertEqual(lpdlog_decode(d), dict(s, running=0))
-        self.assertEqual(self.run_forced(lambda lvl: False, 2 * LPD_PACE_STEPS), [])
+        self.assertEqual(run_steps(KB, 2 * TICK_STEPS), [])
         self.assertEqual(lpdlog_decode(KB.rfb_exec(0x54, OP_LPDLOG, LPDLOG_READ)[2]), dict(s, running=0))
         self.assert_lpd_off()
 
@@ -1234,7 +1297,7 @@ def p76_decode(d):
 class TestK530RfbP76(unittest.TestCase):
     """P76: P7.6 driven LOW / HIGH / MIRROR (!P7.5, the boot mode) / PULSE
     (a firmware-timed schedule that always ends in MIRROR). delay_us is
-    patched to RET: a tick is LPD_PACE_STEPS main loop passes."""
+    patched to RET: a tick is 10 steps of the PWM2 time base (simulated)."""
 
     def setUp(self):
         KB.matrix.clear()
@@ -1294,7 +1357,7 @@ class TestK530RfbP76(unittest.TestCase):
         """P7.6 latch after each of `ticks` background ticks."""
         out = []
         for _ in range(ticks):
-            KB.run_main_loops(LPD_PACE_STEPS)
+            run_ticks(KB, 1)
             out.append(self.latch())
         return out
 
@@ -1307,7 +1370,7 @@ class TestK530RfbP76(unittest.TestCase):
                          (P76_PULSE, 0, 2, 0, 1, 0))
         self.assertEqual(self.latch(), 0)
         # Low for two whole ticks (not one pass early), then MIRROR (= 1, no cable).
-        KB.run_main_loops(LPD_PACE_STEPS - 1)
+        run_ticks(KB, 1, early=True)
         self.assertEqual(self.latch(), 0)
         self.assertEqual(self.levels_per_tick(3), [0, 1, 1])
         s = self.state()
@@ -1325,7 +1388,7 @@ class TestK530RfbP76(unittest.TestCase):
                 _irq(KB, usbif1=USBRSTIF)
                 KB.cmd("pc 0x%x" % KB._a("kb_update_switches"))
             lv.append(self.latch())
-            KB.run_main_loops(LPD_PACE_STEPS)
+            run_ticks(KB, 1)
         self.assertEqual(lv, [0, 1, 1, 0, 1, 1, 1])
         s = self.state()
         self.assertEqual((s["mode"], s["done"]), (P76_MIRROR, 2))
@@ -1357,7 +1420,7 @@ class TestK530RfbP76(unittest.TestCase):
         seen = []
         for _ in range(4):
             lvl = self.latch()
-            hits = lpd.run_forced(lambda l, lvl=lvl: l >= (15 if lvl else 5), LPD_PACE_STEPS)
+            hits = run_ticks(KB, 1, lambda l, lvl=lvl: l >= (15 if lvl else 5))
             self.assertEqual(len(hits), 16)
             seen.append(lvl)
         self.assertEqual(seen, [0, 1, 0, 1])
@@ -1525,14 +1588,14 @@ class TestK530RfbTlog(unittest.TestCase):
         def below(lvl):   # 4.65 V+ with P7.6 = 1, 2.85 V with P7.6 = 0
             return lvl >= (15 if KB.get_sfr(P7) & P7_6 else 3)
 
-        hits = lpd.run_forced(below, 2 * LPD_PACE_STEPS)
+        hits = run_steps(KB, 2 * TICK_STEPS, below)
         self.assertEqual(len(hits), 32)
         self.assertEqual(KB.get_sfr(P7) & P7_6, P7_6, "P7.6 not restored after the probe")
         _irq(KB, usbif1=SUSPIF)
         _irq(KB, usbif1=USBRSTIF)
         KB.cmd("pc 0x%x" % KB._a("kb_update_switches"))
         KB.set_cable(1)
-        hits = lpd.run_forced(below, 2 * LPD_PACE_STEPS)   # cable 1: mirror P7.6 = 0
+        hits = run_steps(KB, 2 * TICK_STEPS, below)   # cable 1: mirror P7.6 = 0
         self.assertEqual(len(hits), 32)
         h = tlog_header(self.tl(0x94, TL_READ)[2])
         self.assertEqual((h["running"], h["total"], h["ticks"]), (1, 2, 4))
@@ -1541,7 +1604,7 @@ class TestK530RfbTlog(unittest.TestCase):
         self.assertEqual(tlog_records(self.tl(0x96, TL_RECORDS, 2, 0)[2]), (2, []))
         st, _, d = self.tl(0x97, TL_STOP)
         self.assertEqual(tlog_header(d)["running"], 0)
-        self.assertEqual(lpd.run_forced(below, 3 * LPD_PACE_STEPS), [])
+        self.assertEqual(run_steps(KB, 3 * TICK_STEPS, below), [])
 
     def test_tlog_ring_wraps(self):
         """SAMPLE beyond the ring: RECORDS from 0 starts at the oldest held."""
@@ -1585,3 +1648,62 @@ class TestK530RfbTlog(unittest.TestCase):
         KB.set_cable(1)
         KB.rfb_submit(0xA8, OP_TLOG, TL_SAMPLE)
         self.assertEqual(KB.capture_spi(), telemetry_frames(0, (16, 0xFF, R_CABLE), base=0xA0))
+
+
+class TestK530RfbTimeBase(unittest.TestCase):
+    """The PWM2 bank is the 10 ms time base (no pin output, interrupt on
+    vector 10); TLOG records come every `period` x 10 steps of it from START,
+    with the LED drain (timer 2 tick, LED subframes) off and on."""
+
+    def setUp(self):
+        KB.matrix.clear()
+        KB.boot()
+        KB.run_main_loops(2)
+
+    def tearDown(self):
+        KB.cmd("delete")
+        KB.set_cable(True)
+
+    def test_pwm2_is_a_timer_without_pins(self):
+        con = KB.get_xram(0xFF8C, 6)
+        self.assertEqual(con[0] & 0xC7, 0x80 | 0x40 | 0x06, f"PWM20CON {con[0]:#04x}")
+        self.assertTrue(all(c & 0x08 == 0 for c in con), "a PWM2 pin output is selected")
+        hi, lo = KB.get_xram(0xFF9E)[0], KB.get_xram(0xFF9A)[0]
+        self.assertEqual(hi << 8 | lo, 3750)
+        self.assertNotEqual(KB.get_sfr(0xA9) & 0x08, 0, "IEN1.EPWM2 off")
+        t = time_now(KB)
+        run_steps(KB, 3)
+        self.assertEqual((time_now(KB) - t) & 0xFFFF, 3)
+
+    def record_times(self, n):
+        """Time base value at each of the next n TLOG sweeps (no LPDLOG/probe:
+        each record makes exactly one rfb_lpd_sweep call)."""
+        sweep = KB._a("rfb_lpd_sweep")
+        out, times = KB.batch(["delete", "break 0x%x" % sweep, "run"])[-1], []
+        try:
+            while len(times) < n:
+                self.assertEqual(KB.stopped_at(out), sweep)
+                times.append(time_now(KB))
+                out = KB.batch(["run"])[-1] if len(times) < n else out
+        finally:
+            KB.cmd("delete")
+        KB.run_main_loops(1)
+        return times
+
+    def test_tlog_period_from_time_base_leds_off_and_on(self):
+        for leds_on in (0, 1):
+            with self.subTest(leds=leds_on):
+                KB.rfb_exec(0xB0, OP_LEDS, leds_on, 255)
+                st, _, d = KB.rfb_exec(0xB1, OP_TLOG, TL_START, 1, 0, 0, 0)   # 100 ms
+                self.assertEqual(st, ST_OK)
+                t0 = time_now(KB)
+                times = self.record_times(4)
+                steps = [(b - a) & 0xFFFF for a, b in zip(times, times[1:])]
+                self.assertEqual(steps, [TICK_STEPS] * 3, f"record times {times}")
+                self.assertIn((times[0] - t0) & 0xFFFF, (TICK_STEPS - 1, TICK_STEPS))
+                h = tlog_header(KB.rfb_exec(0xB2, OP_TLOG, TL_STOP)[2])
+                self.assertEqual(h["total"], 4)
+                self.assertEqual(h["ticks"], 4)
+                if leds_on:
+                    self.assertNotEqual(KB.get_sfr(IEN0) & ET2_BIT, 0, "LED tick not running")
+                KB.rfb_exec(0xB3, OP_LEDS, 0, 0)

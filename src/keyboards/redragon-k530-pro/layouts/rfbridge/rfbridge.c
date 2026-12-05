@@ -4,6 +4,7 @@
 #include "rfb_p76.h"
 #include "rfb_tlog.h"
 #include "rfb_leds.h"
+#include "rfb_time.h"
 #include "flash.h"
 #include "report.h"
 #include "debug.h"
@@ -231,37 +232,40 @@ static uint8_t op_leds(uint8_t *n)
     return st;
 }
 
-// Background pacer for LPDLOG, TLOG and the P76 PULSE schedule. The bridge image
-// has no timer tick, so the main loop paces them: while either runs, every
-// rfbridge_task() call waits PACE_US, and every PACE_STEPS-th call is one
-// tick (~100 ms): an LPD sweep (~1.7 ms) if LPDLOG runs, then the P76
-// schedule step. So a sample sees the P7.6 level of the tick before it. The
-// rest of a main loop pass is a few tens of us (no key scan, no LEDs), so a
-// tick is about 98 x (1.0 + 0.05) ms + 1.7 ms, ~100 ms (more while a host op
-// runs, e.g. WATCH; the stats count samples, not time).
-#define PACE_US    1000
-#define PACE_STEPS 98
+// Background pacer for LPDLOG and the P76 PULSE schedule: one tick per
+// RFB_TICK_STEPS steps of the 10 ms hardware time base (rfb_time.c), so a
+// tick is 100 ms whatever the main loop does (LED tick, link bursts). A
+// pass that comes late runs the missed ticks at once (P76 steps; at most one
+// LPD sweep per pass). TLOG keeps its own schedule on the same time base.
+#define RFB_TICK_STEPS (RFB_LPDLOG_PERIOD_MS / RFB_TIME_STEP_MS)
 
-static __xdata uint8_t pace;
+static __xdata uint16_t tick_t0; // time base value at the start of the current tick
 
 void rfb_pace_reset(void)
 {
-    pace = 0;
+    tick_t0 = rfb_time_now();
 }
 
 static void background_task(void)
 {
-    if (!rfb_lpd_logging() && !rfb_p76_timed() && !rfb_tlog_running()) {
+    uint16_t now = rfb_time_now();
+
+    if (rfb_tlog_running()) {
+        rfb_tlog_poll(now);
+    }
+    if (!rfb_lpd_logging() && !rfb_p76_timed()) {
+        tick_t0 = now; // idle: the next start never catches up old ticks
         return;
     }
-    delay_us(PACE_US);
-    if (++pace < PACE_STEPS) {
-        return;
+    bool swept = false;
+    while ((uint16_t)(now - tick_t0) >= RFB_TICK_STEPS) {
+        tick_t0 += RFB_TICK_STEPS;
+        if (!swept) {
+            rfb_lpd_log_tick(); // a sample sees the P7.6 level of the tick before it
+            swept = true;
+        }
+        rfb_p76_tick();
     }
-    pace = 0;
-    rfb_lpd_log_tick();
-    rfb_tlog_tick(); // before the P76 step: a record sees this tick's level
-    rfb_p76_tick();
 }
 
 // Info block areas of INFO, in data order (sh68f90/diag_info.c addresses).
@@ -287,6 +291,7 @@ void rfbridge_task(void)
 
     if (!link_ready) {
         rfb_link_init(); // idle state only: nothing goes to the BK3632
+        rfb_time_init();
         rfb_lpd_init();
         rfb_tlog_init();
         rfb_leds_init();

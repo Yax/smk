@@ -3,6 +3,7 @@
 #include "rfb_p76.h"
 #include "rfb_leds.h"
 #include "rfb_link.h"
+#include "rfb_time.h"
 #include "kbdef.h"
 #include "delay.h"
 #include "watchdog.h"
@@ -13,8 +14,9 @@ static __xdata uint8_t ring[RFB_TLOG_CAP][RFB_TLOG_REC_LEN];
 static __xdata struct {
     bool     running, link_sent;
     uint8_t  flags, probe_ms, base, link;
-    uint16_t period, total, next_in, bursts, acks;
-    uint32_t ticks;
+    uint16_t period, total, bursts, acks;
+    uint16_t last_now;          // time base at the last poll
+    uint32_t elapsed, next_due; // 10 ms steps since START; when the next record is due
 } tl;
 
 static __xdata uint8_t tx_info[4];
@@ -24,10 +26,10 @@ void rfb_tlog_init(void)
     tl.running = false;
     tl.flags   = 0;
     tl.probe_ms = 0;
-    tl.period  = RFB_TLOG_PERIOD_DEF;
-    tl.next_in = RFB_TLOG_PERIOD_DEF;
-    tl.total   = 0;
-    tl.ticks   = 0;
+    tl.period   = RFB_TLOG_PERIOD_DEF;
+    tl.total    = 0;
+    tl.elapsed  = 0;
+    tl.next_due = (uint32_t)RFB_TLOG_PERIOD_DEF * 10;
     tl.bursts  = 0;
     tl.acks    = 0;
     tl.base    = RFB_TLOG_BASE_DEF;
@@ -185,14 +187,14 @@ static void take_record(void)
     }
 }
 
-void rfb_tlog_tick(void)
+void rfb_tlog_poll(uint16_t now)
 {
-    if (!tl.running) {
-        return;
-    }
-    tl.ticks++;
-    if (--tl.next_in == 0) {
-        tl.next_in = tl.period;
+    tl.elapsed += (uint16_t)(now - tl.last_now); // polled far more often than the 655 s wrap
+    tl.last_now = now;
+    if (tl.elapsed >= tl.next_due) {
+        // One record per poll; a late poll (a long WATCH) takes the missed
+        // ones on the next passes, each at its own slot in `seq`.
+        tl.next_due += (uint32_t)tl.period * 10;
         take_record();
     }
 }
@@ -208,12 +210,14 @@ static void header(__xdata uint8_t *out, uint8_t *n)
     out[6]  = (uint8_t)(tl.total >> 8);
     out[7]  = (uint8_t)RFB_TLOG_CAP;
     out[8]  = (uint8_t)(RFB_TLOG_CAP >> 8);
-    out[9]  = (uint8_t)tl.ticks;
-    out[10] = (uint8_t)(tl.ticks >> 8);
-    out[11] = (uint8_t)(tl.ticks >> 16);
-    out[12] = (uint8_t)(tl.ticks >> 24);
-    out[13] = (uint8_t)tl.next_in;
-    out[14] = (uint8_t)(tl.next_in >> 8);
+    uint32_t ticks   = tl.elapsed / 10; // 100 ms units
+    uint32_t next_in = (tl.next_due > tl.elapsed) ? (tl.next_due - tl.elapsed + 9) / 10 : 0;
+    out[9]  = (uint8_t)ticks;
+    out[10] = (uint8_t)(ticks >> 8);
+    out[11] = (uint8_t)(ticks >> 16);
+    out[12] = (uint8_t)(ticks >> 24);
+    out[13] = (uint8_t)next_in;
+    out[14] = (uint8_t)(next_in >> 8);
     out[15] = tl.base;
     out[16] = tl.link;
     out[17] = (uint8_t)tl.bursts;
@@ -259,11 +263,12 @@ uint8_t rfb_tlog_op(const __xdata uint8_t *p, __xdata uint8_t *out, uint8_t *n)
                 return RFB_ST_BAD_ARG;
             }
             tl.period    = u;
-            tl.next_in   = u;
             tl.probe_ms  = p[3];
             tl.flags     = p[4];
             tl.total     = 0;
-            tl.ticks     = 0;
+            tl.elapsed   = 0;
+            tl.next_due  = (uint32_t)u * 10;
+            tl.last_now  = rfb_time_now();
             tl.bursts    = 0;
             tl.acks      = 0;
             tl.link_sent = false;

@@ -40,7 +40,7 @@ keyboards += {
             # a USB feature-report channel drives the BK3632 link lines on host request only.
             'rfbridge' : {
                 'dir' : kb_dir / 'layouts/rfbridge',
-                'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c', 'layouts/rfbridge/rfb_lpd.c', 'layouts/rfbridge/rfb_p76.c', 'layouts/rfbridge/rfb_tlog.c', 'layouts/rfbridge/rfb_leds.c', 'layouts/default/indicators.c'),
+                'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c', 'layouts/rfbridge/rfb_lpd.c', 'layouts/rfbridge/rfb_p76.c', 'layouts/rfbridge/rfb_tlog.c', 'layouts/rfbridge/rfb_leds.c', 'layouts/rfbridge/rfb_time.c', 'layouts/default/indicators.c'),
                 'cc_args' : ['-DRFBRIDGE_ENABLE=1'],
             },
         },

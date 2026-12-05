@@ -12,8 +12,9 @@ void rfb_tlog_init(void);
 // True while TLOG runs (it needs the background pacer).
 bool rfb_tlog_running(void);
 
-// One background pace step (~100 ms).
-void rfb_tlog_tick(void);
+// Main loop hook while running: `now` = rfb_time_now(). Takes the record
+// when its time has come (every period x 100 ms of the time base since START).
+void rfb_tlog_poll(uint16_t now);
 
 // TLOG op; p = the request params p0..p4. Returns an RFB_ST_* status and
 // writes *n bytes to out on OK.
