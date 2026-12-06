@@ -415,7 +415,7 @@ class TestK530Stack(unittest.TestCase):
             reps = kb.scan_for_report()
             kb.matrix.release(*KEY_A)
             kb.scan_for_report()
-            # Fn2 + 9: FX_NEXT, then settings_task() writes the flash
+            # Fn2 + 9: FX_NEXT; settings_task() writes the flash after the wait below
             # (in `minimal` Fn2 + 9 is KC_NO: the same keys, no LED key path)
             kb.matrix.press(*FN2)
             kb.scan_for_report(max_hits=SCAN)
@@ -424,6 +424,10 @@ class TestK530Stack(unittest.TestCase):
             kb.matrix.release(9, 0)
             kb.matrix.release(*FN2)
             kb.scan_for_report(max_hits=SCAN)
+            if led_keys:
+                # the save waits for LED_SAVE_TICKS after the key (indicators.c): end the wait
+                kb.cmd("set mem xram 0x%x 0x01 0x00" % kb._a("led_save_ticks"))
+                kb.scan_for_report(max_hits=SCAN)
             kb.nest_usb_descriptor()
             peak = kb.stack_highwater()
             effect = kb.get_xram(kb._a("user_settings"), 1)[0]

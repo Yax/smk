@@ -118,6 +118,38 @@ static volatile bool bat_active; // the bar (or its dark lead-in) owns the LEDs
 uint16_t bat_ticks;
 #endif
 
+// Settings save. An LED key does not write the settings sector at once: it
+// starts a wait, and each later LED key starts it again. At its end the main
+// loop marks the settings dirty (one erase and write, settings_task()), and
+// only if they differ from the record in flash. So a run of hue or brightness
+// steps costs one flash write, and a change taken back costs none. A change
+// is lost if the power goes off during the wait.
+#define LED_SAVE_TICKS 5500 // LED subframes, about 5 s
+
+static user_settings_t led_saved; // the settings as the flash record holds them (or the boot defaults)
+static volatile bool   led_save_wait, led_save_due;
+// Subframes left; the LED tick counts it while led_save_wait. Not static: the
+// simulator tests shorten the wait.
+uint16_t led_save_ticks;
+
+static void led_settings_changed(void)
+{
+    __critical
+    {
+        led_save_ticks = LED_SAVE_TICKS;
+        led_save_wait  = true;
+    }
+}
+
+// Main loop, at the end of the wait.
+static void led_settings_save(void)
+{
+    if (memcmp(&user_settings, &led_saved, sizeof(led_saved)) != 0) {
+        memcpy(&led_saved, &user_settings, sizeof(led_saved));
+        settings_mark_dirty();
+    }
+}
+
 void indicators_apply_defaults()
 {
     memset(&user_settings, 0, sizeof(user_settings));
@@ -161,11 +193,15 @@ void indicators_start()
 
     led_effect_on = (user_settings.led_effect < FX_OFF) ? user_settings.led_effect : LED_EFFECT_DEFAULT;
 
+    memcpy(&led_saved, &user_settings, sizeof(led_saved));
+    led_save_wait = false;
+    led_save_due  = false;
+
     indicators_pwm_enable();
 }
 
-// The LED keys below are the only callers of settings_mark_dirty(): the
-// settings sector is written only after an LED key press (settings_task()).
+// The LED keys below are the only callers of led_settings_changed(): the
+// settings sector is written only after an LED key press.
 
 // FX_NEXT / FX_PREV step through the effects (FX_OFF is LED_TOG's), wrapping.
 // With the LEDs off they step from the effect LED_TOG would restore.
@@ -175,7 +211,7 @@ void indicators_next_effect()
 
     user_settings.led_effect = (uint8_t)((fx + 1 >= FX_COUNT) ? 0 : fx + 1);
     led_effect_on            = user_settings.led_effect;
-    settings_mark_dirty();
+    led_settings_changed();
 }
 
 void indicators_prev_effect()
@@ -184,7 +220,7 @@ void indicators_prev_effect()
 
     user_settings.led_effect = (uint8_t)(fx ? fx - 1 : FX_COUNT - 1);
     led_effect_on            = user_settings.led_effect;
-    settings_mark_dirty();
+    led_settings_changed();
 }
 
 void indicators_toggle()
@@ -195,7 +231,7 @@ void indicators_toggle()
     } else {
         user_settings.led_effect = led_effect_on;
     }
-    settings_mark_dirty();
+    led_settings_changed();
 }
 
 void indicators_brightness_up()
@@ -205,7 +241,7 @@ void indicators_brightness_up()
     } else {
         user_settings.led_brightness = (uint8_t)(user_settings.led_brightness + LED_BRIGHTNESS_STEP);
     }
-    settings_mark_dirty();
+    led_settings_changed();
 }
 
 void indicators_brightness_down()
@@ -215,7 +251,7 @@ void indicators_brightness_down()
     } else {
         user_settings.led_brightness = (uint8_t)(user_settings.led_brightness - LED_BRIGHTNESS_STEP);
     }
-    settings_mark_dirty();
+    led_settings_changed();
 }
 
 void indicators_speed_up()
@@ -223,7 +259,7 @@ void indicators_speed_up()
     if (user_settings.led_speed < LED_SPEED_MAX) {
         user_settings.led_speed++;
     }
-    settings_mark_dirty();
+    led_settings_changed();
 }
 
 void indicators_speed_down()
@@ -231,7 +267,7 @@ void indicators_speed_down()
     if (user_settings.led_speed > LED_SPEED_MIN) {
         user_settings.led_speed--;
     }
-    settings_mark_dirty();
+    led_settings_changed();
 }
 
 // HUE_UP / HUE_DN step the Solid colour (user_settings.led_color): 0..15 = hues,
@@ -240,14 +276,14 @@ void indicators_hue_up()
 {
     user_settings.led_color = (uint8_t)(user_settings.led_color >= LED_SOLID_WHITE ? 0 : user_settings.led_color + 1);
     render_dirty            = true;
-    settings_mark_dirty();
+    led_settings_changed();
 }
 
 void indicators_hue_down()
 {
     user_settings.led_color = (uint8_t)(user_settings.led_color ? user_settings.led_color - 1 : LED_SOLID_WHITE);
     render_dirty            = true;
-    settings_mark_dirty();
+    led_settings_changed();
 }
 
 #ifndef RFBRIDGE_ENABLE
@@ -319,6 +355,10 @@ void indicators_battery_show()
 // nothing here marks the settings dirty.
 void indicators_render()
 {
+    if (led_save_due) {
+        led_save_due = false;
+        led_settings_save();
+    }
 #ifndef RFBRIDGE_ENABLE
     if (bat_active) {
         return; // the battery bar stays; the LED tick asks for a repaint when it ends
@@ -379,6 +419,11 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
 
     indicators_pwm_disable();
     user_matrix_sinks_off(); // the last subframe's sink goes off before the next one
+
+    if (led_save_wait && --led_save_ticks == 0) {
+        led_save_wait = false;
+        led_save_due  = true;
+    }
 
     bool drive = user_settings.led_effect < FX_OFF || layers_drive;
 #ifndef RFBRIDGE_ENABLE

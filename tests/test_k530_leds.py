@@ -569,6 +569,37 @@ class TestRgb(unittest.TestCase):
         return self.kb.ep1_reports()[before:]
 
     # --- defaults and flash ----------------------------------------------
+    def save_now(self):
+        """End the wait after the last LED key (indicators.c LED_SAVE_TICKS)
+        and run until the main loop has saved; the flash commits."""
+        kb = self.kb
+        kb.cmd("set mem xram 0x%x 0x01 0x00" % kb._a("led_save_ticks"))
+        return flash_ops(drive(kb, scans=kb.SETTLE_SCANS + 3, before=flash_log(kb)))
+
+    def test_led_keys_save_once_after_the_wait(self):
+        """Several LED keys: no flash write while the wait runs, then one
+        erase. A change taken back: no write at all."""
+        kb = self.kb
+        self.set_settings(effect=FX_SOLID, color=3)
+        self.save_now()                         # the record in flash = these settings, or no wait pending
+        kb.cmd("set mem rom 0x%x 0xff" % FLASH_CFG_ADDR)   # no record, so the next save must write
+        log = []
+        HUE_UP, HUE_DN = (11, 2), (10, 2)
+        kb.matrix.press(*FN2)
+        log += flash_ops(drive(kb, before=flash_log(kb)))
+        for key in (HUE_UP, HUE_UP, HUE_UP):
+            for down in (True, False):
+                (kb.matrix.press if down else kb.matrix.release)(*key)
+                log += flash_ops(drive(kb, before=flash_log(kb)))
+        self.assertEqual(self.settings(kb)[LED_COLOR], 6)
+        self.assertEqual(log, [], "no flash write while the wait runs")
+        self.assertEqual([op for op, _ in self.save_now()].count(SSP_ERASE), 1, "one erase for three keys")
+        self.assertEqual(self.save_now(), [], "nothing more to save")
+        tap_held(kb, HUE_UP, [FN2])
+        tap_held(kb, HUE_DN, [FN2])
+        release(kb, FN2)
+        self.assertEqual(self.save_now(), [], "a change taken back writes nothing")
+
     def test_blank_sector_boots_defaults_without_write(self):
         self.assertEqual(self.boot_settings, (FX_SOLID, 128, 4, 0), "defaults: Solid, brightness 128, speed 4, red")
         self.assertEqual(self.boot_flash_ops, [], "no flash write may happen at boot")
@@ -578,10 +609,9 @@ class TestRgb(unittest.TestCase):
         rom_out = lambda lo, hi: kb.cmd("dump rom 0x%x 0x%x" % (lo, hi))
         outside_before = rom_out(FLASH_CFG_ADDR + FLASH_SECTOR, 0xFFFF)
         press(kb, FN2)
-        kb.matrix.press(*KEY_9)
-        out = drive(kb, scans=kb.SETTLE_SCANS + 3, before=flash_log(kb))
-        release(kb, KEY_9, FN2)
-        ops = flash_ops(out)
+        tap_held(kb, KEY_9, [FN2])
+        release(kb, FN2)
+        ops = self.save_now()
         self.assertIn(SSP_ERASE, [op for op, _ in ops], f"Fn2+9 must save the settings; flash ops {ops}")
         outside = [(hex(op), hex(a)) for op, a in ops if not FLASH_CFG_ADDR <= a < FLASH_CFG_ADDR + FLASH_SECTOR]
         self.assertEqual(outside, [], "flash written outside the settings sector")
@@ -787,10 +817,9 @@ class TestRgb(unittest.TestCase):
         kb = self.kb
         self.set_settings(effect=FX_SOLID, color=3)
         press(kb, FN2)
-        kb.matrix.press(11, 2)
-        out = drive(kb, scans=kb.SETTLE_SCANS + 3, before=flash_log(kb))
-        release(kb, (11, 2), FN2)
-        self.assertIn(SSP_ERASE, [op for op, _ in flash_ops(out)], "Fn2 + ' must save the settings")
+        tap_held(kb, (11, 2), [FN2])
+        release(kb, FN2)
+        self.assertIn(SSP_ERASE, [op for op, _ in self.save_now()], "Fn2 + ' must save the settings")
         rec = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (FLASH_CFG_ADDR, FLASH_CFG_ADDR + 7)))
         self.assertEqual([rec[FLASH_CFG_ADDR + i] for i in range(7)], [0x5A, 0xA4, 9, FX_SOLID, 255, 4, 4],
                          "record: magic, length, led_effect, led_brightness, led_speed, led_color")
