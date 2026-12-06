@@ -2,6 +2,7 @@
 #include "kbdef.h"
 #include "gpio.h"
 #include "delay.h"
+#include "user_matrix.h"
 
 #define _nop_() __asm nop __endasm
 
@@ -118,13 +119,19 @@ void bb_spi_send(uint8_t *data, uint8_t len)
     GPIO_OUTPUT(7, RF_BB_SPI_CS_P7_4);
     delay_us(RF_BB_SPI_CS_SETUP_US);
 
-    // Interrupts off per byte (~44 us), so the timer interrupt cannot stretch
-    // a bit, only the gap between two bytes (stock sends with interrupts on).
-    // Off for a whole 32-byte key frame (~1.4 ms) held one LED subframe lit
-    // too long: a visible colour blink at each keystroke (K530 Pro, 2.4G).
-    for (uint8_t i = 0; i < len; i++) {
-        __critical
-        {
+    // The whole frame with interrupts off (a 32-byte key frame: ~1.4 ms). The
+    // BK3632 loses frames that have a long pause between two bytes: with
+    // interrupts off per byte only, the K530 Pro tick (a ~0.5 ms key scan every
+    // ~0.9 ms) paused every key frame, and about one key press in fifteen never
+    // reached the host (typing test on 2.4G, 2026-12-06; stock sends with
+    // interrupts on, but its interrupts are short). The LED sinks go off first:
+    // the tick cannot end the running LED subframe in time, and a subframe lit
+    // 1.4 ms too long shows as a colour blink at each keystroke. The next
+    // subframe sets its sink again.
+    __critical
+    {
+        user_matrix_sinks_off();
+        for (uint8_t i = 0; i < len; i++) {
             bb_spi_tx_byte(data[i]);
         }
     }
