@@ -66,3 +66,8 @@ void tick_resume(void)
 {
     systick_resume();
 }
+
+bool tick_running(void)
+{
+    return systick_running();
+}

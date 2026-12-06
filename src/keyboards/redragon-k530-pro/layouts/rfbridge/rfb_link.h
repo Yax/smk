@@ -52,6 +52,10 @@ void rfb_config_get(__xdata uint8_t *out9);
 #define RFB_FRAME_N_MAX  (RFB_BUF_SIZE - 3) // AA, n, ..., chk
 #define RFB_LOAD_OFF_MAX (RFB_BUF_SIZE - 4)
 
+// Set while the LED drain runs (rfb_leds.c): every burst then runs with
+// interrupts off, as RFB_XF_NOIRQ, so the timer 2 tick cannot stretch bits.
+extern __xdata bool rfb_link_noirq;
+
 // txbuf: filled by LOAD. rxbuf: the MISO bytes of the last XFER/FRAME/RECV.
 extern __xdata uint8_t rfb_txbuf[RFB_BUF_SIZE], rfb_rxbuf[RFB_BUF_SIZE];
 

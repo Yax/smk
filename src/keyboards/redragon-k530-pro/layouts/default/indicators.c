@@ -10,6 +10,12 @@
 #include "keycodes.h"
 #include <string.h>
 
+#ifdef RFBRIDGE_ENABLE
+// The RF bridge image links this driver for its LED drain op only. It never
+// writes the settings sector: the LED keys below change RAM only there.
+#    define settings_mark_dirty() ((void)0)
+#endif
+
 // RGB matrix, derived from nuphy-air60's: no underglow, no battery or RF
 // status. LED (row n, column c) is the LED under key (column c, row n): the
 // identity map (redragon/re/NOTES.md). LED row X (the extra stock LED row 0)

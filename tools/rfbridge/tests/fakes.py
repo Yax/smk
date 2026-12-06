@@ -113,7 +113,74 @@ class FakeBridge:
             return Status.OK, bytes([0x03, 2, 0, 0xFF, 0xFF, 0, 0, 1, 0, 0x0C, 0x00])
         if op == Op.CONFIG:
             return Status.OK, bytes([0, 0, 3, 0, 100, 0, 200, 0, 0])
+        if op == Op.LPD:
+            return Status.OK, bytes([0x80, 0xFF, 7, 1])
+        if op == Op.LPDLOG:
+            if params[0] == 3:
+                return Status.OK, bytes([1, 1, 0, 0, 0xFF, 0, 0, 0, 2, 0, 5, 6, 11, 0,
+                                         1, 0, 7, 7, 7, 0, 0, 0, 0xFF, 0, 0, 0])
+            if params[0] > 3:
+                return Status.BAD_ARG, b""
+            return Status.OK, bytes([1 if params[0] != 2 else 0, 3, 0, 5, 7, 0x40, 0x10, 6, 0,
+                                     2, 0, 1, 0, 5, 6, 7, 7, 1, 0])
+        if op == Op.P76:
+            mode = params[0]
+            if mode == 3:
+                return Status.OK, bytes([3, 0, 0, params[1], params[2], params[3], 0, 0, 0])
+            return Status.OK, bytes([2 if mode == 0xFF else mode, 1 if mode != 0 else 0, 0, 0, 0, 0, 0, 0, 0])
+        if op == Op.TLOG:
+            self.tlog = getattr(self, "tlog", None)
+            if params[0] == 3:   # RECORDS: 10 records seq 0..9, 4 per answer
+                seq = params[1] | params[2] << 8
+                k = max(0, min(4, 10 - seq))
+                recs = b"".join(bytes([15, 9, 8, 7, 3, 0x02] if i % 2 else [15] + [0xFF] * 4 + [0x02])
+                                for i in range(k))
+                return Status.OK, bytes([seq & 0xFF, seq >> 8, k]) + recs
+            hdr = bytes([1 if params[0] in (1, 4, 5) else 0, params[4] if params[0] == 1 else 0,
+                         params[3] if params[0] == 1 else 0, 100, 0, 10, 0, 0xE0, 0x01,
+                         0xE8, 0x03, 0, 0, 0, 0, 0x68, 2, 0, 0, 0, 0, 6, 0xD0, 0x07, 50, 0])
+            return Status.OK, hdr
+        if op == Op.LEDS:
+            return Status.OK, bytes([params[0], min(params[1], 255), params[0]])
+        if op == Op.SLEEP:
+            return self.sleep_default(params)
+        if op == Op.INFO:
+            return Status.OK, bytes.fromhex("A4E063C00F000088") + bytes(range(1, 21))
         return Status.BAD_OP, b""
+
+    # SLEEP: a small model of the firmware (rfbridge_proto.h). Tests may set
+    # sleep_records (16-byte records, oldest first) and sleep_total.
+    sleep_cfg = bytes([1, 2, 0, 1, 0, 1, 1, 1, 1])  # packed 0x0EA5
+    sleep_arm = 0
+    sleep_records: list = []
+    sleep_total = 0
+    sleep_now = 1000  # 10 ms units
+
+    def sleep_state(self) -> bytes:
+        return bytes([self.sleep_arm, 0, len(self.sleep_records), self.sleep_total & 0xFF, 0,
+                      *self.sleep_now.to_bytes(4, "little"), 0])
+
+    def sleep_default(self, params):
+        action = params[0]
+        if action == 5:
+            if params[1] != 0xFF:
+                cfg = bytearray(self.sleep_cfg)
+                cfg[params[1]] = params[2]
+                self.sleep_cfg = bytes(cfg)
+            return Status.OK, self.sleep_cfg
+        if action == 6:
+            held, idx = len(self.sleep_records), params[1]
+            hdr = bytes([self.sleep_total & 0xFF, held, idx])
+            return Status.OK, hdr + (bytes(self.sleep_records[idx]) if idx < held else b"")
+        if action == 7:
+            self.sleep_records = []
+        if action == 2:
+            self.sleep_arm = 1
+        if action in (1, 4):
+            self.sleep_arm = 0 if action == 1 else 3
+        if action > 7:
+            return Status.BAD_ARG, b""
+        return Status.OK, self.sleep_state()
 
 
 class FakeListener:

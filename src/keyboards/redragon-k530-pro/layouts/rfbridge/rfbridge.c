@@ -1,5 +1,12 @@
 #include "rfbridge.h"
 #include "rfb_link.h"
+#include "rfb_lpd.h"
+#include "rfb_p76.h"
+#include "rfb_tlog.h"
+#include "rfb_leds.h"
+#include "rfb_time.h"
+#include "rfb_sleep.h"
+#include "flash.h"
 #include "report.h"
 #include "debug.h"
 #include "delay.h"
@@ -186,14 +193,124 @@ static uint8_t op_rxread(uint8_t *n)
     return RFB_ST_OK;
 }
 
+static uint8_t op_lpd(uint8_t *n)
+{
+    rfb_lpd_read(rfb_data);
+    *n = RFB_LPD_LEN;
+    return RFB_ST_OK;
+}
+
+static uint8_t op_lpdlog(uint8_t *n)
+{
+    if (P(0) > RFB_LPDLOG_BUCKETS) {
+        return RFB_ST_BAD_ARG;
+    }
+    rfb_lpd_log(P(0), rfb_data);
+    *n = (P(0) == RFB_LPDLOG_BUCKETS) ? RFB_LPDLOG_BKT_LEN : RFB_LPDLOG_LEN;
+    return RFB_ST_OK;
+}
+
+static uint8_t op_p76(uint8_t *n)
+{
+    uint8_t st = rfb_p76_op(&P(0), rfb_data);
+    if (st == RFB_ST_OK) {
+        *n = RFB_P76_LEN;
+    }
+    return st;
+}
+
+static uint8_t op_tlog(uint8_t *n)
+{
+    return rfb_tlog_op(&P(0), rfb_data, n);
+}
+
+static uint8_t op_sleep(uint8_t *n)
+{
+    return rfb_sleep_op(&P(0), rfb_data, n);
+}
+
+static uint8_t op_leds(uint8_t *n)
+{
+    uint8_t st = rfb_leds_op(&P(0), rfb_data);
+    if (st == RFB_ST_OK) {
+        *n = RFB_LEDS_LEN;
+    }
+    return st;
+}
+
+// Background pacer for the SLEEP poll (every pass), LPDLOG and the P76 PULSE schedule: one tick per
+// RFB_TICK_STEPS steps of the 10 ms hardware time base (rfb_time.c), so a
+// tick is 100 ms whatever the main loop does (LED tick, link bursts). A
+// pass that comes late runs the missed ticks at once (P76 steps; at most one
+// LPD sweep per pass). TLOG keeps its own schedule on the same time base.
+#define RFB_TICK_STEPS (RFB_LPDLOG_PERIOD_MS / RFB_TIME_STEP_MS)
+
+static __xdata uint16_t tick_t0; // time base value at the start of the current tick
+
+void rfb_pace_reset(void)
+{
+    tick_t0 = rfb_time_now();
+}
+
+static void background_task(void)
+{
+    // First: a wake record (and its BT copy, which takes a while) before
+    // the pacers read the time.
+    rfb_sleep_poll();
+
+    uint16_t now = rfb_time_now();
+
+    if (rfb_tlog_active()) {
+        rfb_tlog_poll(now);
+    }
+    if (!rfb_lpd_logging() && !rfb_p76_timed()) {
+        tick_t0 = now; // idle: the next start never catches up old ticks
+        return;
+    }
+    bool swept = false;
+    while ((uint16_t)(now - tick_t0) >= RFB_TICK_STEPS) {
+        tick_t0 += RFB_TICK_STEPS;
+        if (!swept) {
+            rfb_lpd_log_tick(); // a sample sees the P7.6 level of the tick before it
+            swept = true;
+        }
+        rfb_p76_tick();
+    }
+}
+
+// Info block areas of INFO, in data order (sh68f90/diag_info.c addresses).
+static const __code uint16_t info_addr[] = {0x1006, 0x1100, 0x1209, 0x127B, 0x1000, 0x1004, 0x103C};
+static const __code uint8_t  info_len[]  = {4, 4, 5, 5, 4, 2, 4};
+
+static uint8_t op_info(uint8_t *n)
+{
+    uint8_t off = 0;
+    for (uint8_t i = 0; i < sizeof(info_len); i++) {
+        // MOVC reads with FAC set, interrupts off, FLASHCON = 0 after: no
+        // SSP key, program or erase command.
+        flash_read_into(FLASH_DATA, info_addr[i], rfb_data + off, info_len[i]);
+        off += info_len[i];
+    }
+    *n = off; // RFB_INFO_LEN
+    return RFB_ST_OK;
+}
+
 void rfbridge_task(void)
 {
     static bool link_ready = false;
 
     if (!link_ready) {
         rfb_link_init(); // idle state only: nothing goes to the BK3632
+        rfb_time_init();
+        rfb_lpd_init();
+        rfb_tlog_init();
+        rfb_leds_init();
+        rfb_sleep_init();
         link_ready = true;
     }
+    // Background LPD sampler and P7.6 pulses (only while they run): they need
+    // no host, so they keep going while USB is detached.
+    background_task();
     if (!rfb_pending) {
         return;
     }
@@ -235,6 +352,27 @@ void rfbridge_task(void)
             break;
         case RFB_OP_CONFIG:
             st = op_config(&n);
+            break;
+        case RFB_OP_LPD:
+            st = op_lpd(&n);
+            break;
+        case RFB_OP_LPDLOG:
+            st = op_lpdlog(&n);
+            break;
+        case RFB_OP_INFO:
+            st = op_info(&n);
+            break;
+        case RFB_OP_P76:
+            st = op_p76(&n);
+            break;
+        case RFB_OP_TLOG:
+            st = op_tlog(&n);
+            break;
+        case RFB_OP_LEDS:
+            st = op_leds(&n);
+            break;
+        case RFB_OP_SLEEP:
+            st = op_sleep(&n);
             break;
         default:
             st = RFB_ST_BAD_OP;

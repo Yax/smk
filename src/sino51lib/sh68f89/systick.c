@@ -45,6 +45,11 @@ void systick_resume(void)
     ET2 = 1;
 }
 
+bool systick_running(void)
+{
+    return ET2;
+}
+
 volatile uint16_t systick_ticks;
 
 void systick_interrupt_handler(void) __interrupt(_INT_TIMER2)

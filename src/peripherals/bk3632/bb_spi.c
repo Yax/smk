@@ -149,6 +149,12 @@ void bb_spi_send(uint8_t *data, uint8_t len)
 }
 #endif
 
+void bb_spi_mot_hold_low(void)
+{
+    RF_BB_SPI_MOT = 0;
+    GPIO_OUTPUT(0, RF_BB_SPI_MOT_P0_5);
+}
+
 bool bb_spi_xfer(uint8_t *data, int len)
 {
     bool ack_initial = RF_BB_SPI_ACK;

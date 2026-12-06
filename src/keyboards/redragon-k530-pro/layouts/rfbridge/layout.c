@@ -54,3 +54,10 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 };
 
 // clang-format on
+
+// Layer indication (default's indicators.c, linked in this image): one layer,
+// which shows nothing.
+const uint8_t layer_led_color[][3] = {
+    {0, 0, 0},
+};
+const uint8_t layer_led_layers = sizeof(keymaps) / sizeof(keymaps[0]);

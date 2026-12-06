@@ -525,3 +525,329 @@ def test_close_sends_nothing_after_empty_key_report():
     assert s.execute(["frame", "key-report", *empty]) == 0
     s.close()
     assert [c[0] for c in s.bridge.calls].count(Op.FRAME) == 1
+
+
+# ------------------------------------------------------------------ lpd / lpdlog / info
+
+
+def test_lpd_prints_mask_and_range():
+    rc, out, err, b = run(["lpd"])
+    assert rc == 0, err
+    assert b.calls == [(Op.LPD, ())]
+    assert "mask FF80" in out and "k=7" in out and "cable=1" in out
+    assert "VDD ≥ 3.30 V and < 3.45 V" in out
+    assert "not monotonic" not in out
+
+
+def test_lpd_flags_nonmonotonic():
+    b = FakeBridge(lambda br, op, params: (Status.OK, bytes([0x40, 0x10, 6, 0])))
+    rc, out, err, _ = run(["lpd"], bridge=b)
+    assert rc == 0, err
+    assert "not monotonic" in out
+
+
+@pytest.mark.parametrize("action,p0", [("start", 1), ("read", 0), ("stop", 2)])
+def test_lpdlog_actions(action, p0):
+    rc, out, err, b = run(["lpdlog", action])
+    assert rc == 0, err
+    assert b.calls == [(Op.LPDLOG, (p0,))]
+    assert "3 samples" in out
+    assert "cable 0: 2 samples, k=5..6" in out
+    assert "cable 1: 1 samples, k=7 (VDD ≥ 3.30 V and < 3.45 V)" in out
+    assert "last:    mask 1040 k=6 cable=0" in out
+    assert "non-monotonic masks: 1" in out
+
+
+def test_lpdlog_empty():
+    b = FakeBridge(lambda br, op, params: (Status.OK, bytes([1, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0xFF,
+                                                             0, 0, 0, 0, 0xFF, 0, 0xFF, 0, 0, 0])))
+    rc, out, err, _ = run(["lpdlog", "read"], bridge=b)
+    assert rc == 0, err
+    assert out.strip() == "running, 0 samples (~0.0 s at ~100 ms each)"
+
+
+def test_lpdlog_bad_action_is_usage_error():
+    with pytest.raises(SystemExit):
+        run(["lpdlog", "reset"])
+
+
+def test_info_prints_raw_and_decoded():
+    rc, out, err, b = run(["info"])
+    assert rc == 0, err
+    assert b.calls == [(Op.INFO, ())]
+    assert "code options: A4E063C00F000088" in out
+    assert "0x1006: A4 E0 63 C0 | 0x1100: 0F 00 00 88" in out
+    assert "part_number: 01 02 03 04 05" in out
+    assert "serial_number: 11 12 13 14" in out
+    assert "LVR: on, level 2.1 V" in out
+    assert "IOV0 (P5.5/P5.6): VUSB" in out
+
+
+def test_info_old_firmware_bad_op():
+    b = FakeBridge(lambda br, op, params: (Status.BAD_OP, b""))
+    rc, out, err, _ = run(["info"], bridge=b)
+    assert rc == 1
+    assert "BAD_OP" in err
+
+
+# ------------------------------------------------------------------ p76 / tlog / leds / telemetry
+
+
+def test_lpdlog_buckets():
+    rc, out, err, b = run(["lpdlog", "buckets"])
+    assert rc == 0, err
+    assert b.calls == [(Op.LPDLOG, (3,))]
+    assert "cable 0 P7.6 1: 2 samples, k=5..6" in out and "mean k 5.50" in out
+    assert "cable 1 P7.6 0: 1 samples, k=7" in out
+    assert "last P7.6: 1" in out
+
+
+@pytest.mark.parametrize("argv,params", [
+    (["p76", "high"], (1,)), (["p76", "mirror"], (2,)), (["p76", "read"], (0xFF,)),
+    (["p76", "low"], (0,)),
+    (["p76", "pulse", "1000"], (3, 10, 0, 1)),
+    (["p76", "pulse", "1000", "--every", "5000"], (3, 10, 50, 0)),
+    (["p76", "pulse", "300", "--every", "2000", "--count", "6"], (3, 3, 20, 6)),
+])
+def test_p76_params(argv, params):
+    rc, out, err, b = run(argv)
+    assert rc == 0, err
+    assert b.calls == [(Op.P76, params)]
+    assert "P7.6 mode" in out
+    assert ("no auto-restore" in err) == (argv[1] == "low")
+
+
+@pytest.mark.parametrize("argv", [
+    ["p76", "pulse"], ["p76", "pulse", "0"], ["p76", "pulse", "30000"],
+    ["p76", "pulse", "1000", "--every", "1000"], ["p76", "pulse", "1000", "--count", "3"],
+    ["p76", "high", "1000"],
+])
+def test_p76_usage_errors(argv):
+    rc, out, err, b = run(argv)
+    assert rc == 2 and b.calls == []
+
+
+def test_tlog_start_flags_and_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["tlog", "start", "--period", "10", "--probe", "50", "--bt", "--link-once"])
+    assert rc == 0, err
+    assert b.calls == [(Op.TLOG, (6, 0xD0, 0x07, 50, 0)), (Op.TLOG, (1, 100, 0, 50, 0x05))]
+    assert "flags bt link_once" in out
+    assert json.loads((tmp_path / "tlog-state.json").read_text())["period_ticks"] == 100
+
+
+def test_tlog_start_blank_mid_args():
+    rc, out, err, b = run(["tlog", "start", "--probe", "50", "--blank", "3000", "--mid", "100"])
+    assert rc == 0, err
+    assert b.calls[0] == (Op.TLOG, (6, 3000 & 0xFF, 3000 >> 8, 100, 0))
+    assert run(["tlog", "start", "--blank", "100", "--mid", "200"])[0] == 2
+    assert run(["tlog", "start", "--blank", "6000"])[0] == 2
+
+
+def test_tlog_start_bad_period():
+    rc, out, err, b = run(["tlog", "start", "--period", "0"])
+    assert rc == 2 and b.calls == []
+
+
+def test_tlog_btcfg():
+    rc, out, err, b = run(["tlog", "btcfg", "--base", "0xA0", "--link", "3"])
+    assert rc == 0, err
+    assert b.calls == [(Op.TLOG, (4, 0xA0, 3))]
+    assert run(["tlog", "btcfg", "--link", "0"])[0] == 2
+
+
+def test_tlog_dump_reads_all_and_writes_csv(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    csv_path = tmp_path / "d.csv"
+    rc, out, err, b = run(["tlog", "dump", "--csv", str(csv_path)])
+    assert rc == 0, err
+    assert b.calls == [(Op.TLOG, (0,)), (Op.TLOG, (3, 0, 0)), (Op.TLOG, (3, 4, 0)), (Op.TLOG, (3, 8, 0))]
+    rows = csv_path.read_text().splitlines()
+    assert len(rows) == 11 and rows[0].startswith("host_time,seq,est_time,k_now")
+    assert "firmware time base, 100 ms/tick" in out
+    assert "lit  9 (3.60-3.75 V)  blank0  8 (3.45-3.60 V)  blank50  7 (3.30-3.45 V)  blank2  3 (2.70-2.85 V)" in out
+    assert rows[0].startswith("host_time,seq,est_time,k_now,v_now,k_lit")
+
+
+def test_leds_on_off():
+    rc, out, err, b = run(["leds", "on", "64"])
+    assert rc == 0, err
+    assert b.calls == [(Op.LEDS, (1, 64))]
+    assert "LED drain on, brightness 64, tick on" in out
+    rc, out, err, b = run(["leds", "off"])
+    assert b.calls[0][1][0] == 0
+
+
+def test_leds_on_refused_power_is_a_clear_error():
+    b = FakeBridge(handler=lambda br, op, p: (Status.POWER, b"") if op == Op.LEDS else None)
+    rc, out, err, _ = run(["leds", "on", "64"], bridge=b)
+    assert rc == 1
+    assert "POWER" in err and "p76 low" in err
+
+
+def test_telemetry_listen_decodes_and_survives_gone(tmp_path):
+    from rfbridge import protocol as p
+
+    keys = p.telemetry_keys(7, (15, 9, 8, 7, 3, 0x12))
+    reports = [(0.0, bytes([1, 0, 0]) + keys[0] + b"\0"), d.DeviceGone("/dev/hidraw3: gone")]
+    later = [(0.0, bytes([1, 0, 0]) + k + b"\0") for k in keys] + [(0.0, bytes(9))]
+    lis = [FakeListener(reports), FakeListener(later)]
+    made = []
+
+    def factory():
+        made.append(lis[len(made)])
+        return made[-1]
+
+    out, err = io.StringIO(), io.StringIO()
+    t = [0.0]
+
+    def clock():
+        t[0] += 0.3
+        return t[0]
+
+    s = cli.Session(bridge=FakeBridge(), listener_factory=factory, scan=nodes, out=out, err=err,
+                    config_dir="/nonexistent", clock=clock, sleep=lambda x: None)
+    path = tmp_path / "t.csv"
+    rc = s.execute(["telemetry", "--name", "K530", "--csv", str(path), "--seconds", "6"])
+    assert rc == 0, err.getvalue()
+    assert len(made) == 2 and all(x.opened[0][1] for x in made)   # grabbed, reopened
+    rows = path.read_text().splitlines()
+    assert len(rows) == 2 and ",7," in rows[1]
+    assert "gone" in err.getvalue()
+    assert (tmp_path / "t.raw.log").read_text().count("\n") >= 6
+    assert s.bridge.calls == []      # the USB bridge is not needed
+
+
+def test_tlog_dump_calibrate(tmp_path, monkeypatch):
+    import time as _t
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    now = _t.time()
+    monkeypatch.setattr(_t, "time", lambda: now)  # wall clock frozen: no timing flake
+    # FakeBridge header: ticks = 1000 (100 s); START was 340 s ago -> 340 ms/tick
+    (tmp_path / "tlog-state.json").write_text(json.dumps({"start_wall": now - 340,
+                                                          "period_ticks": 100}))
+    rc, out, err, _ = run(["tlog", "dump", "--csv", str(tmp_path / "a.csv")])
+    assert rc == 0, err
+    assert "firmware time base" in out and "host clock check: 340.0 ms/tick" in out
+    rc, out, err, _ = run(["tlog", "dump", "--calibrate", "--csv", str(tmp_path / "b.csv")])
+    assert "calibrated from tlog-state.json (340.0 ms/tick)" in out
+
+
+# ------------------------------------------------------------------ sleep
+
+
+def test_sleep_now_rf_request_bytes(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "now-rf", "300"])
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (3, 0x2C, 0x01))]
+    assert b.closes >= 1 and not b.is_open  # the USB disconnect follows: node closed
+    st = json.loads((tmp_path / "sleep-state.json").read_text())
+    assert st["trigger"] == "now-rf" and st["delay_ms"] == 300
+    assert list(tmp_path.glob("sleep-*.log"))
+
+
+def test_sleep_now_rf_default_and_range(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "now-rf"])
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (3, 0xF4, 0x01))]
+    rc, out, err, b = run(["sleep", "now-rf", "5001"])
+    assert rc == 2 and b.calls == []
+
+
+def test_sleep_config_parses_names(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "config", "trig_rf=both", "rf_after=0c"])
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (5, 2, 2)), (Op.SLEEP, (5, 5, 3))]
+    assert "trig_rf = both" in out and "rf_after = 0c" in out
+
+
+def test_sleep_config_read_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "config"])
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (5, 0xFF, 0))]
+    assert "k1a_pullup_off = 1" in out and "trig_usb = both" in out
+
+
+@pytest.mark.parametrize("arg", ["trig_rf=rising", "rf_before=0c", "hfon=2", "nokey=1", "bt"])
+def test_sleep_config_bad_value_is_usage_error(tmp_path, monkeypatch, arg):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "config", "hfon=0", arg])
+    assert rc == 2
+    assert b.calls == []  # nothing sent, not even the good setting
+
+
+def test_sleep_simple_actions(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    for action, code in (("read", 0), ("disarm", 1), ("arm-usb", 2), ("clear", 7)):
+        rc, out, err, b = run(["sleep", action])
+        assert rc == 0, err
+        assert b.calls == [(Op.SLEEP, (code,))]
+        assert "arm" in out
+
+
+def test_sleep_count_seconds(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    slept = []
+
+    def handler(bridge, op, params):
+        if params[0] == 0:  # READ: 3 suspend IRQs at 10, 25 and 55 (10 ms)
+            return Status.OK, bytes([3, 0, 0, 0, 3, 0, 1, 0, 0, 3, 10, 0, 25, 0, 55, 0])
+        return None
+
+    rc, out, err, b = run(["sleep", "count", "--seconds", "2"], bridge=FakeBridge(handler),
+                          sleep=slept.append)
+    assert rc == 0, err
+    assert [c[1][0] for c in b.calls] == [4, 0]
+    assert 2 in slept
+    assert "count 3" in out and "225.0 ms" in out
+
+
+def _rec(seq, wake=0x02, mode=2, t_after=500):
+    return bytes([seq, mode, wake, 0x0D, 0x1F, 0xA5, 0x0E, *(400).to_bytes(4, "little"),
+                  *t_after.to_bytes(4, "little"), 1])
+
+
+def test_sleep_log_newest_with_estimate(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    import time as _t
+    trig = _t.time() - 30
+    (tmp_path / "sleep-state.json").write_text(json.dumps(
+        {"trigger": "now-rf", "host_time": trig, "delay_ms": 0}))
+    b = FakeBridge()
+    b.sleep_records = [_rec(4), _rec(5, wake=0x01, mode=1, t_after=500)]
+    b.sleep_total = 6
+    b.sleep_now = 1500  # 10 s after t_after
+    rc, out, err, b = run(["sleep", "log"], bridge=b)
+    assert rc == 0, err
+    assert (Op.SLEEP, (6, 1)) in b.calls
+    assert "seq 5" in out and "seq 4" not in out
+    assert "RF" in out and "INT4" in out
+    assert "est_wake" in out and "asleep" in out
+    # est_wake = now - 10 s, trigger 30 s ago: asleep about 20 s
+    assert "asleep ≈ 20" in out or "asleep ≈ 19" in out or "asleep ≈ 21" in out
+    rc, out, err, b2 = run(["sleep", "log", "--all"], bridge=b)
+    assert "seq 4" in out and "seq 5" in out
+
+
+def test_sleep_log_empty(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    rc, out, err, b = run(["sleep", "log"])
+    assert rc == 0, err
+    assert "no record" in out
+
+
+def test_first_request_after_open_retried_once_on_timeout(tmp_path, monkeypatch):
+    monkeypatch.setenv("RFBRIDGE_OUT_DIR", str(tmp_path))
+    b = FakeBridge()
+    b.fail_next = [d.Timeout("first request after replug")]
+    rc, out, err, b = run(["sleep", "read"], bridge=b)
+    assert rc == 0, err
+    assert b.calls == [(Op.SLEEP, (0,))]
+    b = FakeBridge()
+    b.fail_next = [d.Timeout("one"), d.Timeout("two")]
+    rc, out, err, b = run(["sleep", "read"], bridge=b)
+    assert rc == 1

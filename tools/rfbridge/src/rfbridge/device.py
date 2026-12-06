@@ -53,6 +53,7 @@ def HIDIOCGFEATURE(size: int) -> int:
 
 
 EVIOCGRAB = 0x40044590  # _IOW('E', 0x90, int)
+USBDEVFS_RESET = (ord("U") << 8) | 20  # _IO('U', 20): reset a USB device (usbfs)
 
 BUS_USB = 0x03
 BUS_BLUETOOTH = 0x05

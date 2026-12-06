@@ -41,7 +41,7 @@ One example each.
 
 | Command | Example | What it does |
 | --- | --- | --- |
-| `ping` | `rfbridge ping` | protocol version (1), txbuf size (32), magic `rfb` |
+| `ping` | `rfbridge ping` | protocol version (2), txbuf size (32), magic `rfb` |
 | `pins` | `rfbridge pins` | levels of MOT, CS, SCK, MOSI, MISO, ACK, cable (P7.5), charge (P5.5), K1a (P1.0), K1b (P5.6), the MISO/ACK pull-ups, and P0CR/P0PCR/P4CR/P4PCR/P7CR/P7PCR |
 | `pullup` | `rfbridge pullup miso on` | MISO or ACK pull-up on or off; prints the pins 50 µs later |
 | `drive` | `rfbridge drive cs low` | set MOT, CS, SCK or MOSI by hand (`high` = release in `opendrain` mode) |
@@ -50,6 +50,16 @@ One example each.
 | `frame` | `rfbridge frame status-query` | send one frame `AA n cmd payload chk`, once, no retry; prints whether ACK toggled |
 | `recv` | `rfbridge recv 4 --query status-query` | read N bytes (1..32), clocking out 0xFF; `--query` sends a frame first, then waits `query_read_us` |
 | `watch` | `rfbridge watch 2000 miso ack mot` | count edges on MISO, ACK and MOT for MS ms (1..2000); default: all three |
+| `lpd` | `rfbridge lpd` | one sweep of the MCU low-voltage detector (LPD, 16 levels 2.40–4.65 V in 0.15 V steps): mask (bit n = VDD below level n), k, cable (P7.5), and "VDD ≥ x V and < y V" |
+| `lpdlog` | `rfbridge lpdlog start` | background LPD sampler: `start` (resets the stats and runs), `read`, `stop` (keeps the stats); prints the stats every time |
+| `p76` | `rfbridge p76 pulse 1000 --every 5000` | P7.6 (LDO_CTRL): `low`, `high`, `mirror` (= !cable, the boot default), `read`, or `pulse LOW_MS [--every MS] [--count N]` timed by the firmware |
+| `tlog` | `rfbridge tlog start --period 10 --probe 50 --bt --link-once` | time series in the keyboard's RAM (480 records), optional BT telemetry; also `read`, `stop`, `sample`, `btcfg`, `dump` |
+| `leds` | `rfbridge leds on 255` | LED drain: all key LEDs static white (default layout driver, FX_SOLID), or `off` |
+| `telemetry` | `rfbridge telemetry --seconds 3600` | grab the BLE keyboard ("BT5.0 KB"), decode telemetry records to CSV; needs no USB bridge |
+| `sleep` | `rfbridge sleep arm-usb` | K530 sleep hooks: `read`, `disarm`, `arm-usb`, `now-rf [MS]`, `count [--seconds N]`, `config [KEY=VALUE ...]`, `log [--all]`, `clear` (see "Sleep tests") |
+| `autosuspend` | `rfbridge autosuspend on` | USB runtime power management of the bridge through sysfs: `on`, `off`, `status`, `watch`, `cycle` (see "Sleep tests") |
+| `usbreset` | `rfbridge usbreset` | USB reset of the bridge (`USBDEVFS_RESET` on `/dev/bus/usb/BBB/DDD`) |
+| `info` | `rfbridge info` | read-only: the 8 code option bytes and the chip IDs from the flash info block, raw, plus a best-effort decode |
 | `misotest` | `rfbridge misotest` | is MISO / ACK floating, driven, or driven by the BK3632? |
 | `listen` | `rfbridge listen --bt` | print the wireless side's input reports with time stamps (Ctrl-C stops). Also `--dongle` or `--hidraw PATH` |
 | `run` | `rfbridge run --bt test.txt` | run a script (see "Scripts") |
@@ -59,7 +69,41 @@ One example each.
 
 Interrupts-off time (`xfer --critical`, and the read bytes of every `recv`): one bit takes about 5.5 µs at `sck_pad` 0, plus about 1 µs per `sck_pad` step. 32 bytes take about 1.4 ms at `sck_pad` 0, and up to about 65 ms at `sck_pad` 255. USB control transfers are NAKed meanwhile and the host retries; the keyboard's own keys are not scanned.
 
+The image runs one short interrupt every 10 ms (its time base, the PWM2 bank as a timer): like the USB interrupt, it can stretch a bit or a `watch` step by a few µs, except while interrupts are off.
+
 `watch` blocks the firmware's main loop for its whole MS (up to 2 s): no key scan, no USB key reports. Do not type on the bridge keyboard during a `watch`: a key that was down when it started can stay down on this host, and the host's autorepeat then repeats it.
+
+### lpd and lpdlog
+
+The LPD watches the MCU's supply pin (VUSB, 2.0–5.5 V). A sweep selects each of the 16 levels, waits 100 µs, and reads the flag; it takes about 1.7 ms. `k` is the number of the lowest level VDD is below (16 = above 4.65 V); the estimate is "VDD ≥ level k−1 and < level k". A mask that is not `0xFFFF << k` means the levels disagreed (noise or a supply change during the sweep); it is printed and counted as "non-monotonic". The LPD is off (LPDCON = 0) between sweeps and its interrupt is never on.
+
+`lpdlog start` runs a sweep every 100 ms tick of the firmware's hardware time base (the PWM2 bank as a timer, one interrupt every 10 ms, no pin output). It needs no host: it keeps going while the USB 5 V is cut, as long as the battery keeps the MCU up, and across re-enumeration (no MCU reset). A main loop pass that comes late (a long `watch`) takes one sweep for the missed ticks. The stats count samples. Stats: sample count; min and max k; the same split by the cable-detect level P7.5 at the sample (0 = no USB 5 V); the last mask, k and cable level; the non-monotonic count. Counts stop at 65535 (~1.8 h). 
+
+Battery test: `rfbridge lpdlog start`, cut the USB 5 V for ~60 s, restore it, wait for the bridge to enumerate, then `rfbridge lpdlog read` (the `cable 0` line holds the battery-only samples) and `rfbridge lpdlog stop`.
+
+`lpdlog buckets` splits the same samples by (cable, P7.6): count, k range and mean k per bucket. `read` also shows the P7.6 level of the last sample.
+
+### p76
+
+P7.6 (kbdef `LDO_CTRL`, probably the battery boost enable). At boot it mirrors stock: P7.6 = !P7.5 (1 on battery, 0 with cable power), written once per main loop pass. `low` holds 0 with no auto-restore (the tool warns). `pulse LOW_MS` drives 0 for LOW_MS (100 ms ticks of the hardware time base), then mirror again; with `--every MS` it repeats (`--count N`, 0 = until changed). The firmware runs the schedule itself, so a pulse always ends without USB. Any reset (brown-out included) restarts in mirror.
+
+### tlog
+
+One record every `--period` seconds, counted from `start` on the 10 ms hardware time base (LED drain on or off): `k_now` (LPD k with P7.6 as driven and the LEDs as they are), then with `--probe MS` a sequence: blank the LEDs (if the drain is on), P7.6 = 0 (boost off), wait MS ms, `k_blank0`, `k_blank50` `--mid` ms after P7.6 = 0 (default 50), `k_blank2` `--blank` ms after it (default 2000, max 5000), then P7.6 back, and the LEDs back once the boost has settled (see `leds`). `k_lit` is always empty: the LEDs are never lit with the boost off. The waits after the first sweep run on the time base: the main loop and host ops keep running. Without `--probe` the four are empty. Flags (cable, P7.6, LED drain, pulse mode, BT sent, ACK, non-monotonic sweep). Ring of 400 records (66 min at 10 s). It runs on without USB (suspend, bus reset, cable cut) until `stop`, a new `start` or a reset. `tlog start` stores the host start time in the out dir (`tlog-state.json`); `tlog dump` reads the whole ring, times each record from the firmware's ticks (100 ms each, anchored at the read) and writes `tlog-<time>.csv`; it also prints the ms/tick the host clock measured since `start` as a check. `--calibrate` uses that host figure instead (the fallback if the MCU clock is off). `tlog sample` takes one record now.
+
+BT telemetry (`--bt`; only while the cable bit is 0 unless `--always`): after each record the firmware sends five cmd 0x02 key frames and the empty one, 20 ms apart. Frame i: k1 = base + 11 + i, k2..k5 = base + one nibble each of the telemetry bytes `[seq u16, k_now, k_lit, k_blank0, k_blank50, k_blank2, rflags, 0, chk]`. Base 0x68 (F13..F24, Execute..Select) by default, `tlog btcfg --base USAGE --link N` changes it and the BT link for `--link-once` / `--link-each` (link-mode `[0, N]`, never pairing). `--wake` sends cmd 0x0B first. These keys type on a host that does not grab the device: run `telemetry` first.
+
+`telemetry` finds the Bluetooth HID node by name, grabs its event nodes, decodes the records into `telemetry-<date>.csv` and logs every raw report in `telemetry-<date>.raw.log`. It rescans every 2 s while the device is away. Output directory: `$RFBRIDGE_OUT_DIR`, else `<project>/tmp/rfb-hw`; files made under sudo are given back to the sudo user.
+
+### leds
+
+`leds on [B]` turns on the LED drain: the default layout's RGB matrix driver (verified on the board) with FX_SOLID white at brightness B (firmware cap `RFB_LEDS_BRIGHTNESS_MAX` = 255, the default layout's maximum; stock's maximum white measures the same). It starts the timer 2 tick (LED subframes and an unused key sweep); the time base (PWM2) is not affected. While it is on, every link burst (xfer, frame, recv, telemetry) runs with interrupts off; `watch` timing is stretched by the tick. `leds off` stops the tick, parks the PWMs and clears every sink. Off at boot.
+
+Power gate (firmware, always on): on battery (cable bit P7.5 = 0) the LEDs are lit only while P7.6 = 1 and has been 1 for at least `BOOST_SETTLE_MS` (50 ms, `rfb_leds.h`). `leds on` on battery starts dark and lights after that time. `leds on` on battery with `p76 low` is refused (status POWER). `p76 low` or a `pulse` low phase on battery darkens the LEDs at once, and they come back 50 ms after P7.6 = 1. Cable pulled: dark at once (also from the 10 ms timer interrupt while an op runs), back 50 ms after the boost is on. With cable power there is no wait.
+
+### info
+
+Reads the flash info block with FAC = 1 and MOVC reads only (smk `flash_read_into`, interrupts off, FLASHCON = 0 after); it never erases or programs. Data: code options 0x1006–0x1009 and 0x1100–0x1103, part number (0x1209, 5 bytes), ID code (0x127B, 5), customer ID (0x1000, 4), operation number (0x1004, 2), serial number (0x103C, 4). The decode of LVR, OSC2SEL, IOV0/IOV1, OSC and WDT uses bit positions inferred from the E-YOOSO Z11 example in smk `docs/keyboards/nuphy-air60.md`; the datasheet (§8.11) gives only the field values. Keep the raw bytes as the record.
 
 `frame` takes a name or a number, then the payload in hex. Names: `link-mode`, `key-report`, `maintenance`, `test-2g4`, `test-ble`, `clear-pairings`, `emi-test`, `test-bt3`, `cmd-04`, `consumer`, `usb-mode`, `host-leds`, `bt-name`, `status-query`, `wake`, `wake-nudge`. Most have a default payload; `rfbridge frame --help` lists them. Example: `frame link-mode 01 01` = pairing on BT1. `frame link-mode 00 00` = 2.4G.
 
@@ -80,7 +124,7 @@ CONFIG never moves a pin. A new `idle_mode` takes effect at the next op that rel
 
 ### Values the firmware refuses
 
-The firmware answers BAD_ARG and changes no pin for: a LOAD offset over 28, XFER length 0 or over 32, FRAME n 0 or over 29, RECV count 0 or over 32, WATCH 0 or over 2000 ms, an unknown config key or an out-of-range value, and extra flag bits (XFER flags over 0x0F, RECV flags over 0x01). An unknown op gives BAD_OP. The tool checks these before it sends, so you normally see a usage error instead.
+The firmware answers BAD_ARG and changes no pin for: a LOAD offset over 28, XFER length 0 or over 32, FRAME n 0 or over 29, RECV count 0 or over 32, WATCH 0 or over 2000 ms, an LPDLOG action over 3, a P76 mode other than 0-3/0xFF or a bad pulse, a bad TLOG action/period/probe/flag/base/link, a LEDS state over 1, an unknown config key or an out-of-range value, and extra flag bits (XFER flags over 0x0F, RECV flags over 0x01). An unknown op gives BAD_OP. The tool checks these before it sends, so you normally see a usage error instead.
 
 ### watch output
 
@@ -106,6 +150,37 @@ A floating CMOS input keeps its charge far longer than the 50 µs that PULLUP wa
 | `driven` | MISO only: at least one valid status reply (`BB chk s0 s1`); the note says "BK3632 answers" |
 
 Only the status replies (`driven`) and `watch` edges prove that something drives a line. The readings show the level before any pull-up, the pull-up → level pairs, the levels after the pull-up went off, the status replies, and for ACK how many frames toggled it. ACK toggling is reported in the readings, not in the verdict.
+
+## Sleep tests
+
+These commands test the K530 sleep code (`user_sleep.c`) in the bridge image. At boot the image never sleeps (`disarm` state, empty log). Every `sleep` and `autosuspend` command writes its output with the host time to `sleep-<date>.log` in the output directory (`$RFBRIDGE_OUT_DIR`, else `<project>/tmp/rfb-hw`).
+
+| Command | What it does |
+| --- | --- |
+| `rfbridge sleep read` | the state: arm (`off`, `usbon`, `rf`, `cnt`), allow bits, sleeps since boot, log total, USB suspend interrupts, awake time |
+| `rfbridge sleep disarm` | never sleep (the boot state); cancels a pending `now-rf` and `count` |
+| `rfbridge sleep arm-usb` | a USB sleep on each bus suspend while the cable is in, until `disarm` |
+| `rfbridge sleep now-rf 500` | one RF sleep after 500 ms (0..5000, default 500). The keyboard leaves USB (it comes back after the wake). The tool closes the node at once; the next command finds the keyboard again. Refused (BUSY) while `tlog` runs |
+| `rfbridge sleep count --seconds 10` | count USB suspend interrupts without sleeping: starts the count, waits 10 s, prints the count, the first 8 time stamps and their mean spacing in ms. Without `--seconds`: only starts the count |
+| `rfbridge sleep config trig_rf=both rf_after=0c` | set options, then print all of them; no argument = read only |
+| `rfbridge sleep log` | the newest wake record, decoded, with `est_wake` and `asleep` (below); `--all`: every record held (at most 8) |
+| `rfbridge sleep clear` | empty the wake log; seq numbers run on |
+| `rfbridge autosuspend on --delay-ms 2000 --wakeup enabled` | writes `power/autosuspend_delay_ms`, `power/wakeup`, then `power/control = auto` (the defaults are shown) |
+| `rfbridge autosuspend off` | `power/control = on`: the kernel resumes the device |
+| `rfbridge autosuspend status` | `control`, `runtime_status`, `wakeup`, `autosuspend_delay_ms`, `runtime_suspended_time` |
+| `rfbridge autosuspend watch --seconds 60` | polls `runtime_status` every 100 ms and prints each change, plus new kernel lines with `usb` from `/dev/kmsg` |
+| `rfbridge autosuspend cycle --count 10 --suspended-ms 2000` | per cycle: `on`, wait for `suspended`, wait 2 s, `off`, wait for `active`; then the newest wake record must be new and have the wake bit `USB_RESUME`. Prints `pass X / fail Y`; exit 1 if a cycle failed. Run `sleep arm-usb` first |
+| `rfbridge usbreset` | USB reset of the bridge |
+
+`sleep config` keys: `hfon` (0/1: 24 MHz RC on in USB sleep), `trig_usb` and `trig_rf` (`low`, `falling`, `both`: wake interrupt trigger), `p70` (0/1: P7.0 also wakes), `rf_before` (`none`, `0b`: cmd 0x0B before an RF sleep), `rf_after` (`none`, `mot`, `0b`, `0c`: after an RF sleep, MOT low or a frame), `usb_pins` (0/1: D+/D− low in RF sleep), `k1a_pullup_off` (0/1: P1.0 pull-up off in sleep), `bt` (0/1: send the wake record over BT on battery). 0/1 keys also take `off`/`on`. A bad key or value is a usage error (exit 2), and nothing is sent.
+
+Wake record: seq, mode (RF or USB), wake source (`INT4` = key or P7.0, `USB_RESUME`, `USB_RESET`, `USB_PLUG`), pins after the wake (P7.5, P7.6, K1a, K1b), row levels (0 = a key on that row), the options (packed), the awake time before the sleep and after the wake, and the suspend interrupt count. The firmware time base stops in sleep, so `t_before` and `t_after` are awake time. `sleep log` reads the time base, then estimates the wake time: `est_wake = host time - (now - t_after) × 10 ms`. `sleep now-rf` and `autosuspend on` store the host time and their delay in `sleep-state.json`; `asleep ≈ est_wake - (that time + delay)`.
+
+BT copy: on battery with `bt=1`, after a wake the firmware sends the record as three telemetry messages (seq `0xE000 + rec.seq × 4 + i`, 6 record bytes each). `rfbridge telemetry` assembles them and prints and logs `sleep record seq …`. Sending them blocks the firmware main loop for about 330 ms after the wake.
+
+Root and sysfs: `autosuspend` writes under `/sys/bus/usb/devices/<dev>/power/` and `usbreset` opens `/dev/bus/usb/BBB/DDD`: both need `sudo`. `autosuspend watch` needs root to read `/dev/kmsg`; without it, it warns and shows only the status changes. The tool finds the USB device from the bridge's hidraw node (`/sys/class/hidraw/hidrawN/device`, up to the directory with `idVendor` = `258a`). `RFBRIDGE_SYSFS_ROOT` (default `/sys`) moves the sysfs root, for the tests. `autosuspend on` and `cycle` close the hidraw node first, so the tool itself does not hold the device awake.
+
+After a replug, the first request sometimes times out. The tool sends the first request after it opens the node once more on a timeout (not `xfer`, `frame` or `recv`: they may have reached the BK3632 already).
 
 ## Scripts
 

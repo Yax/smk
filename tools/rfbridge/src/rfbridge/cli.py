@@ -14,6 +14,7 @@ import re
 import shlex
 import sys
 import time
+from pathlib import Path
 
 from . import device
 from .commands import COMMANDS, KEY_CMDS, carries_keys, dangerous_reason, dangerous_staged, lookup
@@ -51,10 +52,46 @@ from .protocol import (
     decode_config,
     decode_pins,
     decode_watch,
+    LPDLOG_ACTIONS,
+    LPDLOG_PERIOD_MS,
+    decode_code_options,
+    decode_info,
+    decode_lpd,
+    decode_lpdlog,
+    lpd_monotonic,
+    lpd_range_str,
+    LEDS_BRIGHTNESS_MAX,
+    P76_MODES,
+    TLOG_ACTIONS,
+    TLOG_BASE_DEF,
+    TLOG_BASE_MAX,
+    TLOG_BASE_MIN,
+    TLOG_FLAGS,
+    TLOG_LINK_DEF,
+    TLOG_PROBE_MAX,
+    TLOG_BLANK_DEF,
+    TLOG_BLANK_MAX,
+    TLOG_MID_DEF,
+    decode_lpdlog_buckets,
+    decode_p76,
+    decode_tlog_header,
+    decode_tlog_records,
+    POWER_WAKE_USB_RESUME,
+    SLEEP_ACTIONS,
+    SLEEP_ARM,
+    SLEEP_CFG_KEYS,
+    SLEEP_CFG_READ,
+    SLEEP_CFG_VALUES,
+    SLEEP_DELAY_MAX,
+    SLEEP_TICK_MS,
+    decode_sleep_cfg,
+    decode_sleep_log,
+    decode_sleep_state,
 )
 
 SUBCOMMANDS = ("ping", "pins", "pullup", "drive", "config", "xfer", "frame", "recv", "watch",
-               "misotest", "listen", "run", "repl")
+               "lpd", "lpdlog", "info", "p76", "tlog", "leds", "telemetry", "sleep", "autosuspend",
+               "usbreset", "misotest", "listen", "run", "repl")
 WIRELESS_CMDS = ("listen", "run", "repl")
 DRAIN_S = 0.5  # after a key-carrying frame: read the wireless side this long before ungrab
 LISTEN_POLL_S = 0.5
@@ -62,12 +99,20 @@ LISTEN_POLL_S = 0.5
 _STATUS_HELP = {
     Status.BAD_OP: "the firmware does not know this op (an older image?)",
     Status.BAD_ARG: "a parameter is out of range; the firmware changed nothing",
+    Status.POWER: "refused: on battery with P7.6 held low (p76 low); set `p76 mirror` or `p76 high` first",
 }
 
 OPEN_XFER_MSG = ("warning: an xfer without --release left the link lines asserted "
                  "(MOT/CS still low, the BK3632 may be waiting for more bytes). "
                  "Release them: `xfer --release …`, or `drive cs high` then `drive mot high`")
 KEY_FLAG_INDEX = 6  # key-report payload [mods, k1..k5, flag, 21 x 00]: the flag is no key
+
+# Ops not retried after a first-request timeout: they act on the BK3632 link,
+# and a late answer may mean the bytes went out already.
+NO_RETRY_OPS = frozenset({Op.XFER, Op.FRAME, Op.RECV})
+SLEEP_CYCLE_SUSPEND_S = 10.0  # cycle: wait for 'suspended' this long after the delay
+SLEEP_CYCLE_RESUME_S = 10.0
+SLEEP_CYCLE_RECORD_S = 2.0  # cycle: wait for the new wake record this long
 
 PARTIAL_FRAME_MSG = ("ends with the start of a frame (AA…); a following xfer could complete "
                      "a dangerous command; use --force")
@@ -208,6 +253,58 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
     p.add_argument("ms", type=int, metavar="MS")
     p.add_argument("lines", nargs="*", choices=list(WATCH_LINES), metavar="LINE",
                    help="miso, ack, mot (default: all)")
+    sub.add_parser("lpd", help="one LPD sweep: MCU supply (VUSB pin) range")
+    p = sub.add_parser("lpdlog", help="background LPD sampler (~100 ms): start, read or stop")
+    p.add_argument("action", choices=list(LPDLOG_ACTIONS))
+    sub.add_parser("info", help="read-only: code options and IDs from the flash info block")
+    p = sub.add_parser("p76", help="P7.6 (LDO_CTRL): low, high, mirror (!cable, boot default), "
+                                   "read, or a firmware-timed pulse")
+    p.add_argument("mode", choices=list(P76_MODES))
+    p.add_argument("low_ms", nargs="?", type=int, metavar="LOW_MS",
+                   help="pulse: P7.6 = 0 for this long (100..25500 ms, 100 ms ticks)")
+    p.add_argument("--every", type=int, metavar="MS",
+                   help="pulse: repeat with this period (> LOW_MS, at most 25500); default: one pulse")
+    p.add_argument("--count", type=int, default=0, metavar="N",
+                   help="pulse with --every: N pulses (1..255), 0 = until changed (default)")
+    p = sub.add_parser("tlog", help="time series in the keyboard's RAM (+ BT telemetry)")
+    p.add_argument("action", choices=[a for a in TLOG_ACTIONS if a not in ("records", "probecfg")] + ["dump"])
+    p.add_argument("--period", type=float, default=10.0, metavar="S",
+                   help="start: one record every S seconds (0.1..6553.5, 100 ms ticks of the "
+                        "firmware's hardware time base; default 10)")
+    p.add_argument("--probe", type=int, default=0, metavar="MS",
+                   help=f"start: per record, blank the LEDs, P7.6 = 0, wait MS ms (0..{TLOG_PROBE_MAX}), "
+                        "sweep k_blank0, then k_blank50 (--mid) and k_blank2 (--blank) after P7.6 = 0; "
+                        "LEDs back BOOST_SETTLE_MS after P7.6 = 1 (k_lit is not measured)")
+    p.add_argument("--blank", type=int, default=TLOG_BLANK_DEF, metavar="MS",
+                   help=f"start: k_blank2 this long after P7.6 = 0 (0..{TLOG_BLANK_MAX}, default {TLOG_BLANK_DEF})")
+    p.add_argument("--mid", type=int, default=TLOG_MID_DEF, metavar="MS",
+                   help=f"start: k_blank50 this long after P7.6 = 0 (0..--blank, default {TLOG_MID_DEF})")
+    for flag, name in (("--bt", "bt"), ("--always", "always"), ("--link-once", "link_once"),
+                       ("--link-each", "link_each"), ("--wake", "wake")):
+        p.add_argument(flag, dest="tf_" + name, action="store_true",
+                       help={"bt": "start: send each record as BT key frames (cable 0 only)",
+                             "always": "start: with --bt, also while the cable bit is 1",
+                             "link_once": "start: link-mode [0, LINK] before the first burst",
+                             "link_each": "start: link-mode [0, LINK] before every burst",
+                             "wake": "start: wake frame (cmd 0x0B) before every burst"}[name])
+    p.add_argument("--base", type=lambda x: int(x, 0), default=TLOG_BASE_DEF, metavar="USAGE",
+                   help=f"btcfg: HID usage of nibble 0 (default {TLOG_BASE_DEF:#04x} = F13)")
+    p.add_argument("--link", type=int, default=TLOG_LINK_DEF, metavar="N",
+                   help="btcfg: BT link for link-mode (1..3, default 2 = BT2)")
+    p.add_argument("--csv", metavar="PATH", help="dump: CSV file (default: out dir tlog-<time>.csv)")
+    p.add_argument("--calibrate", action="store_true",
+                   help="dump: time the records from the host clock saved by 'tlog start' "
+                        "instead of the firmware's 100 ms ticks")
+    p = sub.add_parser("leds", help=f"LED drain: all key LEDs white (brightness 0..{LEDS_BRIGHTNESS_MAX}) or off")
+    p.add_argument("state", choices=("on", "off"))
+    p.add_argument("brightness", nargs="?", type=int, default=LEDS_BRIGHTNESS_MAX)
+    p = sub.add_parser("telemetry", help="grab the BLE keyboard and log the BT telemetry records")
+    p.add_argument("--name", default=None, metavar="NAME",
+                   help="part of the BT HID name (default 'BT5.0 KB')")
+    p.add_argument("--base", type=lambda x: int(x, 0), default=TLOG_BASE_DEF, metavar="USAGE")
+    p.add_argument("--csv", metavar="PATH", help="default: out dir telemetry-<date>.csv")
+    p.add_argument("--seconds", type=float, metavar="S", help="stop after S seconds (default: Ctrl-C)")
+    _add_sleep(sub, line)
     sub.add_parser("misotest", help="is MISO/ACK floating, driven, or driven by the BK3632?")
     p = sub.add_parser("listen", help="print the wireless side's input reports (Ctrl-C stops)")
     _add_wireless(p, "listen to")
@@ -216,6 +313,41 @@ def add_subcommands(parser: argparse.ArgumentParser, line: bool = False) -> None
     _add_wireless(p, "expect reads")
     p = sub.add_parser("repl", help="interactive prompt over the same commands")
     _add_wireless(p, "hold open and grab")
+
+
+def _add_sleep(sub, line: bool) -> None:
+    pc = LineParser if line else argparse.ArgumentParser
+    p = sub.add_parser("sleep", help="K530 sleep hooks: arm, trigger, count, config, wake log")
+    ss = p.add_subparsers(dest="sleep_action", metavar="ACTION", required=True, parser_class=pc)
+    ss.add_parser("read", help="sleep state")
+    ss.add_parser("disarm", help="never sleep (boot state); cancels now-rf and count")
+    ss.add_parser("arm-usb", help="a USB sleep on each bus suspend (until disarm)")
+    q = ss.add_parser("now-rf", help="one RF sleep after MS ms (the keyboard leaves USB)")
+    q.add_argument("ms", nargs="?", type=int, default=500, metavar="MS",
+                   help=f"delay 0..{SLEEP_DELAY_MAX} ms (default 500)")
+    q = ss.add_parser("count", help="count USB suspend IRQs (no sleep)")
+    q.add_argument("--seconds", type=float, metavar="N",
+                   help="wait N s, then read and print the count, stamps and mean spacing")
+    q = ss.add_parser("config", help="read, or set KEY=VALUE then read, the sleep options")
+    q.add_argument("settings", nargs="*", metavar="KEY=VALUE",
+                   help="; ".join(f"{k}: {'|'.join(v)}" for k, v in SLEEP_CFG_VALUES.items()))
+    q = ss.add_parser("log", help="the newest wake record (+ estimated wake time)")
+    q.add_argument("--all", action="store_true", help="every record held")
+    ss.add_parser("clear", help="empty the wake log (seq numbers run on)")
+
+    p = sub.add_parser("autosuspend", help="USB runtime PM of the bridge (sysfs; needs sudo)")
+    sa = p.add_subparsers(dest="as_action", metavar="ACTION", required=True, parser_class=pc)
+    q = sa.add_parser("on", help="autosuspend_delay_ms, wakeup, then control = auto")
+    q.add_argument("--delay-ms", dest="delay_ms", type=int, default=2000, metavar="MS")
+    q.add_argument("--wakeup", choices=("enabled", "disabled"), default="enabled")
+    sa.add_parser("off", help="control = on (resumes the device)")
+    sa.add_parser("status", help="control, runtime_status, wakeup, delay, suspended time")
+    q = sa.add_parser("watch", help="log runtime_status changes and kernel usb lines")
+    q.add_argument("--seconds", type=float, required=True, metavar="N")
+    q = sa.add_parser("cycle", help="on, suspended, off, active, check the USB-resume record")
+    q.add_argument("--count", type=int, required=True, metavar="N")
+    q.add_argument("--suspended-ms", dest="suspended_ms", type=int, default=2000, metavar="MS")
+    sub.add_parser("usbreset", help="USBDEVFS_RESET on the bridge's /dev/bus/usb node (sudo)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -281,6 +413,67 @@ def format_config(c: dict) -> str:
     return "\n".join(f"{k} = {names.get(k, {}).get(v, v)}" for k, v in c.items())
 
 
+def _k_span(k_min: int, k_max: int) -> str:
+    if k_min == 0xFF:
+        return "-"
+    if k_min == k_max:
+        return f"k={k_min} ({lpd_range_str(k_min)})"
+    return f"k={k_min}..{k_max} (low: {lpd_range_str(k_min)}; high: {lpd_range_str(k_max)})"
+
+
+def format_lpdlog(s) -> str:
+    lines = [f"{'running' if s.running else 'stopped'}, {s.count} samples"
+             f" (~{s.count * LPDLOG_PERIOD_MS / 1000:.1f} s at ~{LPDLOG_PERIOD_MS} ms each)"
+             + (", saturated" if s.count == 0xFFFF else "")]
+    if s.count:
+        lines.append(f"all:     {_k_span(s.k_min, s.k_max)}")
+        lines.append(f"cable 0: {s.count_c0} samples, {_k_span(s.k_min_c0, s.k_max_c0)}")
+        lines.append(f"cable 1: {s.count_c1} samples, {_k_span(s.k_min_c1, s.k_max_c1)}")
+        p76 = "" if s.last_p76 == 0xFF else f" P7.6={s.last_p76}"
+        lines.append(f"last:    mask {s.last_mask:04X} k={s.last_k} cable={s.last_cable}{p76}  "
+                     f"{lpd_range_str(s.last_k)}")
+        lines.append(f"non-monotonic masks: {s.nonmono}")
+    return "\n".join(lines)
+
+
+def format_buckets(running: int, last_p76: int, buckets) -> str:
+    lines = [f"{'running' if running else 'stopped'}; per (cable, P7.6):"]
+    for b in buckets:
+        mean = "" if b.k_mean is None else f", mean k {b.k_mean:.2f}"
+        lines.append(f"cable {b.cable} P7.6 {b.p76}: {b.count} samples, {_k_span(b.k_min, b.k_max)}{mean}")
+    lines.append(f"last P7.6: {'-' if last_p76 == 0xFF else last_p76}")
+    return "\n".join(lines)
+
+
+def format_p76(st) -> str:
+    out = f"P7.6 mode {st.mode_name}, level {st.level}, cable {st.cable}"
+    if st.mode_name == "pulse" or st.done:
+        out += (f"; pulse low {st.low * 100} ms, period {st.period * 100 or st.low * 100} ms, "
+                f"left {st.count_left or ('endless' if st.mode_name == 'pulse' else 0)}, "
+                f"done {st.done}, tick {st.tick}")
+    return out
+
+
+def format_tlog_header(h) -> str:
+    fl = " ".join(n for n, v in TLOG_FLAGS.items() if h.flags & v) or "-"
+    return (f"{'running' if h.running else 'stopped'}: {h.total} records (ring {h.cap}, "
+            f"oldest held {h.oldest}), one per {h.period} ticks (~{h.period / 10:g} s), "
+            f"probe {h.probe_ms} ms (blank: {h.mid_ms} / {h.blank_ms} ms), flags {fl}\n"
+            f"ticks {h.ticks}, next in {h.next_in}; BT base {h.base:#04x} link {h.link}, "
+            f"bursts {h.bursts}, all-ACK bursts {h.acks}")
+
+
+def format_info(info: dict) -> str:
+    lines = [f"code options: {info['code_options'].hex().upper()}"
+             f"  (0x1006: {_hex(info['code_options_lo'])} | 0x1100: {_hex(info['code_options_hi'])})"]
+    for name in ("part_number", "id_code", "customer_id", "operation_number", "serial_number"):
+        lines.append(f"{name}: {_hex(info[name])}")
+    lines.append("decoded (bit positions inferred, see protocol.decode_code_options):")
+    for k, v in decode_code_options(info["code_options"]).items():
+        lines.append(f"  {k}: {v}")
+    return "\n".join(lines)
+
+
 def _key_cmd_in(raw: bytes) -> int | None:
     """A key-carrying cmd in an ``AA n cmd`` at any offset, or None."""
     for i in range(len(raw) - 2):
@@ -319,7 +512,15 @@ class Session:
         self.keys_sent = False
         self.last_key = None  # (cmd, payload) of the last key-carrying frame sent
         self._warned_xfer = b""
-        self._line_parser = build_line_parser()
+        self._fresh = False  # the bridge was just opened: no request sent yet
+        self._line_parser_obj = None
+
+    @property
+    def _line_parser(self) -> LineParser:
+        """Built on first use: one-shot CLI runs never need it."""
+        if self._line_parser_obj is None:
+            self._line_parser_obj = build_line_parser()
+        return self._line_parser_obj
 
     # -- output
     def say(self, *parts):
@@ -354,6 +555,7 @@ class Session:
                 node = device.find_bridge(nodes)
             self.open_xfer = b""
             self.bridge.open(node)
+            self._fresh = True
         return self.bridge
 
     def close_bridge(self):
@@ -365,7 +567,16 @@ class Session:
 
     def req(self, op, *params) -> bytes:
         bridge = self._need_bridge()
-        resp = bridge.transact(op, *params, timeout=timeout_for(op, *params))
+        fresh, self._fresh = self._fresh, False
+        try:
+            resp = bridge.transact(op, *params, timeout=timeout_for(op, *params))
+        except device.Timeout as e:
+            # The first request after a (re)plug can time out (seen after the
+            # USB disconnect of an RF sleep): send it once more.
+            if not fresh or Op(op) in NO_RETRY_OPS:
+                raise
+            self.warn(f"warning: first request timed out ({e}); sending it once more")
+            resp = bridge.transact(op, *params, timeout=timeout_for(op, *params))
         if resp.status != Status.OK:
             st = getattr(resp.status, "name", f"status {resp.status}")
             why = _STATUS_HELP.get(resp.status, "unexpected status")
@@ -750,6 +961,289 @@ class Session:
             self.say(f"  {ev.time_str():>12}  {ev.line}")
         if not w.events:
             self.say("  (no edges)")
+
+    def cmd_lpd(self, args):
+        r = decode_lpd(self.req(Op.LPD))
+        self.say(f"mask {r.mask:04X}  k={r.k}  cable={r.cable}  {lpd_range_str(r.k)}"
+                 + ("" if lpd_monotonic(r.mask) else "  (levels disagree: not monotonic)"))
+
+    def cmd_lpdlog(self, args):
+        data = self.req(Op.LPDLOG, LPDLOG_ACTIONS[args.action])
+        if args.action == "buckets":
+            self.say(format_buckets(*decode_lpdlog_buckets(data)))
+        else:
+            self.say(format_lpdlog(decode_lpdlog(data)))
+
+    def cmd_p76(self, args):
+        mode = P76_MODES[args.mode]
+        params = [mode]
+        if args.mode == "pulse":
+            if args.low_ms is None:
+                raise UsageError("p76 pulse: give LOW_MS")
+            low = round(args.low_ms / 100)
+            period = 0 if args.every is None else round(args.every / 100)
+            if not 1 <= low <= 255 or (period and not low < period <= 255):
+                raise UsageError("p76 pulse: LOW_MS 100..25500, --every > LOW_MS and at most 25500 "
+                                 "(100 ms ticks)")
+            count = 1 if not period else args.count
+            if not 0 <= count <= 255:
+                raise UsageError("p76 pulse: --count 0..255")
+            if not period and args.count not in (0, 1):
+                raise UsageError("p76 pulse: --count needs --every")
+            params += [low, period, count]
+        elif args.low_ms is not None or args.every is not None:
+            raise UsageError("p76: LOW_MS and --every are for 'pulse' only")
+        if args.mode == "low":
+            self.warn("warning: P7.6 stays 0 until you change it (no auto-restore); "
+                      "use 'p76 pulse' for a self-ending test")
+        self.say(format_p76(decode_p76(self.req(Op.P76, *params))))
+
+    def cmd_tlog(self, args):
+        from . import telemetry as tm
+
+        a = args.action
+        if a == "start":
+            period = round(args.period * 10)
+            if not 1 <= period <= 0xFFFF or not 0 <= args.probe <= TLOG_PROBE_MAX:
+                raise UsageError(f"tlog start: --period 0.1..6553.5 s, --probe 0..{TLOG_PROBE_MAX} ms")
+            if not 0 <= args.mid <= args.blank <= TLOG_BLANK_MAX:
+                raise UsageError(f"tlog start: 0 <= --mid <= --blank <= {TLOG_BLANK_MAX} ms")
+            self.req(Op.TLOG, TLOG_ACTIONS["probecfg"], args.blank & 0xFF, args.blank >> 8,
+                     args.mid & 0xFF, args.mid >> 8)
+            flags = 0
+            for name, v in TLOG_FLAGS.items():
+                if getattr(args, "tf_" + name):
+                    flags |= v
+            h = decode_tlog_header(self.req(Op.TLOG, TLOG_ACTIONS["start"], period & 0xFF,
+                                            period >> 8, args.probe, flags))
+            self.say(format_tlog_header(h))
+            st = tm.save_state(tm.out_dir(), time.time(), period)
+            self.warn(f"start time saved in {st}")
+        elif a == "btcfg":
+            if not TLOG_BASE_MIN <= args.base <= TLOG_BASE_MAX or not 1 <= args.link <= 3:
+                raise UsageError(f"tlog btcfg: --base {TLOG_BASE_MIN:#04x}..{TLOG_BASE_MAX:#04x}, --link 1..3")
+            self.say(format_tlog_header(decode_tlog_header(
+                self.req(Op.TLOG, TLOG_ACTIONS["btcfg"], args.base, args.link))))
+        elif a == "dump":
+            h = decode_tlog_header(self.req(Op.TLOG, TLOG_ACTIONS["read"]))
+            now = time.time()
+            self.say(format_tlog_header(h))
+            recs, seq = [], h.oldest
+            while seq < h.total:
+                got = decode_tlog_records(self.req(Op.TLOG, TLOG_ACTIONS["records"], seq & 0xFF, seq >> 8))
+                if not got:
+                    break
+                recs += got
+                seq = got[-1].seq + 1
+            times, _, how = tm.estimate_times(h, recs, now, tm.load_state(tm.out_dir()),
+                                              calibrate=args.calibrate)
+            self.say(f"times: {how}")
+            for r, t in zip(recs, times):
+                self.say(tm.format_record(r, tm.iso(t)))
+            path = Path(args.csv) if args.csv else \
+                tm.out_dir() / f"tlog-{time.strftime('%Y%m%d-%H%M%S')}.csv"
+            tm.write_csv(path, [tm.record_row(r, est_time=tm.iso(t)) for r, t in zip(recs, times)])
+            self.warn(f"{len(recs)} records -> {path}")
+        else:
+            self.say(format_tlog_header(decode_tlog_header(self.req(Op.TLOG, TLOG_ACTIONS[a]))))
+
+    def cmd_leds(self, args):
+        if not 0 <= args.brightness <= 255:
+            raise UsageError("leds: brightness 0..255")
+        d = self.req(Op.LEDS, 1 if args.state == "on" else 0, args.brightness)
+        clamp = " (clamped by the firmware)" if args.state == "on" and d[1] != args.brightness else ""
+        self.say(f"LED drain {'on' if d[0] else 'off'}, brightness {d[1]}{clamp}, tick {'on' if d[2] else 'off'}")
+
+    def cmd_telemetry(self, args):
+        from . import telemetry as tm
+
+        path = Path(args.csv) if args.csv else tm.out_dir() / f"telemetry-{time.strftime('%Y%m%d')}.csv"
+        return tm.listen(self, args.name or tm.BT_NAME_DEFAULT, args.base, path, args.seconds)
+
+    # -- sleep tests
+    def _slog(self, text: str) -> None:
+        """Say ``text`` and append it to the sleep log with the host time."""
+        from . import sleeplog as sl
+
+        self.say(text)
+        try:
+            sl.log_line(text)
+        except OSError as e:
+            self.warn(f"warning: sleep log not written: {e}")
+
+    def _sleep_req(self, action: str, *params) -> bytes:
+        return self.req(Op.SLEEP, SLEEP_ACTIONS[action], *params)
+
+    def cmd_sleep(self, args):
+        from . import sleeplog as sl
+
+        a = args.sleep_action
+        if a == "now-rf":
+            if not 0 <= args.ms <= SLEEP_DELAY_MAX:
+                raise UsageError(f"sleep now-rf: MS must be 0..{SLEEP_DELAY_MAX}, got {args.ms}")
+            data = self._sleep_req("now_rf", args.ms & 0xFF, args.ms >> 8)
+            self.close_bridge()  # the keyboard leaves USB: the next command rescans
+            sl.save_trigger("now-rf", args.ms)
+            self._slog(f"sleep now-rf {args.ms}: {sl.format_state(decode_sleep_state(data))}")
+            self.warn("the keyboard drops off USB for the RF sleep and comes back after the "
+                      "wake; the next command finds it again")
+        elif a == "count":
+            st = decode_sleep_state(self._sleep_req("count"))
+            if args.seconds is None:
+                self._slog(f"sleep count: {sl.format_state(st)}")
+                return
+            if args.seconds < 0:
+                raise UsageError("sleep count: --seconds must be >= 0")
+            self._slog(f"sleep count: started, reading in {args.seconds:g} s")
+            self.sleep(args.seconds)
+            st = decode_sleep_state(self._sleep_req("read"))
+            stamps = [t * SLEEP_TICK_MS for t in st.stamps]
+            gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+            mean = f"{sum(gaps) / len(gaps):.1f} ms" if gaps else "-"
+            self._slog(f"sleep count {st.susp_irqs} in {args.seconds:g} s; stamps (ms): "
+                       f"{' '.join(map(str, stamps)) or '-'}; mean spacing {mean}")
+        elif a == "config":
+            sets = []
+            for item in args.settings:
+                key, sep, value = item.partition("=")
+                key, value = key.strip().lower(), value.strip().lower()
+                if not sep or key not in SLEEP_CFG_KEYS:
+                    raise UsageError(f"sleep config: expected KEY=VALUE with KEY in "
+                                     f"{', '.join(SLEEP_CFG_KEYS)}, got {item!r}")
+                names = SLEEP_CFG_VALUES[key]
+                if value not in names:
+                    raise UsageError(f"sleep config: {key} takes {'|'.join(names)}, got {value!r}")
+                sets.append((SLEEP_CFG_KEYS[key], names[value]))
+            data = None
+            for k, v in sets:
+                data = self._sleep_req("config", k, v)
+            if data is None:
+                data = self._sleep_req("config", SLEEP_CFG_READ, 0)
+            self._slog(f"sleep config {' '.join(args.settings)}".rstrip() + ":\n"
+                       + sl.format_cfg(decode_sleep_cfg(data)))
+        elif a == "log":
+            st = decode_sleep_state(self._sleep_req("read"))
+            host_now = time.time()
+            total, held, _, rec = decode_sleep_log(self._sleep_req("log", 0))
+            if not held:
+                self._slog(f"sleep log: no record held (total {total})")
+                return
+            lines = [f"sleep log: {held} held, total {total}"]
+            for i in range(0 if args.all else held - 1, held):
+                if i:
+                    rec = decode_sleep_log(self._sleep_req("log", i))[3]
+                if rec is None:
+                    break
+                lines.append(sl.format_record(rec))
+                if i == held - 1:
+                    lines.append(sl.estimate(rec, st, host_now, sl.load_trigger()))
+            self._slog("\n".join(lines))
+        else:
+            action = a.replace("-", "_")
+            self._slog(f"sleep {a}: {sl.format_state(decode_sleep_state(self._sleep_req(action)))}")
+
+    def _usb_dir(self) -> str:
+        from . import sleeplog as sl
+
+        path = self.hidraw or device.find_bridge(self.scan()).path
+        return sl.usb_dir(path)
+
+    def cmd_autosuspend(self, args):
+        from . import sleeplog as sl
+
+        a = args.as_action
+        udir = self._usb_dir()
+        if a == "on":
+            if not 0 <= args.delay_ms <= 600000:
+                raise UsageError("autosuspend on: --delay-ms 0..600000")
+            self.close_bridge()  # an open hidraw node may hold the device awake
+            sl.autosuspend_on(udir, args.delay_ms, args.wakeup)
+            sl.save_trigger("autosuspend", args.delay_ms)
+            self._slog(f"autosuspend on: delay {args.delay_ms} ms, wakeup {args.wakeup}, "
+                       f"control auto ({udir})")
+        elif a == "off":
+            sl.autosuspend_off(udir)
+            self._slog(f"autosuspend off: control on ({udir})")
+        elif a == "status":
+            p = sl.read_power(udir)
+            self.say(f"{udir}\n" + "\n".join(f"{k} {v}" for k, v in p.items()))
+        elif a == "watch":
+            self.close_bridge()
+            n = sl.watch(udir, args.seconds, say=self.say, clock=self.clock, sleep=self.sleep)
+            self._slog(f"autosuspend watch: {n} changes in {args.seconds:g} s")
+        else:
+            return self._cycle(udir, args.count, args.suspended_ms)
+
+    def _cycle(self, udir: str, count: int, suspended_ms: int) -> int:
+        from . import sleeplog as sl
+
+        if count < 1 or suspended_ms < 0:
+            raise UsageError("autosuspend cycle: --count >= 1, --suspended-ms >= 0")
+        delay = 2000
+        st = decode_sleep_state(self._sleep_req("read"))
+        if st.arm != SLEEP_ARM["usbon"]:
+            self.warn(f"warning: sleep arm is {st.arm_name}, not usbon: run 'sleep arm-usb' "
+                      "first, or no USB sleep (and no record) follows a suspend")
+        passes = fails = 0
+        for i in range(1, count + 1):
+            why = None
+            try:
+                total0 = decode_sleep_log(self._sleep_req("log", 0))[0]
+                self.close_bridge()
+                sl.save_trigger("autosuspend", delay)
+                sl.autosuspend_on(udir, delay, "enabled")
+                if not sl.wait_status(udir, "suspended", delay / 1000 + SLEEP_CYCLE_SUSPEND_S,
+                                      self.clock, self.sleep):
+                    why = "never suspended"
+                else:
+                    self.sleep(suspended_ms / 1000)
+                sl.autosuspend_off(udir)
+                if not sl.wait_status(udir, "active", SLEEP_CYCLE_RESUME_S, self.clock,
+                                      self.sleep):
+                    why = why or "never active again"
+                if why is None:
+                    rec, end = None, self.clock() + SLEEP_CYCLE_RECORD_S
+                    while True:
+                        total, held, _, _ = decode_sleep_log(self._sleep_req("log", 0))
+                        if total != total0 and held:
+                            rec = decode_sleep_log(self._sleep_req("log", held - 1))[3]
+                            break
+                        if self.clock() >= end:
+                            break
+                        self.sleep(0.2)
+                    if rec is None:
+                        why = "no new wake record"
+                    elif not rec.wake & POWER_WAKE_USB_RESUME:
+                        why = f"wake {rec.wake_names}, not USB_RESUME (seq {rec.seq})"
+                    else:
+                        detail = f"seq {rec.seq} wake {rec.wake_names}"
+            except (DeviceError, OSError, ValueError) as e:
+                self.close_bridge()
+                why = f"error: {e}"
+                try:
+                    sl.autosuspend_off(udir)
+                except OSError:
+                    pass
+            if why is None:
+                passes += 1
+                self._slog(f"autosuspend cycle {i}/{count}: pass ({detail})")
+            else:
+                fails += 1
+                self._slog(f"autosuspend cycle {i}/{count}: FAIL ({why})")
+        self._slog(f"autosuspend cycle: pass {passes} / fail {fails}")
+        return 1 if fails else 0
+
+    def cmd_usbreset(self, args):
+        from . import sleeplog as sl
+
+        udir = self._usb_dir()
+        self.close_bridge()
+        path = sl.usb_reset(udir)
+        self._slog(f"usbreset: USBDEVFS_RESET sent to {path}")
+
+    def cmd_info(self, args):
+        info = decode_info(self.req(Op.INFO))
+        self.say(format_info(info))
 
     def cmd_misotest(self, args):
         from . import misotest

@@ -12,7 +12,9 @@ keyboards += {
         # startup.c calls startup_early_hook() (early_isp.c) before any data init.
         # NVM_RECORD_VERSION 1 (src/nvm/flash/nvm.c): drops the settings saved by
         # earlier images once (magic 5A A4), so the new LED defaults show.
-        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1', '-DNVM_RECORD_VERSION=1'],
+        # SLEEP_RF_BOARD_LINK: user_sleep.c does the BK3632 actions around a
+        # sleep, the core sends nothing (src/smk/sleep.c).
+        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1', '-DNVM_RECORD_VERSION=1', '-DSLEEP_RF_BOARD_LINK=1'],
         'src' : files(
             'early_isp.c',
             'user_matrix.c',
@@ -40,12 +42,16 @@ keyboards += {
                 'dir' : kb_dir / 'layouts/ledwalk',
                 'src' : files('layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),
             },
-            # RF bridge test image (BK3632 bench): no LEDs (no indicators.c), no key scan, never writes the settings;
+            # RF bridge test image (BK3632 bench): LEDs off unless the host turns on the LED drain (default's indicators.c), no key read, never writes the settings;
             # a USB feature-report channel drives the BK3632 link lines on host request only.
             'rfbridge' : {
                 'dir' : kb_dir / 'layouts/rfbridge',
-                'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c'),
-                'cc_args' : ['-DRFBRIDGE_ENABLE=1'],
+                'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c', 'layouts/rfbridge/rfb_lpd.c', 'layouts/rfbridge/rfb_p76.c', 'layouts/rfbridge/rfb_tlog.c', 'layouts/rfbridge/rfb_leds.c', 'layouts/rfbridge/rfb_time.c', 'layouts/rfbridge/rfb_sleep.c', 'layouts/default/indicators.c'),
+                # The BK3632 driver without RF_ENABLED (no boot traffic) for the sleep
+                # hooks' wake frames; both sleeps built in, off until the host sets
+                # k530_sleep_cfg.allow (k530_sleep.h).
+                'wireless' : 'bk3632-usb-leds',
+                'cc_args' : ['-DRFBRIDGE_ENABLE=1', '-DK530_SLEEP_USB=1', '-DK530_SLEEP_RF=1', '-DK530_SLEEP_ALLOW_DEFAULT=0'],
             },
             # Layer stack test keymap, for the simulator only (tests/test_k530_layers.py), never flashed:
             # no LEDs (no indicators.c), never writes the settings.
