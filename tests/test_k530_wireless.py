@@ -97,22 +97,26 @@ def set_xram(name, v):
     KB.cmd("set mem xram 0x%x 0x%02x" % (KB._a(name), v))
 
 
-def run_scans(kb, scans):
+def run_scans(kb, scans, stop=None, forbid=()):
     """run_scans_once in pieces: uCsim keeps a breakpoint hit count in 8 bits."""
     frames = []
-    while scans > 0:
+    kb.last_stop = None
+    while scans > 0 and kb.last_stop is None:
         n = min(scans, 200)
-        frames += run_scans_once(kb, n)
+        frames += run_scans_once(kb, n, stop, forbid)
         scans -= n
     return frames
 
 
-def run_scans_once(kb, scans):
+def run_scans_once(kb, scans, stop=None, forbid=()):
     """Run `scans` (at most 255) key scans with the keys in kb.matrix.pressed held (the
     staging of K530Sim.drive) and return the frames sent, as
-    (scan count at bb_spi_send, bytes). Fails on any FORBIDDEN function."""
+    (scan count at bb_spi_send, bytes). Fails on any FORBIDDEN function or one
+    named in `forbid`. `stop`: an address that ends the run early
+    (kb.last_stop is then set to it, else None)."""
     send, tx = kb._a("bb_spi_send"), kb._a("bb_spi_tx_byte")
-    bad = {kb.sym[n]: n for n in FORBIDDEN if n in kb.sym}
+    bad = {kb.sym[n]: n for n in FORBIDDEN + tuple(forbid) if n in kb.sym}
+    kb.last_stop = None
     count = kb._a("k530_scan_count")
     idle7, idle5 = kb.matrix.levels(None)
     e7, e5 = "%d" % idle7, "%d" % idle5
@@ -130,12 +134,16 @@ def run_scans_once(kb, scans):
                     "break 0x%x 1 if %s" % (kb._a("user_matrix_col_deselect"), stage(idle7, idle5)),
                     "break 0x%x" % send, "break 0x%x" % tx]
                    + ["break 0x%x" % a for a in bad]
+                   + (["break 0x%x" % stop] if stop is not None else [])
                    + ["break 0x%x %d" % (post, scans), "run"])[-1]
     frames = []
     try:
         while True:
             pc = kb.stopped_at(out)
             if pc == post:
+                break
+            if stop is not None and pc == stop:
+                kb.last_stop = pc
                 break
             if pc in bad:
                 raise AssertionError("%s() ran" % bad[pc])
@@ -445,6 +453,15 @@ class TestPairing(Base):
         # (~250 ms) after it
         self.assertEqual(len(steps), 1, steps)
         self.assertIn(steps[0], (POLL_SLOTS - 2, POLL_SLOTS - 1, POLL_SLOTS))
+
+
+class TestImageMap(unittest.TestCase):
+    def test_no_nuphy_link_code(self):
+        """The NuPhy link (status reads, ACK waits, wake/resync) is not in the image
+        (rf_controller.c builds it only with RF_ENABLED; the sleep hooks use
+        SLEEP_RF_BOARD_LINK)."""
+        for name in ("rf_wake", "rf_wake_nudge", "rf_update_keyboard_state"):
+            self.assertNotIn(name, KB.sym, "%s in the .map" % name)
 
 
 if __name__ == "__main__":

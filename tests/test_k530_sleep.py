@@ -4,7 +4,8 @@ transmit-only wake frames, driven through the patched uCsim.
 
 Images: `rfbridge` (SMK_K530_RFBRIDGE_FIRMWARE) has the hooks built in with
 every sleep off (allow = 0); the tests arm them by writing k530_sleep_cfg in
-XRAM. `default` (SMK_K530_FIRMWARE) has no hooks and must never sleep.
+XRAM. `default` (SMK_K530_FIRMWARE) has the wireless idle sleep only: RF sleep
+after K530_SLEEP_IDLE_S (kbdef.h) in the wireless transport, never in USB.
 
 Run from tests/ (inside `nix develop`, after building firmware):
 
@@ -20,11 +21,14 @@ The model does not raise INT4 from the pin levels: a key wake is EXF1 set by
 the test, and the row levels the firmware reads are staged on the pins.
 """
 
+import re
 import unittest
+from pathlib import Path
 
 from sim import Sim, find_board_firmware
 from devices import K530Sim, P0, P1, P2, P3, P4, P5, P7
 from test_sleep_core import SleepSim, SETUP_BUF, GET_STATUS_DEVICE
+from test_k530_wireless import run_scans, sent, keys, EMPTY, Q, W, KC
 
 RFBRIDGE = find_board_firmware("redragon-k530-pro", "rfbridge")
 DEFAULT = find_board_firmware("redragon-k530-pro")
@@ -59,6 +63,20 @@ LINK_IN = {"P0": 0x40, "P4": 0x04}                # MISO, ACK
 ALLOW, USB_HFON, TRIG_USB, TRIG_RF, P70, RF_BEFORE, RF_AFTER, USB_PINS_LOW, K1A_OFF = range(9)
 COUNT, MODE, WAKE, ROWS_REC, PINS = range(5)
 ALLOW_USB, ALLOW_RF, FORCE_RF = 0x01, 0x02, 0x04
+
+# Wireless idle sleep of `default` (kbdef.h): the timeout in LED frames, as the firmware derives it.
+KBDEF = Path(__file__).resolve().parent.parent / "src/keyboards/redragon-k530-pro/kbdef.h"
+
+
+def kbdef_int(name):
+    return int(re.search(r"^#define\s+%s\s+(\d+)" % name, KBDEF.read_text(), re.M).group(1))
+
+
+IDLE_S, FRAME_US = kbdef_int("K530_SLEEP_IDLE_S"), kbdef_int("K530_LED_FRAME_US")
+TIMEOUT_FRAMES = (IDLE_S * 1000000 + FRAME_US // 2) // FRAME_US
+FLASH_WRITES = ("flash_erase", "flash_program_byte", "flash_program_from", "nvm_save")
+LINK_CMDS = (0x01, 0x06, 0x0B, 0x0C)   # link, USB mode, wake, wake nudge
+MOT = 0x20                             # P0.5
 
 FRAME_0B = [0xAA, 0x03, 0x0B, 0x00, 0x00, 0x9D]
 FRAME_0C = [0xAA, 0x03, 0x0C, 0x00, 0x00, 0x9C]
@@ -160,12 +178,144 @@ class K530SleepCase(unittest.TestCase):
         self.kb.run_to(self.kb.halt)
 
 
-class TestDefaultImage(K530SleepCase):
-    firmware = DEFAULT
+class DefaultCase(unittest.TestCase):
+    """The `default` image booted on the K1 2.4G link; wireless unless the
+    class sets a cable and SOFs."""
+    sof, cable = False, False
 
-    def test_default_image_never_sleeps(self):
-        self.assertNotIn("k530_sleep_cfg", self.kb.sym, "default image has the sleep settings")
-        self.assert_no_powerdown()
+    def setUp(self):
+        kb = self.kb = K530SleepSim(firmware=DEFAULT)
+        kb.matrix.clear()
+        kb.set_usb_sof(self.sof)
+        kb.set_cable(self.cable)
+        kb.set_k1(1, 1)
+        kb.boot()
+        kb.set_k1(1, 1)
+        self.first = sent(run_scans(kb, 1))
+        kb.loops(2)   # back at the top of the main loop: no frame cut by the next run
+
+    def tearDown(self):
+        self.kb.close()
+
+    def set_inactivity(self, n):
+        kb = self.kb
+        kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (kb.static("sleep", "inactivity"), n & 0xFF, n >> 8))
+
+    def inactivity(self):
+        lo, hi = self.kb.get_xram(self.kb.static("sleep", "inactivity"), 2)
+        return lo | hi << 8
+
+    def to_sleep(self, scans=60):
+        """One LED frame short of the timeout; run scans (keys held) to the halt.
+        Returns the frames sent on the way."""
+        kb = self.kb
+        self.set_inactivity(TIMEOUT_FRAMES - 1)
+        f = sent(run_scans(kb, scans, stop=kb.halt, forbid=FLASH_WRITES))
+        self.assertEqual(kb.last_stop, kb.halt, "no sleep")
+        return f
+
+    def mot_low(self):
+        kb = self.kb
+        return bool(kb.get_sfr(CR["P0"]) & MOT) and not kb.get_sfr(P0) & MOT
+
+    def wake_to_first_frame(self, scans=40):
+        """At the halt: a key edge (EXF1). Runs the wake and the scans one by
+        one, checking that MOT stays low until the first frame; returns the
+        frames of the scan that sent the first one plus the next 3 slots."""
+        kb = self.kb
+        kb.wake(EXF1, 0xFF)
+        for _ in range(scans):
+            f = sent(run_scans(kb, 1, forbid=FLASH_WRITES))
+            if f:
+                return f + sent(run_scans(kb, 24, forbid=FLASH_WRITES))
+            self.assertTrue(self.mot_low(), "MOT not held low before the first frame")
+        self.fail("no frame after the wake")
+
+
+class TestDefaultImage(DefaultCase):
+    sof, cable = True, True
+
+    def test_default_usb_never_sleeps(self):
+        """USB transport: no sleep, even with the timeout run out."""
+        kb = self.kb
+        self.assertEqual(kb.get_xram(kb.sym_("wl_transport"))[0], 1)
+        self.set_inactivity(TIMEOUT_FRAMES - 1)
+        kb.rf_request()
+        run_scans(kb, 60, stop=kb.sym_("power_enter_powerdown"))
+        self.assertIsNone(kb.last_stop, "power_enter_powerdown reached in USB")
+        self.assertLess(self.inactivity(), TIMEOUT_FRAMES)
+
+
+class TestDefaultWirelessSleep(DefaultCase):
+    def test_timeout_53_s(self):
+        """TIMEOUT_FRAMES LED frames = 53 s at the frame period of kbdef.h, and the
+        firmware sleeps at exactly that count."""
+        self.assertAlmostEqual(TIMEOUT_FRAMES * FRAME_US / 1e6, 53.0, delta=0.53)
+        kb = self.kb
+        self.set_inactivity(TIMEOUT_FRAMES - 3)
+        run_scans(kb, 15, stop=kb.halt)     # about one frame
+        self.assertIsNone(kb.last_stop, "slept before the timeout")
+        self.assertLess(self.inactivity(), TIMEOUT_FRAMES)
+        run_scans(kb, 90, stop=kb.halt)
+        self.assertEqual(kb.last_stop, kb.halt, "no sleep at the timeout")
+        self.assertEqual(self.inactivity(), TIMEOUT_FRAMES)
+        self.assertEqual(kb.get_xram(kb.static("user_sleep", "last_mode"))[0], USER_SLEEP_RF)
+
+    def test_idle_sleep_sends_nothing(self):
+        self.assertEqual(self.to_sleep(), [])
+
+    def test_held_key_sleeps_after_empty_report(self):
+        """A key held past the timeout: the empty key frame, then the sleep, armed
+        on both edges of the rows (a held key does not wake it again)."""
+        kb = self.kb
+        kb.matrix.press(*Q)
+        self.assertEqual(sent(run_scans(kb, 20)), [keys(slots=[KC[Q]])])
+        self.assertEqual(self.to_sleep(), [EMPTY])
+        r = kb.regs([EXF0, IENC, IEN0])
+        self.assertEqual(r[EXF0], 0xC0, "INT4 not on both edges")
+        self.assertEqual(r[IENC], 0xF3)
+        self.assertTrue(r[IEN0] & EX4)
+
+    def test_wake_by_press(self):
+        kb = self.kb
+        self.to_sleep()
+        kb.matrix.press(*W)
+        f = self.wake_to_first_frame()
+        self.assertEqual(f[0], keys(slots=[KC[W]]))
+        self.assertEqual([b for b in f if b[2] in LINK_CMDS], [])
+        self.assertEqual(kb.state()[COUNT], 1)
+        self.assertEqual(kb.get_xram(kb.sym_("wl_transport"))[0], 2)
+        self.assertEqual(kb.get_xram(kb.sym_("wl_link"))[0], 0)
+
+    def test_wake_by_release_of_held_key(self):
+        """Q held into the sleep, released in it: the first frame has no key."""
+        kb = self.kb
+        kb.matrix.press(*Q)
+        run_scans(kb, 20)
+        self.assertEqual(self.to_sleep(), [EMPTY])
+        kb.matrix.release(*Q)
+        f = self.wake_to_first_frame()
+        self.assertEqual(f[0], EMPTY)
+        self.assertEqual([b for b in f if b[2] in LINK_CMDS], [])
+
+    def test_held_key_and_new_key(self):
+        """Q held into the sleep, W pressed in it: the first frame has both."""
+        kb = self.kb
+        kb.matrix.press(*Q)
+        run_scans(kb, 20)
+        self.to_sleep()
+        kb.matrix.press(*W)
+        f = self.wake_to_first_frame()
+        self.assertEqual(f[0], keys(slots=[KC[Q], KC[W]]))
+        self.assertEqual([b for b in f if b[2] in LINK_CMDS], [])
+
+
+class TestDefaultChargerSleep(DefaultCase):
+    cable = True    # cable power without a host (no SOF): wireless transport
+
+    def test_wireless_on_cable_sleeps(self):
+        self.assertEqual(self.kb.get_xram(self.kb.sym_("wl_transport"))[0], 2)
+        self.to_sleep()
 
 
 class TestK530SleepEntry(K530SleepCase):
