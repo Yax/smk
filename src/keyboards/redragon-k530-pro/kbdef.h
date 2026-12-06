@@ -212,6 +212,7 @@ enum custom_keycodes {
     SPD_DN,               // animation speed down
     HUE_UP,               // Solid effect colour: next hue step (wraps; 16 = white)
     HUE_DN,               // Solid effect colour: previous hue step (wraps)
+    BAT_LVL,              // show the battery level on the number row for about 3 s
 
     RF_PAIR, // wireless (layout `default`): BK3632 pairing for the active K1 link
 

@@ -430,6 +430,7 @@ LED_BRIGHTNESS_STEP = 32
 
 # Layer indication (layouts/default/layout.c layer_led_color, indicators.c)
 KEY_F = (4, 2)
+KEY_B = (5, 3)
 LED_ROWS = WALK_ROWS - 1
 FROW = 1                                        # _FROW
 ORANGE, CYAN, GREEN = (255, 80, 0), (0, 200, 255), (0, 255, 0)   # _FROW, _FN1, _FNUM
@@ -987,6 +988,120 @@ class TestRgb(unittest.TestCase):
         release(self.kb, FN2)
         self.toggle_frow()
         self.assertEqual(self.settings(self.kb)[LED_EFFECT], FX_RADIAL, "Fn2 + 9 above _FROW: next effect")
+
+    # --- battery level (Fn2 + B) -------------------------------------------
+    BAT_COLOUR, BAT_SHOW_TICKS = 128, 3300          # indicators.c
+    LPDCON, LPDSEL = 0xB3, 0x89
+    P7_6 = 0x40
+
+    def force_lpd(self, k):
+        """Patch battery_lpd_below() (the only LPDF read; the simulator has no
+        detector) to return LPDSEL >= k: VUSB is below level k and above
+        level k - 1. Returns the bytes to restore."""
+        kb, a = self.kb, self.kb._a("battery_lpd_below")
+        code = [0xE5, self.LPDSEL, 0x24, (256 - k) & 0xFF, 0xE4, 0x33, 0xF5, DPL, 0x22]
+        old = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (a, a + len(code) - 1)))
+        kb.cmd("set mem rom 0x%x %s" % (a, " ".join("0x%02x" % b for b in code)))
+        return [old[a + i] for i in range(len(code))]
+
+    def set_bat_ticks(self, n):
+        self.kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (self.kb._a("bat_ticks"), n & 0xFF, n >> 8))
+
+    def bat_ticks(self):
+        lo, hi = self.kb.get_xram(self.kb._a("bat_ticks"), 2)
+        return hi << 8 | lo
+
+    def fn2_b(self):
+        press(self.kb, FN2)
+        tap_held(self.kb, KEY_B, [FN2])
+        release(self.kb, FN2)
+
+    def shown_bar(self):
+        """The duties the LEDs get while the bar shows: {col: (R, G, B)} of
+        LED row 0. No other LED row may be driven."""
+        self.set_bat_ticks(1000)
+        duties = {}
+        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 9)):
+            on = regs.sinks_high()
+            self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
+            (walk_row, plane), = on
+            self.assertEqual(walk_row, 1, f"stop {i}: only LED row 0 shows the bar")
+            duties[plane] = regs.column_duties()
+        return {c: tuple(duties.get(p, {}).get(c, 0) for p in range(COLOURS)) for c in range(COLS)}
+
+    def end_bar(self):
+        self.set_bat_ticks(1)
+        repaint(self.kb)
+
+    def battery_bar(self, k):
+        """Fn2 + B on battery with VUSB at LPD level k: (bar, P7.6 after)."""
+        kb = self.kb
+        old = self.force_lpd(k)
+        kb.set_cable(False)
+        try:
+            self.fn2_b()
+            self.assertEqual(kb.get_sfr(self.LPDCON), 0, "LPD left on")
+            self.assertEqual(kb.get_sfr(self.LPDSEL), 0, "LPDSEL not back to 0")
+            p76 = kb.get_sfr(P7) & self.P7_6
+            return self.shown_bar(), p76
+        finally:
+            kb.set_cable(True)
+            kb.cmd("set mem rom 0x%x %s" % (kb._a("battery_lpd_below"), " ".join("0x%02x" % b for b in old)))
+            self.end_bar()
+
+    def assert_bar(self, bar, n, rgb, msg):
+        want = {c: rgb if 1 <= c <= n else (0, 0, 0) for c in range(COLS)}
+        self.assertEqual(bar, want, msg)
+
+    def test_battery_bar_levels(self):
+        c = self.BAT_COLOUR
+        for k, n, rgb in ((3, 1, (c, 0, 0)), (6, 2, (c, 0, 0)), (7, 4, (c, c, 0)), (8, 6, (c, c, 0)),
+                          (9, 8, (0, c, 0)), (10, 10, (0, c, 0)), (16, 10, (0, c, 0))):
+            with self.subTest(k=k):
+                bar, p76 = self.battery_bar(k)
+                self.assert_bar(bar, n, rgb, f"LPD level {k}: {n} keys")
+                self.assertEqual(p76, self.P7_6, "the boost is back on (P7.6 = 1) on battery")
+
+    def test_battery_on_cable_blue(self):
+        """With cable power: ten blue keys, no measurement (P7.6 stays 0, the
+        LPD stays off), no keycode, no settings change, no flash write."""
+        kb = self.kb
+        self.set_settings(effect=FX_OFF, brightness=0)
+        before, was = len(kb.ep1_reports()), self.settings(kb)
+        hit = kb._a("battery_lpd_below")
+        kb.cmd("set mem rom 0x%x 0x80 0xfe" % hit)        # SJMP to itself: a read would hang the run
+        try:
+            log = []
+            for k, down in ((FN2, True), (KEY_B, True), (KEY_B, False), (FN2, False)):
+                (kb.matrix.press if down else kb.matrix.release)(*k)
+                log += flash_ops(drive(kb, before=flash_log(kb)))
+            self.assertEqual(log, [], "Fn2 + B writes no flash")
+            self.assertEqual(kb.get_sfr(P7) & self.P7_6, 0, "P7.6 stays 0 on cable")
+            self.assert_bar(self.shown_bar(), 10, (0, 0, self.BAT_COLOUR), "on cable: ten blue keys, LEDs off or not")
+            self.assertEqual(self.settings(kb), was)
+            new = self.new_reports(before)
+            self.assertEqual([r for r in new if keycodes(r) or r[0]], [], f"no keycode (no B) may be sent: {new}")
+        finally:
+            kb.cmd("set mem rom 0x%x 0xe5 0x%02x" % (hit, self.LPDCON))
+            self.set_settings()     # the next test starts from a lit frame
+            self.end_bar()
+
+    def test_battery_dark_then_bar_then_effect(self):
+        """Dark while the boost settles, then the bar, then the effect again."""
+        kb = self.kb
+        self.set_settings(effect=FX_SOLID)
+        repaint(kb)
+        solid = snapshots_after(kb, "led_enable_sink", 3)[0].column_duties()
+        self.fn2_b()
+        self.assertGreater(self.bat_ticks(), self.BAT_SHOW_TICKS, "still in the dark lead-in after the key")
+        self.set_bat_ticks(self.BAT_SHOW_TICKS + 40)
+        for i, regs in enumerate(snapshots_after(kb, "indicators_update_step", 30)):
+            self.assertEqual(regs.sinks_high(), set(), f"lead-in: a sink is high at stop {i}")
+        self.assert_bar(self.shown_bar(), 10, (0, 0, self.BAT_COLOUR), "then the bar")
+        self.end_bar()
+        self.assertEqual(self.bat_ticks(), 0)
+        regs = snapshots_after(kb, "led_enable_sink", 3)[0]
+        self.assertEqual(regs.column_duties(), solid, "after the bar: the Solid frame again")
 
 
 if __name__ == "__main__":

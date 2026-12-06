@@ -138,11 +138,12 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |-----------------------------------------------------------|
      * |      |   |   |   |FRw|   |   |   |   |   |Hu-|Hu+|        |
      * |-----------------------------------------------------------|
-     * |        |   |   |   |   |   |   |   |   |   |   |          |
+     * |        |   |   |   |   |Bat|   |   |   |   |   |          |
      * |-----------------------------------------------------------|
      * |    |    |    |                        |    |    |    |    |
      * `-----------------------------------------------------------'
      * FRw = toggle _FROW (F-row swap; in `minimal` too).
+     * Bat = battery level on the number row for about 3 s (indicators.c).
      * Pai = wireless pairing for the K1 link (wireless only; KC_NO in `minimal`).
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
      * Sp = animation speed, Hu = colour of the Solid effect (16 hues + white,
@@ -153,7 +154,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         WL_KEY(RF_PAIR), KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(FX_PREV), LED_KEY(FX_NEXT), LED_KEY(LED_TOG), LED_KEY(BRI_DN), LED_KEY(BRI_UP), KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(SPD_DN),  LED_KEY(SPD_UP),  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   TG(_FROW), KC_NO,  KC_NO,  KC_NO,   KC_NO,   KC_NO,   LED_KEY(HUE_DN),  LED_KEY(HUE_UP),  KC_NO,
-        _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,                     _______,
+        _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(BAT_LVL), KC_NO, KC_NO, KC_NO, KC_NO,   KC_NO,                     _______,
         _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
     ),
 };
@@ -186,8 +187,9 @@ uint8_t layout_layer_state_set(uint8_t state)
 }
 
 #if K530_LED_KEYS
-// RGB matrix (indicators.c). Each one marks the settings dirty: an LED key press
-// is the only thing that writes the settings sector.
+// RGB matrix (indicators.c). Each one but indicators_battery_show() marks the
+// settings dirty: an LED key press is the only thing that writes the settings
+// sector.
 extern void indicators_next_effect();
 extern void indicators_prev_effect();
 extern void indicators_toggle();
@@ -197,6 +199,7 @@ extern void indicators_speed_up();
 extern void indicators_speed_down();
 extern void indicators_hue_up();
 extern void indicators_hue_down();
+extern void indicators_battery_show();
 #endif
 
 // The press-only keys (pairing, LED keys) act on press and send no keycode.
@@ -241,6 +244,9 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
             return false;
         case HUE_DN:
             indicators_hue_down();
+            return false;
+        case BAT_LVL:
+            indicators_battery_show();
             return false;
 #endif
 

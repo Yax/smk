@@ -9,6 +9,9 @@
 #include "layout.h"
 #include "keycodes.h"
 #include <string.h>
+#ifndef RFBRIDGE_ENABLE
+#    include "delay.h"
+#endif
 
 #ifdef RFBRIDGE_ENABLE
 // The RF bridge image links this driver for its LED drain op only. It never
@@ -85,6 +88,35 @@ static uint8_t       regen_rgb[3];            // R, G, B of the key led_regen_on
 static void led_regen_one();
 static bool led_set_columns();
 void        led_enable_sink(void);
+
+#ifndef RFBRIDGE_ENABLE
+// Battery level (BAT_LVL key, Fn2 + B). The LPD measures VUSB, and with the
+// boost off (P7.6 = 0) VUSB is the battery through a bypass (redragon
+// re/NOTES.md "Battery and supply"). So: LEDs dark, boost off for a few ms,
+// find the LPD level k (VUSB is in 2.40 V + 0.15 V x k .. + 0.15 V), boost
+// back on, LEDs dark until the boost has settled, then a bar on keys 1 to 0.
+// With cable power VUSB is the cable: all ten keys blue, no level.
+#    define BAT_KEYS      10
+#    define BAT_FIRST_COL 1   // key 1 (LED row 0)
+#    define BAT_COLOUR    128 // fixed, so the bar shows at any LED brightness and with the LEDs off
+
+// In LED subframes (about 1100 per second).
+#    define BAT_SETTLE_TICKS 64   // about 58 ms dark: the measurement, then the boost settles (50 ms)
+#    define BAT_SHOW_TICKS   3300 // about 3 s
+
+#    define BAT_BLANK_MS      2   // boost off before the first LPD read
+#    define BAT_LPD_LEVELS    16
+#    define BAT_LPD_SETTLE_US 100 // datasheet 8.6: 20 us after enable, 2 us after a level switch, 30-60 us debounce
+
+// Keys lit for LPD level k, from the discharge run of 2026-12-05 (share of
+// the run time left when the blanked reading first showed k).
+static const uint8_t bat_keys_of_k[] = {1, 1, 1, 1, 1, 1, 2, 4, 6, 8};
+
+static volatile bool bat_active; // the bar (or its dark lead-in) owns the LEDs
+// Subframes left; the LED tick counts it while bat_active. Not static: the
+// simulator tests shorten the wait.
+uint16_t bat_ticks;
+#endif
 
 void indicators_apply_defaults()
 {
@@ -218,10 +250,80 @@ void indicators_hue_down()
     settings_mark_dirty();
 }
 
+#ifndef RFBRIDGE_ENABLE
+// Separate function: the simulator tests break here to force LPDF.
+bool battery_lpd_below(void)
+{
+    return (LPDCON & _LPDF) != 0;
+}
+
+// The lowest LPD level VUSB is below; BAT_LPD_LEVELS if above them all.
+static uint8_t battery_lpd_k(void)
+{
+    uint8_t k;
+
+    ELPD   = 0;      // polled, never an interrupt
+    LPDCON = _LPDEN; // enable; LPDIF cleared
+    for (k = 0; k < BAT_LPD_LEVELS; k++) {
+        LPDSEL = k;
+        delay_us(BAT_LPD_SETTLE_US);
+        if (battery_lpd_below()) {
+            break;
+        }
+        LPDCON = _LPDEN;
+    }
+    LPDCON = 0; // off again, as stock
+    LPDSEL = 0;
+    return k;
+}
+
+// Main loop (key press). Blocks for about 4 ms on battery. Not a settings
+// change: nothing here marks the settings dirty.
+void indicators_battery_show()
+{
+    uint8_t n = BAT_KEYS;
+    uint8_t r = 0, g = 0, b = BAT_COLOUR; // on cable: blue
+
+    // Dark first: the LED tick drives nothing while bat_ticks > BAT_SHOW_TICKS.
+    __critical
+    {
+        bat_ticks  = BAT_SETTLE_TICKS + BAT_SHOW_TICKS;
+        bat_active = true;
+        indicators_pwm_disable();
+        user_matrix_sinks_off();
+    }
+
+    // P7 read as a byte, as kb.c (the simulator models P7.5 for byte reads only)
+    if (!(P7 & CABLE_DETECT_P7_5)) {
+        LDO_CTRL = 0; // boost off: VUSB = battery through the bypass
+        delay_ms(BAT_BLANK_MS);
+        const uint8_t k = battery_lpd_k();
+        LDO_CTRL        = !(P7 & CABLE_DETECT_P7_5); // as kb_update_switches()
+
+        n = (k < sizeof(bat_keys_of_k)) ? bat_keys_of_k[k] : BAT_KEYS;
+        b = 0;
+        g = (n > 2) ? BAT_COLOUR : 0; // 1-2 keys red, 4-6 yellow, 8-10 green
+        r = (n < 8) ? BAT_COLOUR : 0;
+    }
+
+    memset(led_fb, 0, sizeof(led_fb));
+    for (uint8_t i = 0; i < n; i++) {
+        led_fb[0][0][BAT_FIRST_COL + i] = r;
+        led_fb[0][1][BAT_FIRST_COL + i] = g;
+        led_fb[0][2][BAT_FIRST_COL + i] = b;
+    }
+}
+#endif
+
 // Main loop. A change of layer_state repaints at once. Not a settings change:
 // nothing here marks the settings dirty.
 void indicators_render()
 {
+#ifndef RFBRIDGE_ENABLE
+    if (bat_active) {
+        return; // the battery bar stays; the LED tick asks for a repaint when it ends
+    }
+#endif
     if (layer_state != layers_seen) {
         layers_seen  = layer_state;
         layers_shown = 0;
@@ -278,7 +380,18 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
     indicators_pwm_disable();
     user_matrix_sinks_off(); // the last subframe's sink goes off before the next one
 
-    if ((user_settings.led_effect < FX_OFF || layers_drive) && led_set_columns()) {
+    bool drive = user_settings.led_effect < FX_OFF || layers_drive;
+#ifndef RFBRIDGE_ENABLE
+    if (bat_active) {
+        if (--bat_ticks == 0) {
+            bat_active   = false;
+            render_dirty = true; // back to the effect and the layers
+        }
+        drive = bat_ticks <= BAT_SHOW_TICKS;
+    }
+#endif
+
+    if (drive && led_set_columns()) {
         led_enable_sink();       // raise this subframe's sink while parked
         indicators_pwm_enable(); // re-enable last - the selected row lights now
     }
