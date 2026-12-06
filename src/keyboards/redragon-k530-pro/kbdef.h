@@ -143,7 +143,7 @@
 
 // Power and indicator pins
 #define CABLE_DETECT P7_5 // input, no pull-up: 1 = USB cable power present
-#define LDO_CTRL     P7_6 // output, = !CABLE_DETECT (stock); probably a battery-only supply enable
+#define LDO_CTRL     P7_6 // output, = !CABLE_DETECT (stock); enables the LED supply boost on battery
 
 #define CABLE_DETECT_P7_5 _P7_5
 // K1 mode switch, inputs with pull-up as stock. (A, B): 2.4G = (1, 1), BT1 = (1, 0),
@@ -158,7 +158,7 @@
 #define UNUSED_OUT_P2_MASK (uint8_t)(_P2_0)
 
 // BK3632 bit-banged SPI. The default image sends transmit-only frames (host
-// LEDs, layouts/default/host_leds.c) in push-pull drive with the timing proven
+// LEDs and the wireless transport, layouts/default/wireless.c) in push-pull drive with the timing proven
 // on the board (peripherals/bk3632/bb_spi.c bb_spi_send); MISO and ACK are
 // never read.
 #define RF_BB_SPI_PUSHPULL    1
@@ -188,6 +188,8 @@ enum custom_keycodes {
     BRI_DN,  // backlight brightness down
     SPD_UP,  // animation speed up
     SPD_DN,  // animation speed down
+
+    RF_PAIR, // wireless (layout `default`): BK3632 pairing for the active K1 link
 
     KB_SAFE_RANGE,
 };

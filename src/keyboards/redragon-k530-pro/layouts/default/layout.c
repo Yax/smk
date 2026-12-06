@@ -19,6 +19,15 @@
 #    define LED_KEY(kc) KC_NO
 #endif
 
+// K530_WIRELESS (layout `default` only, meson.build): the wireless transport
+// (wireless.c) and its pairing key. Without it the key is KC_NO.
+#ifdef K530_WIRELESS
+#    include "k530_wireless.h"
+#    define WL_KEY(kc) kc
+#else
+#    define WL_KEY(kc) KC_NO
+#endif
+
 // clang-format off
 
 // 61-key ANSI. Kcc_r = column cc, smk row r. Positions without a switch are KC_NO.
@@ -121,9 +130,9 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______, _______, _______,                            _______,                   _______, _______,          _______, _______
     ),
 
-    /* Keymap _FN2: hold Fn2 (stock LED layer; pairing is not ported)
+    /* Keymap _FN2: hold Fn2 (stock LED layer)
      * ,-----------------------------------------------------------.
-     * |   |   |   |   |   |   |   |   |FX-|FX+|Tog|Br-|Br+|       |
+     * |Pai|   |   |   |   |   |   |   |FX-|FX+|Tog|Br-|Br+|       |
      * |-----------------------------------------------------------|
      * |     |   |   |   |   |   |   |   |   |   |   |Sp-|Sp+|     |
      * |-----------------------------------------------------------|
@@ -134,12 +143,13 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |    |    |    |                        |    |    |    |    |
      * `-----------------------------------------------------------'
      * FRw = toggle _FROW (F-row swap; in `minimal` too).
+     * Pai = wireless pairing for the K1 link (wireless only; KC_NO in `minimal`).
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
      * Sp = animation speed. Unmapped keys send nothing; the modifiers pass.
      * With K530_LED_KEYS 0 (layout `minimal`) the LED keys are KC_NO too.
      */
     [_FN2] = LAYOUT_61_ANSI(
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(FX_PREV), LED_KEY(FX_NEXT), LED_KEY(LED_TOG), LED_KEY(BRI_DN), LED_KEY(BRI_UP), KC_NO,
+        WL_KEY(RF_PAIR), KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(FX_PREV), LED_KEY(FX_NEXT), LED_KEY(LED_TOG), LED_KEY(BRI_DN), LED_KEY(BRI_UP), KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(SPD_DN),  LED_KEY(SPD_UP),  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   TG(_FROW), KC_NO,  KC_NO,  KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,            KC_NO,
         _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,                     _______,
@@ -221,6 +231,14 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
                 }
             }
             return false;
+
+#ifdef K530_WIRELESS
+        case RF_PAIR:
+            if (key_pressed) {
+                k530_wireless_pair();
+            }
+            return false;
+#endif
 
 #if K530_LED_KEYS
         case FX_NEXT:

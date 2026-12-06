@@ -507,6 +507,7 @@ class KeyMatrix:
         self.strict = strict
         self.col_pin = col_pin
         self.p7_idle = 0xFF
+        self.p5_idle = 0xFF   # P5 pins that are not rows (the K530 K1 switch, P5.6)
 
     def levels(self, col):
         """(P7, P5) external pin levels while column `col` is the one driven
@@ -516,7 +517,7 @@ class KeyMatrix:
         for r in (0, 1, 2):
             if r in rows:
                 p7 &= ~(1 << ROW_PIN[r][1])
-        p5 = 0xFF if self.usb_mode else 0xFF & ~0x20
+        p5 = self.p5_idle if self.usb_mode else self.p5_idle & ~0x20
         for r in (3, 4):
             if r in rows:
                 p5 &= ~(1 << ROW_PIN[r][1])
@@ -560,7 +561,7 @@ class KeyMatrix:
                 p7 &= ~(1 << ROW_PIN[r][1])
         sess.set_pin(P7, p7)
         # P5 pin level: rows R3-R4 = bits 3-4; bit5 = CONN_MODE (1=USB, 0=RF)
-        p5 = 0xFF
+        p5 = self.p5_idle
         if not self.usb_mode:
             p5 &= ~0x20
         for r in (3, 4):
@@ -592,6 +593,7 @@ class K530Sim(Air60Sim):
                                     "meson compile -C build redragon-k530-pro_default_smk.hex)")
         super().__init__(firmware, sim)
         self.matrix = KeyMatrix(strict=True, col_pin=K530_COL_PIN)
+        self.set_usb_sof(True)
 
     def boot(self):
         """Boot from reset to the main loop, skipping only the real-time delays
@@ -604,6 +606,26 @@ class K530Sim(Air60Sim):
                           "run"])[-1]
         if self.stopped_at(out) != self._a("kb_update_switches"):
             raise AssertionError("boot did not reach the main loop (stopped at %r)" % (self.stopped_at(out),))
+
+    def set_usb_sof(self, present):
+        """The simulator has no SOF model: replace usb_take_sof() (if the image
+        has it) with `return present`. Kept across resets (ROM patch);
+        __init__ sets it present, so the default image stays on USB."""
+        if "usb_take_sof" in self.sym:
+            self.cmd("set mem rom 0x%x 0x75 0x82 0x%02x 0x22"   # MOV DPL,#present; RET
+                     % (self.sym["usb_take_sof"], 1 if present else 0))
+
+    def set_k1(self, a, b):
+        """K1 mode switch levels: P1.0 (a; P1 reads its latch here, the
+        firmware never writes bit 0) and P5.6 (b, staged with the key matrix).
+        (1, 1) 2.4G, (1, 0) BT1, (0, 1) BT2."""
+        p1 = self.get_sfr(P1)
+        self.set_sfr(P1, (p1 | 1) if a else (p1 & ~1))
+        if b:
+            self.matrix.p5_idle |= 1 << 6
+        else:
+            self.matrix.p5_idle &= ~(1 << 6)
+        self.set_pin(P5, self.matrix.p5_idle)
 
     def set_cable(self, present):
         """Present (or remove) USB cable power on P7.5, now and on every later

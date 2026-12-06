@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro, default image: the host lock LEDs go to the BK3632
-(layouts/default/host_leds.c, peripherals/bk3632 bb_spi_send). The CAP LED is
+(layouts/default/wireless.c, peripherals/bk3632 bb_spi_send). The CAP LED is
 driven by the BK3632; stock tells it the host LEDs, transmit-only:
-cmd 0x06 [1, 0] once in USB mode, then cmd 0x07 [leds, 0] on each change.
+cmd 0x06 [1, 0] on USB entry, then cmd 0x07 [leds, 0] on each change (the
+simulator boots with cable and SOF, so the first pass enters USB).
 
 The frames are read at the byte writer (bb_spi_tx_byte, its uint8_t argument
 in DPL) and, for one frame, bit by bit on the MOSI pin at each SCK rising edge.

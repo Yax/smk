@@ -21,10 +21,12 @@ keyboards += {
         'layouts' : {
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
-                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/host_leds.c'),
-                # BK3632 driver for the host LEDs only (CAP is lit by the BK3632): transmit-only
-                # frames, no link; reports stay USB-only (kb.c).
+                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/wireless.c'),
+                # BK3632 driver without the core's RF link (rf_init, status reads, ACK waits):
+                # transmit-only frames from wireless.c. USB with a live host, else
+                # wireless on the K1 link; the host LEDs go to the BK3632 in USB (CAP).
                 'wireless' : 'bk3632-usb-leds',
+                'cc_args' : ['-DK530_WIRELESS=1'],
             },
             # Wired-only first image: the default keymap and layers, no LEDs, no LED keys, never writes flash.
             'minimal' : {

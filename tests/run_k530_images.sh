@@ -10,7 +10,7 @@
 # Images and modules:
 #   default : test_k530_boot, test_k530_early_isp, test_k530_stock_boot,
 #             test_k530_debounce, test_k530_leds.TestRgb,
-#             test_k530_host_leds
+#             test_k530_host_leds, test_k530_wireless
 #   ledwalk : test_k530_leds.TestLedWalk, test_k530_early_isp,
 #             test_k530_stock_boot, test_k530_debounce, and the identity, ISP
 #             report, stack and P7.6 classes of test_k530_boot
@@ -182,7 +182,7 @@ run_image() {
     fi
 }
 
-run_image default test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_debounce test_k530_leds.TestRgb test_k530_host_leds
+run_image default test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_debounce test_k530_leds.TestRgb test_k530_host_leds test_k530_wireless
 run_image ledwalk test_k530_leds.TestLedWalk test_k530_early_isp test_k530_stock_boot test_k530_debounce \
     test_k530_boot.TestK530Identity test_k530_boot.TestK530Isp test_k530_boot.TestK530Stack test_k530_boot.TestK530Power
 run_image minimal test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_debounce test_k530_minimal
