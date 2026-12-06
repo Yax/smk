@@ -27,6 +27,22 @@
 #define MATRIX_DEBOUNCE_MS    5
 #define MATRIX_SCAN_PERIOD_US 870
 
+// Wireless idle sleep (user_sleep.c; `default` image, wireless transport only):
+// the MCU sleeps after K530_SLEEP_IDLE_S seconds without a key change (stock:
+// ~53 s). smk/sleep.c counts LED frames: 15 subframes x (one ~407 us LED
+// subframe + one ~478 us key scan in `default`) = ~13.3 ms, ~75 frames/s
+// (redragon re/NOTES.md, LED timing, cycles.py counts; 13.1-14.1 ms over the
+// effects, so the real timeout is 52-56 s).
+#define K530_SLEEP_IDLE_S 53
+#define K530_LED_FRAME_US 13275
+#define SLEEP_TIMEOUT     ((uint16_t)(((uint32_t)K530_SLEEP_IDLE_S * 1000000UL + K530_LED_FRAME_US / 2) / K530_LED_FRAME_US))
+
+// INT4 trigger of the RF sleep wake (extint.h EXTINT4_TRIG_*): both edges, so a
+// key held into the sleep does not wake it again; a press or a release does.
+#ifndef K530_SLEEP_TRIG_RF
+#    define K530_SLEEP_TRIG_RF EXTINT4_TRIG_BOTH
+#endif
+
 // Row Pin Bits
 #define KB_R0_P7_1 _P7_1
 #define KB_R1_P7_2 _P7_2

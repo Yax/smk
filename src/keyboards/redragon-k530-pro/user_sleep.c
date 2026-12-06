@@ -27,6 +27,9 @@ void user_sleep_wake(void) {}
 #            include "bb_spi.h"
 #            include "rf_controller.h"
 #        endif
+#        ifdef K530_WIRELESS
+#            include "k530_wireless.h"
+#        endif
 
 // USB sleep (bus suspended, cable in) and RF sleep (released USB, battery),
 // pins parked in the stock order (redragon re/NOTES.md "Sleep: full
@@ -54,7 +57,7 @@ __xdata k530_sleep_cfg_t k530_sleep_cfg = {
     .allow           = K530_SLEEP_ALLOW_DEFAULT,
     .usb_hfon        = 1,
     .int4_trig_usb   = EXTINT4_TRIG_BOTH,
-    .int4_trig_rf    = EXTINT4_TRIG_LOW,
+    .int4_trig_rf    = K530_SLEEP_TRIG_RF,
     .int4_p70        = 1,
     .rf_before       = K530_RF_BEFORE_NONE,
     .rf_after        = K530_RF_AFTER_MOT_LOW,
@@ -74,6 +77,13 @@ user_sleep_mode_t user_sleep_supported(void)
     const uint8_t allow = k530_sleep_cfg.allow;
     uint8_t       mode  = USER_SLEEP_NONE;
 
+#        ifdef K530_WIRELESS
+    // `default`: the transport decides, not the cable. Wireless (battery or a
+    // charger) sleeps after the idle timeout; USB never sleeps.
+    if ((allow & K530_SLEEP_ALLOW_RF) && k530_wireless_active()) {
+        mode = USER_SLEEP_RF;
+    }
+#        else
     // P7 read as a byte (the simulator models the P7.5 level for byte reads only).
     // The K1 switch never decides: cable and host state only.
     if (P7 & CABLE_DETECT_P7_5) {
@@ -94,6 +104,7 @@ user_sleep_mode_t user_sleep_supported(void)
         mode = USER_SLEEP_RF;
     }
 #        endif
+#        endif // K530_WIRELESS
 
     last_mode = mode;
     return (user_sleep_mode_t)mode;
@@ -106,6 +117,11 @@ void user_sleep_prepare(void)
     power_set_usb_sleep_hfon(k530_sleep_cfg.usb_hfon);
     power_set_release_usb_pins_low(k530_sleep_cfg.rf_usb_pins_low);
 
+#        ifdef K530_WIRELESS
+    if (rf) {
+        k530_wireless_sleep_prepare(); // empty key report if a key is down
+    }
+#        endif
 #        ifdef K530_SLEEP_RF
     if (rf && k530_sleep_cfg.rf_before == K530_RF_BEFORE_0B) {
         rf_send_wake();
@@ -197,6 +213,9 @@ void user_sleep_wake(void)
             default:
                 break;
         }
+#        ifdef K530_WIRELESS
+        k530_wireless_wake();
+#        endif
     }
 #        endif
 

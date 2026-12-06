@@ -336,6 +336,31 @@ static void drop_rf_queues(void)
     }
 }
 
+// --- RF sleep (user_sleep.c) ------------------------------------------------------
+
+void k530_wireless_sleep_prepare(void)
+{
+    if (wl_transport != TRANSPORT_WIRELESS) {
+        return;
+    }
+    if (!kb_last_empty) {
+        send_release(false);
+        kb_last_empty = true;
+    }
+    // extra_now stays: it is the state of the keys, sent with the next change.
+    if (extra_now.consumer || extra_now.system) {
+        payload_clear(CONSUMER_PAYLOAD);
+        rf_send_tx(CMD_CONSUMER, payload, CONSUMER_PAYLOAD);
+    }
+    drop_rf_queues();
+}
+
+void k530_wireless_wake(void)
+{
+    (void)usb_take_sof(); // a SOF from before the sleep says nothing about the host now
+    wl_poll_left = 1;     // K1 may have moved in the sleep: poll at the next slot
+}
+
 // Returns true if it sent a frame.
 static bool poll(void)
 {

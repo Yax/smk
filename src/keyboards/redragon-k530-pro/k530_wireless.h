@@ -16,3 +16,9 @@ void k530_wireless_send_nkro(__xdata report_nkro_t *report);
 void k530_wireless_send_extra(__xdata report_extra_t *report);
 // Fn2 + Esc: 12 pairing frames for the active link, 250 ms apart (wireless only).
 void k530_wireless_pair(void);
+// RF sleep hooks (user_sleep.c). Before the sleep: an empty key frame if the
+// last one had a key or modifier, an empty consumer frame if a usage is on, so
+// the host stops repeating; queues and key placement start fresh.
+void k530_wireless_sleep_prepare(void);
+// After an RF wake: drop a stale SOF flag, poll K1 at the next slot.
+void k530_wireless_wake(void);

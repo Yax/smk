@@ -30,7 +30,9 @@ keyboards += {
                 # transmit-only frames from wireless.c. USB with a live host, else
                 # wireless on the K1 link; the host LEDs go to the BK3632 in USB (CAP).
                 'wireless' : 'bk3632-usb-leds',
-                'cc_args' : ['-DK530_WIRELESS=1'],
+                # Wireless idle sleep only (user_sleep.c): RF sleep while the transport is
+                # wireless, never in USB (no K530_SLEEP_USB).
+                'cc_args' : ['-DK530_WIRELESS=1', '-DK530_SLEEP_RF=1'],
             },
             # Wired-only first image: the default keymap and layers, no LEDs, no LED keys, never writes flash.
             'minimal' : {
@@ -49,9 +51,10 @@ keyboards += {
                 'src' : files('layouts/rfbridge/layout.c', 'layouts/rfbridge/rfbridge.c', 'layouts/rfbridge/rfb_link.c', 'layouts/rfbridge/rfb_lpd.c', 'layouts/rfbridge/rfb_p76.c', 'layouts/rfbridge/rfb_tlog.c', 'layouts/rfbridge/rfb_leds.c', 'layouts/rfbridge/rfb_time.c', 'layouts/rfbridge/rfb_sleep.c', 'layouts/default/indicators.c'),
                 # The BK3632 driver without RF_ENABLED (no boot traffic) for the sleep
                 # hooks' wake frames; both sleeps built in, off until the host sets
-                # k530_sleep_cfg.allow (k530_sleep.h).
+                # k530_sleep_cfg.allow (k530_sleep.h). RF wake trigger: low level at boot,
+                # as before (the host may change it).
                 'wireless' : 'bk3632-usb-leds',
-                'cc_args' : ['-DRFBRIDGE_ENABLE=1', '-DK530_SLEEP_USB=1', '-DK530_SLEEP_RF=1', '-DK530_SLEEP_ALLOW_DEFAULT=0'],
+                'cc_args' : ['-DRFBRIDGE_ENABLE=1', '-DK530_SLEEP_USB=1', '-DK530_SLEEP_RF=1', '-DK530_SLEEP_ALLOW_DEFAULT=0', '-DK530_SLEEP_TRIG_RF=EXTINT4_TRIG_LOW'],
             },
             # Layer stack test keymap, for the simulator only (tests/test_k530_layers.py), never flashed:
             # no LEDs (no indicators.c), never writes the settings.
