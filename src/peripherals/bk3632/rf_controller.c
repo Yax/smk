@@ -17,10 +17,17 @@ typedef enum {
     RF_SET_NAME_BT3 = 0x01
 } rf_set_name_t;
 
+uint8_t rf_tx_buf[32];
+
+uint8_t checksum(uint8_t *data, int len);
+
+// The NuPhy link (status reads, ACK waits, wake/resync, reports): only with
+// RF_ENABLED. Without it (bk3632-usb-leds) only the transmit-only frames below
+// are built, so no image without RF_ENABLED links rf_wake & co.
+#ifdef RF_ENABLED
+
 static const __code char rf_bt5_name[] = "SMK BT5.0";
 static const __code char rf_bt3_name[] = "SMK BT3.0";
-
-uint8_t rf_tx_buf[32];
 
 static uint8_t kro_prev_active;
 static uint8_t blanking_pending;
@@ -553,6 +560,8 @@ void rf_cmd_06(uint8_t param) // 0x00 or 0x01
     bb_spi_xfer(rf_tx_buf, len);
 }
 
+#endif // RF_ENABLED
+
 void rf_send_tx(uint8_t cmd, const uint8_t *payload, uint8_t n)
 {
     const uint8_t len = n + 4; // AA, len, cmd, payload, checksum
@@ -597,6 +606,8 @@ void rf_send_wake_nudge(void)
 {
     rf_send_short(0x0C, 0x00, 0x00);
 }
+
+#ifdef RF_ENABLED
 
 // cmd 0x07. On the K530 Pro's BK3632 this frame sets the host lock LEDs
 // (rf_send_host_leds); the NuPhy driver uses it as sleep.
@@ -689,6 +700,8 @@ void rf_wake_nudge()
 
     bb_spi_xfer(rf_tx_buf, len);
 }
+
+#endif // RF_ENABLED
 
 uint8_t checksum(uint8_t *data, int len)
 {
