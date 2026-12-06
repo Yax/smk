@@ -155,6 +155,7 @@ uint8_t rfb_leds_op(const __xdata uint8_t *p, __xdata uint8_t *out)
         }
 #endif
         user_settings.led_effect     = FX_SOLID;
+        user_settings.led_color      = LED_SOLID_WHITE; // Solid's hue (default line): white here
         user_settings.led_brightness = b;
         indicators_start(); // repaint, PWMs on; no sink yet (only the tick raises one)
         rfb_link_noirq = true;
