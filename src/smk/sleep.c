@@ -18,7 +18,12 @@ typedef int sleep_disabled_placeholder_t;
 #    include <stdbool.h>
 #    include <stdint.h>
 
-#    define SLEEP_TIMEOUT 21000
+#    include "kbdef.h"
+
+// LED frames without a key change before an RF sleep; a board may set its own (kbdef.h).
+#    ifndef SLEEP_TIMEOUT
+#        define SLEEP_TIMEOUT 21000
+#    endif
 
 // `inactivity` is owned by sleep_note_frame(); the main loop only ever reads it
 // indirectly via `sleep_requested`. Activity reaches the tick through the
