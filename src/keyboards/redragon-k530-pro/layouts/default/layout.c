@@ -168,7 +168,7 @@ _Static_assert(sizeof(keymaps) / sizeof(keymaps[0]) <= MAX_LAYER, "at most MAX_L
 const uint8_t layer_led_layers = sizeof(keymaps) / sizeof(keymaps[0]);
 #endif
 
-// _FNUM follows _FROW + _FN1 (overrides the weak default of src/user/).
+// _FNUM follows _FROW + _FN1 (replaces the no-op default of user.lib).
 uint8_t layout_layer_state_set(uint8_t state)
 {
     return update_tri_layer_state(state, _FROW, _FN1, _FNUM);

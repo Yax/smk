@@ -8,7 +8,7 @@ scan (redragon plan, Review Focus 5).
 
 TestRgb checks the RGB matrix of the default image: one of the 15 row/colour
 sinks at a time, row X never on, blank during the key scan, the Fn2 LED keys,
-the settings save (inside the settings sector only, never at boot) and that
+the layer colours (layer_led_color: _FROW, _FN1, _FNUM), the settings save (inside the settings sector only, never at boot) and that
 typing still works with the LEDs running.
 
 Run from the repo root (inside `nix develop`, after building firmware):
