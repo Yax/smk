@@ -91,20 +91,6 @@ class K530SleepSim(K530Sim, SleepSim):
     def regs(self, addrs):
         return {a: self.get_sfr(a) for a in addrs}
 
-    def int4_reti(self):
-        """Where key_during_entry(held=True) re-raises EXF1 after each INT4.
-        test_sleep_core uses the handler's RETI; this image's handler ends in
-        an ljmp to SDCC's shared interrupt exit instead. The instruction
-        right after its `lcall extint_wake_clear` works the same way: the
-        flag is set again before the RETI, as a row held low would."""
-        start, clear = self.sym_("int4_interrupt_handler"), self.sym_("extint_wake_clear")
-        code = self.rom(start, 64)
-        call = [0x12, clear >> 8, clear & 0xFF]
-        for i in range(len(code) - 2):
-            if code[i:i + 3] == call:
-                return start + i + 3
-        raise AssertionError("no lcall extint_wake_clear in int4_interrupt_handler: %s" % code)
-
     def ports(self):
         """{(port name, kind): value} for the latch, CR and PCR of P0-P7."""
         keys = [(p, k) for p in PORTS for k in ("L", "CR", "PCR")]

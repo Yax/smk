@@ -43,6 +43,9 @@ EUSB, EPWM3 = 0x01, 0x10       # IEN1 bits
 HFON = 0x08                    # CLKCON bit
 GOSUSP, WKUP = 0x01, 0x02      # USBCON bits
 USBRSTIF, SUSPIF, RESMIF, SETUPIF, PUPIF = 0x01, 0x02, 0x04, 0x10, 0x80
+# src/smk/usb.c: the bus counts as suspended after this many SUSPIFs in a row
+USB_SUSPEND_SLEEP_IRQS = 202
+SOFIF = 0x08
 
 POWER_WAKE_INT4, POWER_WAKE_USB_RESUME = 0x01, 0x02
 
@@ -116,11 +119,21 @@ class SleepSim(Air60Sim):
         if self.stopped_at(out) != a:
             raise AssertionError("main loop did not come round (stopped at %r)" % (self.stopped_at(out),))
 
-    def usb_irq(self, flags, setup=GET_STATUS_DEVICE):
+    def usb_irq(self, flags, setup=GET_STATUS_DEVICE, prime=True):
         """Raise USBIF1 `flags` together with SETUPIF (the only flag the model
-        vectors on) and a setup packet; the interrupt runs on the next run."""
+        vectors on) and a setup packet; the interrupt runs on the next run.
+        With SUSPIF and `prime`, the SUSPIF run is preset so this SUSPIF is
+        the one that marks the bus suspended (one interrupt instead of 202)."""
+        if (flags & SUSPIF) and prime:
+            self.set_suspend_run(USB_SUSPEND_SLEEP_IRQS - 1)
         self.cmd("set mem xram 0x%x %s" % (SETUP_BUF, " ".join("0x%02x" % b for b in setup)))
         self.set_sfr(USBIF1, (self.get_sfr(USBIF1) or 0) | flags | SETUPIF)
+
+    def set_suspend_run(self, n):
+        self.cmd("set mem xram 0x%x 0x%02x" % (self.static("usb", "usb_suspend_run"), n))
+
+    def suspend_run(self):
+        return self.get_xram(self.static("usb", "usb_suspend_run"))[0]
 
     def control(self, setup):
         self.usb_irq(0, setup)
@@ -158,12 +171,18 @@ class SleepSim(Air60Sim):
         return code[:n]
 
     def int4_reti(self):
-        """Address of the RETI (0x32) that ends int4_interrupt_handler."""
-        start = self.sym_("int4_interrupt_handler")
+        """Where key_during_entry(held=True) re-raises EXF1 after each INT4: the
+        instruction right after the handler's `lcall extint_wake_clear`. (The
+        handler may end in RETI or in an ljmp to SDCC's shared interrupt exit,
+        depending on the layout.) The flag is set again before the RETI, as a
+        row held low would."""
+        start, clear = self.sym_("int4_interrupt_handler"), self.sym_("extint_wake_clear")
         code = self.rom(start, 64)
-        if 0x32 not in code:
-            raise AssertionError("no RETI in int4_interrupt_handler: %s" % code)
-        return start + code.index(0x32)
+        call = [0x12, clear >> 8, clear & 0xFF]
+        for i in range(len(code) - 2):
+            if code[i:i + 3] == call:
+                return start + i + 3
+        raise AssertionError("no lcall extint_wake_clear in int4_interrupt_handler: %s" % code)
 
     def key_during_entry(self, held=False):
         """Stopped at clock_tree_stop (INT4 already armed by the board): a key
@@ -280,6 +299,40 @@ class TestUsbSleep(SleepCase):
         kb.cmd("delete")
         self.assertEqual(kb.stopped_at(out), kb._a("usb_task"))
         self.assertEqual(kb.get_xram(counter)[0], 255)
+
+    def _sleeps_within(self, loops=5):
+        kb = self.kb
+        a = kb._a("usb_task")
+        out = kb.batch(["delete", "break 0x%x" % kb.halt, "break 0x%x %d" % (a, loops), "run"])[-1]
+        kb.cmd("delete")
+        return kb.stopped_at(out) == kb.halt
+
+    def test_sleep_needs_a_run_of_suspends(self):
+        """Like stock: one SUSPIF is no sleep; the 202nd in a row is. A RESMIF or
+        SOF restarts the run, and the run after a wake starts from zero (a key wake
+        must stay awake while the host resumes the hubs above it)."""
+        kb = self.kb
+        kb.usb_irq(SUSPIF, prime=False)
+        self.assertFalse(self._sleeps_within(), "slept on the first SUSPIF")
+        self.assertEqual(kb.suspend_run(), 1)
+        kb.set_suspend_run(USB_SUSPEND_SLEEP_IRQS - 2)
+        kb.usb_irq(RESMIF)
+        kb.loops(1)
+        self.assertEqual(kb.suspend_run(), 0, "RESMIF did not restart the run")
+        kb.set_suspend_run(USB_SUSPEND_SLEEP_IRQS - 2)
+        kb.usb_irq(SOFIF)
+        kb.loops(1)
+        self.assertEqual(kb.suspend_run(), 0, "SOF did not restart the run")
+        kb.set_suspend_run(USB_SUSPEND_SLEEP_IRQS - 2)
+        kb.usb_irq(SUSPIF, prime=False)
+        self.assertFalse(self._sleeps_within(), "slept one SUSPIF early")
+        kb.usb_irq(SUSPIF, prime=False)
+        self.assertTrue(self._sleeps_within(), "no sleep at the end of the run")
+        self.assertEqual(kb.suspend_run(), 0)
+        kb.wake()
+        kb.run_to(kb.sym_("user_sleep_wake"))
+        kb.usb_irq(SUSPIF, prime=False)
+        self.assertFalse(self._sleeps_within(), "slept again on the first SUSPIF after a wake")
 
     def test_resume_during_entry_wakes_and_clears_gosusp(self):
         kb = self.kb

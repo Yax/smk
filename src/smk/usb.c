@@ -387,6 +387,15 @@ __bit        usb_suspended;
 
 volatile uint8_t usb_suspend_irqs;
 volatile uint8_t usb_wake_events;
+
+// Like stock: the bus counts as suspended only after a run of SUSPIFs (one every ~4 ms while the
+// bus is idle) with no SOF, resume or reset in between. After a key wake this keeps the board
+// awake while the host resumes the upstream hubs; on one SUSPIF it slept again before the
+// host's resume arrived, and the host reset the port.
+#ifndef USB_SUSPEND_SLEEP_IRQS
+#    define USB_SUSPEND_SLEEP_IRQS 202
+#endif
+static uint8_t usb_suspend_run;
 #ifdef ISP_ENABLE
 static __bit usb_isp_requested;
 static __bit ep0_isp_pending;
@@ -418,6 +427,7 @@ static void usb_reset_state(void)
     interface1_protocol  = 0;
     usb_remote_wakeup    = 0;
     usb_suspended        = 0;
+    usb_suspend_run      = 0;
     idle_time            = 0;
 #ifdef ISP_ENABLE
     ep0_isp_pending = 0;
@@ -553,11 +563,13 @@ void usb_irq_dispatch(void)
         if (enum_quiet_ticks) {
             enum_quiet_ticks--;
         }
-        usb_suspended = 0; // a SOF means the host is driving the bus again
+        usb_suspended   = 0; // a SOF means the host is driving the bus again
+        usb_suspend_run = 0;
     }
 
     if (if1 & _RESMIF) {
         USBIF1 &= ~_RESMIF;
+        usb_suspend_run = 0;
         usb_wake_events |= POWER_WAKE_USB_RESUME;
     }
 
@@ -566,8 +578,9 @@ void usb_irq_dispatch(void)
         if (usb_suspend_irqs != 255) {
             usb_suspend_irqs++;
         }
-        if (usb_device_state == USB_DEVICE_STATE_CONFIGURED) {
-            usb_suspended = 1;
+        if (usb_device_state == USB_DEVICE_STATE_CONFIGURED && ++usb_suspend_run >= USB_SUSPEND_SLEEP_IRQS) {
+            usb_suspended   = 1;
+            usb_suspend_run = 0; // the run after a wake starts from zero
         }
     }
 
