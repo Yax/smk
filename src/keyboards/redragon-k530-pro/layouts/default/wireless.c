@@ -327,6 +327,13 @@ static void drop_rf_queues(void)
     extra_queued     = 0;
     wl_pair_left     = 0;
     wl_release_count = 0;
+    // The next key frame starts a fresh placement.
+    for (uint8_t i = 0; i < KEY_SLOTS; i++) {
+        key_slots[i] = 0;
+    }
+    for (uint8_t i = 0; i < KEY_MAP_BYTES; i++) {
+        key_map[i] = 0;
+    }
 }
 
 // Returns true if it sent a frame.
