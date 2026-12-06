@@ -98,8 +98,12 @@ static void refresh(void)
             user_settings.led_effect = FX_OFF;
             indicators_pwm_disable();
             user_matrix_sinks_off();
-        } else {
+        } else if (user_settings.led_effect != FX_SOLID) {
             user_settings.led_effect = FX_SOLID;
+            // The driver clears the frame while the effect is off: repaint now
+            // (PWMs on, no sink yet), or the LEDs stay dark until the next
+            // animation wrap, up to ~140 ms.
+            indicators_start();
         }
     }
 }
