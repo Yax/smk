@@ -1,6 +1,7 @@
 #include "kbdef.h"
 #include "kb.h"
 #include "k530_wireless.h"
+#include "dump.h"
 #include "keyboard.h"
 #include "report.h"
 #include "usb.h"
@@ -469,6 +470,8 @@ void kb_update()
             wireless_slot();
         }
     }
+
+    k530_dump_task(); // types a state dump, one step per call at most
 
     // Host lock LEDs (CAP is lit by the BK3632), USB only: in wireless the
     // host's LED state reaches the BK3632 over the radio.

@@ -25,7 +25,7 @@ keyboards += {
         'layouts' : {
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
-                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/wireless.c'),
+                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/wireless.c', 'layouts/default/dump.c'),
                 # BK3632 driver without the core's RF link (rf_init, status reads, ACK waits):
                 # transmit-only frames from wireless.c. USB with a live host, else
                 # wireless on the K1 link; the host LEDs go to the BK3632 in USB (CAP).

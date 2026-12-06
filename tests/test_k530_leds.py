@@ -1132,6 +1132,76 @@ class TestRgb(unittest.TestCase):
         regs = snapshots_after(kb, "led_enable_sink", 3)[0]
         self.assertEqual(regs.column_duties(), solid, "after the bar: the Solid frame again")
 
+    # --- state dump (Fn2 + D) ----------------------------------------------
+    KEY_D = (3, 2)
+    DUMP_RE = (r"# smk k530 default\n"
+               r"# tr=1 link=ff k1=[0-9a-f]{2} cable=1 boost=0\n"
+               r"# bat=[0-9a-f]{2} low=0\n"
+               r"# layers=00 fx=03 bri=ff spd=04 hue=10 saved=[01]\n"
+               r"# sleeps=00 wake=[0-9a-f]{2}\n")
+
+    @staticmethod
+    def typed(reports):
+        """The text of 6KRO reports: one character per report with a key."""
+        chars = {0x2C: " ", 0x2E: "=", 0x28: "\n", 0x27: "0"}
+        chars.update({0x04 + i: chr(ord("a") + i) for i in range(26)})
+        chars.update({0x1E + i: chr(ord("1") + i) for i in range(9)})
+        text = ""
+        for r in reports:
+            keys = keycodes(r)
+            if keys:
+                assert len(keys) == 1, f"one key per report: {r}"
+                c = chars[keys[0]]
+                text += "#" if (c == "3" and r[0] & 0x02) else c
+        return text
+
+    def scans(self, n):
+        """Run n key scans with no key down."""
+        kb, a = self.kb, self.kb._a("user_matrix_scan_post")
+        out = kb.batch(["delete", "break 0x%x %d" % (a, n), "commands delete", "run"])[-1]
+        self.assertEqual(kb.stopped_at(out), a)
+
+    def run_dump(self, before, rounds=24):
+        """Key scans until no new report comes; the reports since `before`."""
+        kb, n = self.kb, -1
+        for _ in range(rounds):
+            self.scans(500)
+            new = self.new_reports(before)
+            if len(new) == n:
+                return new
+            n = len(new)
+        self.fail("the dump did not end")
+
+    def test_dump_types_the_state(self):
+        kb = self.kb
+        self.set_settings(effect=FX_SOLID)
+        before = len(kb.ep1_reports())
+        press(kb, FN2)
+        tap_held(kb, self.KEY_D, [FN2])
+        self.assertEqual(self.new_reports(before), [], "nothing is typed while Fn2 is down")
+        release(kb, FN2)
+        new = self.run_dump(before)
+        self.assertRegex(self.typed(new), "^" + self.DUMP_RE + "$")
+        self.assertFalse(keycodes(new[-1]) or new[-1][0], f"ends with every key up: {new[-1]}")
+
+    def test_dump_stops_on_a_key(self):
+        kb = self.kb
+        before = len(kb.ep1_reports())
+        press(kb, FN2)
+        tap_held(kb, self.KEY_D, [FN2])
+        release(kb, FN2)
+        self.scans(200)
+        part = len(self.new_reports(before))
+        self.assertGreater(part, 2, "the dump has started")
+        press(kb, KEY_A)
+        release(kb, KEY_A)
+        self.scans(300)
+        new = self.new_reports(before)
+        text = self.typed(new)
+        self.assertLess(len(text), 30, f"the key press stops the dump: {text!r}")
+        self.assertEqual([keycodes(r) for r in new[part:] if keycodes(r)], [], "nothing typed after the stop, no A")
+        self.assertFalse(keycodes(new[-1]) or new[-1][0], f"ends with every key up: {new[-1]}")
+
 
 if __name__ == "__main__":
     unittest.main()

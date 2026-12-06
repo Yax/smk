@@ -112,6 +112,8 @@ void        led_enable_sink(void);
 // the run time left when the blanked reading first showed k).
 static const uint8_t bat_keys_of_k[] = {1, 1, 1, 1, 1, 1, 2, 4, 6, 8};
 
+uint8_t bat_last_k = 0xFF; // the last reading (LPD level); 0xFF = none since power-on. dump.c reads it
+
 static volatile bool bat_active; // the bar (or its dark lead-in) owns the LEDs
 // Subframes left; the LED tick counts it while bat_active. Not static: the
 // simulator tests shorten the wait.
@@ -198,6 +200,18 @@ void indicators_start()
     led_save_due  = false;
 
     indicators_pwm_enable();
+}
+
+// dump.c: the settings in RAM are the ones in flash (or the boot defaults).
+bool indicators_settings_saved(void)
+{
+    return memcmp(&user_settings, &led_saved, sizeof(led_saved)) == 0;
+}
+
+// dump.c. Low-battery mode: not built yet.
+bool indicators_low_battery(void)
+{
+    return false;
 }
 
 // The LED keys below are the only callers of led_settings_changed(): the
@@ -335,6 +349,7 @@ void indicators_battery_show()
         delay_ms(BAT_BLANK_MS);
         const uint8_t k = battery_lpd_k();
         LDO_CTRL        = !(P7 & CABLE_DETECT_P7_5); // as kb_update_switches()
+        bat_last_k      = k;
 
         n = (k < sizeof(bat_keys_of_k)) ? bat_keys_of_k[k] : BAT_KEYS;
         b = 0;

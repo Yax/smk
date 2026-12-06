@@ -23,6 +23,7 @@
 // (wireless.c) and its pairing key. Without it the key is KC_NO.
 #ifdef K530_WIRELESS
 #    include "k530_wireless.h"
+#    include "dump.h"
 #    define WL_KEY(kc) kc
 #else
 #    define WL_KEY(kc) KC_NO
@@ -136,13 +137,14 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |-----------------------------------------------------------|
      * |     |   |   |   |   |   |   |   |   |   |   |Sp-|Sp+|     |
      * |-----------------------------------------------------------|
-     * |      |   |   |   |FRw|   |   |   |   |   |Hu-|Hu+|        |
+     * |      |   |   |Dmp|FRw|   |   |   |   |   |Hu-|Hu+|        |
      * |-----------------------------------------------------------|
      * |        |   |   |   |   |Bat|   |   |   |   |   |          |
      * |-----------------------------------------------------------|
      * |    |    |    |                        |    |    |    |    |
      * `-----------------------------------------------------------'
      * FRw = toggle _FROW (F-row swap; in `minimal` too).
+     * Dmp = type the keyboard's state as text (dump.c; `default` only).
      * Bat = battery level on the number row for about 3 s (indicators.c).
      * Pai = wireless pairing for the K1 link (wireless only; KC_NO in `minimal`).
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
@@ -153,7 +155,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     [_FN2] = LAYOUT_61_ANSI(
         WL_KEY(RF_PAIR), KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(FX_PREV), LED_KEY(FX_NEXT), LED_KEY(LED_TOG), LED_KEY(BRI_DN), LED_KEY(BRI_UP), KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(SPD_DN),  LED_KEY(SPD_UP),  KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   TG(_FROW), KC_NO,  KC_NO,  KC_NO,   KC_NO,   KC_NO,   LED_KEY(HUE_DN),  LED_KEY(HUE_UP),  KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   WL_KEY(ST_DUMP), TG(_FROW), KC_NO,  KC_NO,  KC_NO,   KC_NO,   KC_NO,   LED_KEY(HUE_DN),  LED_KEY(HUE_UP),  KC_NO,
         _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(BAT_LVL), KC_NO, KC_NO, KC_NO, KC_NO,   KC_NO,                     _______,
         _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
     ),
@@ -206,6 +208,12 @@ extern void indicators_battery_show();
 // Their release goes on to the core, which sends nothing for a custom keycode.
 bool layout_process_record(uint16_t keycode, bool key_pressed)
 {
+#ifdef K530_WIRELESS
+    if (k530_dump_key(key_pressed)) {
+        return false; // the key press that stops a dump does nothing else
+    }
+#endif
+
     if (!key_pressed) {
         return true;
     }
@@ -214,6 +222,9 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
 #ifdef K530_WIRELESS
         case RF_PAIR:
             k530_wireless_pair();
+            return false;
+        case ST_DUMP:
+            k530_dump_start();
             return false;
 #endif
 
