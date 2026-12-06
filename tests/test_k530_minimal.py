@@ -163,6 +163,41 @@ class TestMinimalNoFlashWrite(unittest.TestCase):
         self.assertEqual(kb.cmd("dump rom 0x0 0xffff"), self.rom_before, "code memory changed")
 
 
+class TestMinimalFRow(unittest.TestCase):
+    """Fn2 + F toggles the F-row swap layer here too (TG(_FROW) is not an LED
+    key): 1 sends F1, then 1 again after a second toggle."""
+
+    KEY_1, KEY_F = (1, 0), (4, 2)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kb = kb = K530Sim(firmware=MINIMAL)
+        kb.boot()
+        kb.mark_usb_configured()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.kb.close()
+
+    def run_keys(self, *steps):
+        """steps: (key, pressed) pairs, each followed by a full settle; the
+        keycodes of the new reports."""
+        kb = self.kb
+        before = len(kb.ep1_reports())
+        for key, down in steps:
+            (kb.matrix.press if down else kb.matrix.release)(*key)
+            kb.drive()
+        return [[b for b in r[2:] if b] for r in kb.ep1_reports()[before:]]
+
+    def test_fn2_f_toggles_frow(self):
+        toggle = ((FN2, True), (self.KEY_F, True), (self.KEY_F, False), (FN2, False))
+        tap_1 = ((self.KEY_1, True), (self.KEY_1, False))
+        self.assertEqual(self.run_keys(*toggle), [], "Fn2 + F sends nothing")
+        self.assertEqual(self.run_keys(*tap_1), [[0x3A], []], "_FROW on: 1 = F1")
+        self.assertEqual(self.run_keys(*toggle), [])
+        self.assertEqual(self.run_keys(*tap_1), [[0x1E], []], "_FROW off: 1")
+
+
 class TestMinimalEscape(unittest.TestCase):
     """The two ways back to the stock ISP on the first image flashed. One
     simulator session; each power-on resets it."""
