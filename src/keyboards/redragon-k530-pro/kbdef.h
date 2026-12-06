@@ -29,12 +29,12 @@
 
 // Wireless idle sleep (user_sleep.c; `default` image, wireless transport only):
 // the MCU sleeps after K530_SLEEP_IDLE_S seconds without a key change (stock:
-// ~53 s). smk/sleep.c counts LED frames: 15 subframes x (one ~407 us LED
-// subframe + one ~478 us key scan in `default`) = ~13.3 ms, ~75 frames/s
-// (redragon re/NOTES.md, LED timing, cycles.py counts; 13.1-14.1 ms over the
-// effects, so the real timeout is 52-56 s).
+// ~53 s). smk/sleep.c counts LED frames. One frame is 15 subframes (LED
+// subframe + key scan); measured on the board 2026-12-06 (LED effect not
+// recorded): 3992 frames took 56.1 s on 2.4G, so 14.05 ms per frame. The
+// period changes a little with the LED effect: measure again if it matters.
 #define K530_SLEEP_IDLE_S 53
-#define K530_LED_FRAME_US 13275
+#define K530_LED_FRAME_US 14050
 #define SLEEP_TIMEOUT     ((uint16_t)(((uint32_t)K530_SLEEP_IDLE_S * 1000000UL + K530_LED_FRAME_US / 2) / K530_LED_FRAME_US))
 
 // INT4 trigger of the RF sleep wake (extint.h EXTINT4_TRIG_*): both edges, so a
