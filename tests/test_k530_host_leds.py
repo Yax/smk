@@ -222,6 +222,8 @@ def calls_from_outside_driver(name):
             mod = m
         return mod
 
+    if name not in syms:
+        return []  # not linked at all (the NuPhy link functions without RF_ENABLED)
     return [r for r in code_refs_to(FIRMWARE, name)
             if module_at(int(r, 16)) not in ("bb_spi", "rf_controller")]
 
