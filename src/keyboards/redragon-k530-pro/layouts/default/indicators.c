@@ -11,6 +11,7 @@
 #include <string.h>
 #ifndef RFBRIDGE_ENABLE
 #    include "delay.h"
+#    include "k530_sleep.h"
 #endif
 
 #ifdef RFBRIDGE_ENABLE
@@ -114,11 +115,32 @@ static const uint8_t bat_keys_of_k[] = {1, 1, 1, 1, 1, 1, 2, 4, 6, 8};
 
 uint8_t bat_last_k = 0xFF; // the last reading (LPD level); 0xFF = none since power-on. dump.c reads it
 
-static volatile bool bat_active; // the bar (or its dark lead-in) owns the LEDs
+static volatile bool bat_active; // the bar or a dark reading owns the LEDs
+static volatile bool bat_bar;    // the bar shows after the lead-in; false: dark to the end (a reading only)
 // Subframes left; the LED tick counts it while bat_active. Not static: the
 // simulator tests shorten the wait.
 uint16_t bat_ticks;
+
+// Low-battery mode. A reading at or below BAT_LOW_K with no cable power turns
+// it on: the LED effect is off and Esc pulses red (the layer colours and the
+// battery bar still show). Only cable power turns it off: the voltage comes
+// back up when the LEDs go dark, so a later reading must not. The readings
+// come from Fn2 + B and from each wake out of sleep (the LEDs are dark there
+// anyway); there is no timed reading.
+#    define BAT_LOW_K 6 // 3.15-3.30 V: about the last quarter of the 2026-12-05 discharge run
+
+static uint8_t bat_sleeps_seen; // k530_sleep_state.count at the last check
 #endif
+
+// Outside the #ifndef: the paint and the LED tick read them; the RF bridge
+// image never sets them.
+#define LOW_PULSE_STEPS 48 // repaints per pulse (about 16 a second): about 3 s
+#define LOW_PULSE_MIN   8
+#define LOW_PULSE_STEP  8  // peak 8 + 23 x 8 = 192
+
+static volatile bool bat_low;
+static uint8_t       low_phase; // 0 .. LOW_PULSE_STEPS - 1
+static uint8_t       low_red;   // Esc red of this paint
 
 // Settings save. An LED key does not write the settings sector at once: it
 // starts a wait, and each later LED key starts it again. At its end the main
@@ -208,10 +230,10 @@ bool indicators_settings_saved(void)
     return memcmp(&user_settings, &led_saved, sizeof(led_saved)) == 0;
 }
 
-// dump.c. Low-battery mode: not built yet.
+// dump.c
 bool indicators_low_battery(void)
 {
-    return false;
+    return bat_low;
 }
 
 // The LED keys below are the only callers of led_settings_changed(): the
@@ -327,6 +349,58 @@ static uint8_t battery_lpd_k(void)
     return k;
 }
 
+// LEDs dark at once, for `ticks` subframes or (bar) until the lead-in is over.
+static void battery_leds_dark(uint16_t ticks, bool bar)
+{
+    __critical
+    {
+        bat_ticks  = ticks;
+        bat_bar    = bar;
+        bat_active = true;
+        indicators_pwm_disable();
+        user_matrix_sinks_off();
+    }
+}
+
+// One reading, on battery only, with the LEDs dark: blocks for about 4 ms.
+static uint8_t battery_read(void)
+{
+    LDO_CTRL = 0; // boost off: VUSB = battery through the bypass
+    delay_ms(BAT_BLANK_MS);
+    const uint8_t k = battery_lpd_k();
+    LDO_CTRL        = !(P7 & CABLE_DETECT_P7_5); // as kb_update_switches()
+
+    bat_last_k = k;
+    if (k <= BAT_LOW_K && !bat_low) {
+        bat_low      = true;
+        render_dirty = true;
+    }
+    return k;
+}
+
+// Main loop, each pass: low-battery mode off on cable power; a reading after
+// each wake from sleep.
+static void battery_task(void)
+{
+    // P7 read as a byte, as kb.c (the simulator models P7.5 for byte reads only)
+    const bool cable = (P7 & CABLE_DETECT_P7_5) != 0;
+
+    if (bat_low && cable) {
+        bat_low      = false;
+        render_dirty = true;
+    }
+#    ifdef K530_SLEEP_RF
+    if (k530_sleep_state.count != bat_sleeps_seen) {
+        bat_sleeps_seen = k530_sleep_state.count;
+        if (!cable && !bat_active) {
+            // Dark until the boost has settled, as after any reading.
+            battery_leds_dark(BAT_SETTLE_TICKS, false);
+            battery_read();
+        }
+    }
+#    endif
+}
+
 // Main loop (key press). Blocks for about 4 ms on battery. Not a settings
 // change: nothing here marks the settings dirty.
 void indicators_battery_show()
@@ -335,21 +409,11 @@ void indicators_battery_show()
     uint8_t r = 0, g = 0, b = BAT_COLOUR; // on cable: blue
 
     // Dark first: the LED tick drives nothing while bat_ticks > BAT_SHOW_TICKS.
-    __critical
-    {
-        bat_ticks  = BAT_SETTLE_TICKS + BAT_SHOW_TICKS;
-        bat_active = true;
-        indicators_pwm_disable();
-        user_matrix_sinks_off();
-    }
+    battery_leds_dark(BAT_SETTLE_TICKS + BAT_SHOW_TICKS, true);
 
     // P7 read as a byte, as kb.c (the simulator models P7.5 for byte reads only)
     if (!(P7 & CABLE_DETECT_P7_5)) {
-        LDO_CTRL = 0; // boost off: VUSB = battery through the bypass
-        delay_ms(BAT_BLANK_MS);
-        const uint8_t k = battery_lpd_k();
-        LDO_CTRL        = !(P7 & CABLE_DETECT_P7_5); // as kb_update_switches()
-        bat_last_k      = k;
+        const uint8_t k = battery_read();
 
         n = (k < sizeof(bat_keys_of_k)) ? bat_keys_of_k[k] : BAT_KEYS;
         b = 0;
@@ -375,6 +439,7 @@ void indicators_render()
         led_settings_save();
     }
 #ifndef RFBRIDGE_ENABLE
+    battery_task();
     if (bat_active) {
         return; // the battery bar stays; the LED tick asks for a repaint when it ends
     }
@@ -395,6 +460,15 @@ void indicators_render()
         return;
     }
     render_dirty = false; // cleared first: a phase bump mid-render re-arms it
+
+    if (bat_low) {
+        // Triangle: up for half of the steps, down for the other half.
+        if (++low_phase >= LOW_PULSE_STEPS) {
+            low_phase = 0;
+        }
+        const uint8_t up = (low_phase < LOW_PULSE_STEPS / 2) ? low_phase : (uint8_t)(LOW_PULSE_STEPS - 1 - low_phase);
+        low_red          = (uint8_t)(LOW_PULSE_MIN + up * LOW_PULSE_STEP);
+    }
 
     if (layers_shown) {
         const uint8_t scale = user_settings.led_brightness > LAYER_LED_MIN_BRIGHTNESS ? user_settings.led_brightness : LAYER_LED_MIN_BRIGHTNESS;
@@ -440,14 +514,14 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
         led_save_due  = true;
     }
 
-    bool drive = user_settings.led_effect < FX_OFF || layers_drive;
+    bool drive = user_settings.led_effect < FX_OFF || layers_drive || bat_low;
 #ifndef RFBRIDGE_ENABLE
     if (bat_active) {
         if (--bat_ticks == 0) {
             bat_active   = false;
             render_dirty = true; // back to the effect and the layers
         }
-        drive = bat_ticks <= BAT_SHOW_TICKS;
+        drive = bat_bar && bat_ticks <= BAT_SHOW_TICKS;
     }
 #endif
 
@@ -496,11 +570,13 @@ static void led_layer_rgb()
 
 static void led_regen_one()
 {
-    if (!led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, user_settings.led_color, regen_rgb)) {
-        regen_rgb[0] = regen_rgb[1] = regen_rgb[2] = 0; // LEDs off (FX_OFF): no stale colour stays in the frame
+    if (bat_low || !led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, user_settings.led_color, regen_rgb)) {
+        regen_rgb[0] = regen_rgb[1] = regen_rgb[2] = 0; // LEDs off (FX_OFF, low battery): no stale colour stays in the frame
     }
     if (layers_shown) {
         led_layer_rgb();
+    } else if (bat_low && regen_row == 0 && regen_col == 0) {
+        regen_rgb[0] = low_red; // Esc pulses red
     }
     led_fb[regen_row][0][regen_col] = regen_rgb[0];
     led_fb[regen_row][1][regen_col] = regen_rgb[1];

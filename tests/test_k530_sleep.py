@@ -287,6 +287,23 @@ class TestDefaultWirelessSleep(DefaultCase):
         self.assertEqual(kb.get_xram(kb.sym_("wl_transport"))[0], 2)
         self.assertEqual(kb.get_xram(kb.sym_("wl_link"))[0], 0)
 
+    def test_wake_reads_the_battery(self):
+        """After a wake on battery the main loop takes one battery reading
+        (indicators.c battery_task): the LPD level lands in bat_last_k, the
+        boost is back on, and the key of the wake is still sent."""
+        kb = self.kb
+        a = kb._a("battery_lpd_below")
+        # return LPDSEL >= 5 (the simulator has no detector): VUSB below level 5
+        kb.cmd("set mem rom 0x%x 0xe5 0x89 0x24 0xfb 0xe4 0x33 0xf5 0x82 0x22" % a)
+        self.assertEqual(kb.get_xram(kb.sym_("bat_last_k"))[0], 0xFF, "no reading before the first sleep")
+        self.to_sleep()
+        kb.matrix.press(*W)
+        f = self.wake_to_first_frame()
+        self.assertEqual(f[0], keys(slots=[KC[W]]))
+        self.assertEqual(kb.get_xram(kb.sym_("bat_last_k"))[0], 5)
+        self.assertEqual(kb.get_sfr(0xB3), 0, "LPD left on")
+        self.assertTrue(kb.get_sfr(0xF8) & 0x40, "P7.6 high again on battery")
+
     def test_wake_by_release_of_held_key(self):
         """Q held into the sleep, released in it: the first frame has no key."""
         kb = self.kb

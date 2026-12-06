@@ -1132,6 +1132,60 @@ class TestRgb(unittest.TestCase):
         regs = snapshots_after(kb, "led_enable_sink", 3)[0]
         self.assertEqual(regs.column_duties(), solid, "after the bar: the Solid frame again")
 
+    # --- low-battery mode ----------------------------------------------------
+    def low_battery_frames(self, k, n=40, low=True):
+        """Fn2 + B on battery at LPD level k; after the bar, the sinks and the
+        Esc red duties of n LED subframes with a sink on. Still on battery."""
+        kb = self.kb
+        old = self.force_lpd(k)
+        kb.set_cable(False)
+        try:
+            self.fn2_b()
+        finally:
+            kb.cmd("set mem rom 0x%x %s" % (kb._a("battery_lpd_below"), " ".join("0x%02x" % b for b in old)))
+        self.end_bar()
+        sinks, reds = set(), []
+        for regs in snapshots_after(kb, "led_enable_sink", n):
+            on = regs.sinks_high()
+            sinks |= on
+            if low and on == {(1, 0)}:
+                d = regs.column_duties()
+                self.assertEqual({c: v for c, v in d.items() if c and v}, {}, "only Esc is lit")
+                reds.append(d[0])
+        return sinks, reds
+
+    def test_low_battery_mode(self):
+        """A reading at level 6 or lower on battery: the effect goes off and
+        Esc pulses red; cable power ends the mode. Nothing is saved."""
+        kb = self.kb
+        self.set_settings(effect=FX_SOLID)
+        was = self.settings(kb)
+        try:
+            sinks, reds = self.low_battery_frames(6)
+            self.assertEqual(sinks, {(1, 0)}, "low battery: only LED row 0, red")
+            for _ in range(6):                      # about 1.6 s more: the pulse moves
+                repaint(kb)
+                reds.append(snapshots_after(kb, "led_enable_sink", 1)[0].column_duties()[0])
+            self.assertGreater(len(set(reds)), 3, f"Esc red must pulse: {reds}")
+            self.assertTrue(all(8 <= r <= 192 for r in reds), f"pulse range: {reds}")
+            self.assertEqual(self.settings(kb), was, "the stored effect is not changed")
+        finally:
+            kb.set_cable(True)
+        repaint(kb)
+        lit = set()
+        for regs in snapshots_after(kb, "led_enable_sink", 30):
+            lit |= regs.sinks_high()
+        self.assertEqual(lit, RGB_SINKS, "cable power: the effect is back on every row")
+
+    def test_no_low_battery_above_the_level(self):
+        try:
+            self.set_settings(effect=FX_SOLID)
+            sinks, _ = self.low_battery_frames(7, n=30, low=False)
+            self.assertEqual(sinks, RGB_SINKS, "level 7: the effect stays on")
+        finally:
+            self.kb.set_cable(True)
+            repaint(self.kb)
+
     # --- state dump (Fn2 + D) ----------------------------------------------
     KEY_D = (3, 2)
     DUMP_RE = (r"# smk k530 default\n"
