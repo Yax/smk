@@ -118,11 +118,13 @@ void bb_spi_send(uint8_t *data, uint8_t len)
     GPIO_OUTPUT(7, RF_BB_SPI_CS_P7_4);
     delay_us(RF_BB_SPI_CS_SETUP_US);
 
-    // Interrupts off for the bytes only (~44 us per byte, ~265 us for a
-    // 6-byte frame), so the timer interrupt's key sweep cannot stretch a bit.
-    __critical
-    {
-        for (uint8_t i = 0; i < len; i++) {
+    // Interrupts off per byte (~44 us), so the timer interrupt cannot stretch
+    // a bit, only the gap between two bytes (stock sends with interrupts on).
+    // Off for a whole 32-byte key frame (~1.4 ms) held one LED subframe lit
+    // too long: a visible colour blink at each keystroke (K530 Pro, 2.4G).
+    for (uint8_t i = 0; i < len; i++) {
+        __critical
+        {
             bb_spi_tx_byte(data[i]);
         }
     }
