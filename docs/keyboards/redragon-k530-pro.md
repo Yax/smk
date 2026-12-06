@@ -16,7 +16,7 @@ The PCB follows the same reference design as the NuPhy Air60 v1: same key rows a
 
 ## SMK Supported Features
 
-- [x] Key scan with 5 ms debounce, base layer, Fn1 layer, Menu/Fn2 key, F-row swap layer (Fn2 + F)
+- [x] Key scan with 5 ms debounce, base layer, Fn1 layer, Fn2 layer, F-row swap layer (Fn2 + F)
 - [x] RGB matrix (layout `default`; colour planes R/G/B checked on hardware), LEDs show the active layers
 - [x] Two ways back to the stock ISP bootloader (Esc or Enter held at power-on, HID report 5)
 - [ ] Wireless (BK3632), K1 mode switch, battery, sleep
@@ -59,9 +59,9 @@ Layers of `layouts/default/layout.c` (`minimal` has the same), bottom to top. Th
 | 4 | `_FN2` | Fn2 held | see below; on top, so its LED keys work while `_FROW` is on |
 
 - **Fn1** (hold): Esc → `` ` ``; 1…0, -, = → F1…F12; W/A/S/D → arrows; P → PrtSc; `[` → Home; `]` → End; `;` → PgUp; `'` → PgDn; `.` → Ins; `/` → Del. Shift, Ctrl, Alt and Win pass through.
-- **Fn2** (Menu/Fn2): hold for the Fn2 layer. Release without pressing another key: one Menu (`KC_APP`) tap. Fn2 layer in `default`: 8/9 previous/next effect, 0 LEDs off/on, `-`/`=` brightness, `[`/`]` speed. These are `KC_NO` in `minimal`.
-  - This differs from stock. Stock sends Menu on release unless an Fn2 *function* fired, so Fn2 + a key without an Fn2 function (for example Fn2 + Q) types nothing and still sends Menu on release. SMK sends Menu only if no other key was pressed during the hold.
-- **F-row swap** (Fn2 + F, `TG(_FROW)`): the number row sends F1…F12, and Fn1 + number row sends the digits. Fn2 + F again turns it off. The toggle is in RAM only: after power-on it is off. Fn2 + F counts as "Fn2 used" (no Menu on release). A key held across the toggle releases the keycode of its press.
+- **Fn2** (`MO(_FN2)`): hold for the Fn2 layer. The key sends nothing itself (stock sends Menu on a tap; SMK has no Menu key). Fn2 layer in `default`: 8/9 previous/next effect, 0 LEDs off/on, `-`/`=` brightness, `[`/`]` speed, `;`/`'` previous/next colour of the Solid effect (16 hues and white, wrapping). These are `KC_NO` in `minimal`.
+- **Fn1 and Fn2 together:** Fn2 then Fn1 turns both layers on (`_FN2` on top; the Fn1 key is transparent on `_FN2`). Fn1 then Fn2 does nothing: the Fn2 position is `KC_NO` on `_FN1`.
+- **F-row swap** (Fn2 + F, `TG(_FROW)`): the number row sends F1…F12, and Fn1 + number row sends the digits. Fn2 + F again turns it off. The toggle is in RAM only: after power-on it is off. A key held across the toggle releases the keycode of its press.
 - On the Fn1 and Fn2 layers a key without a mapping sends nothing. Only the modifiers pass through.
 
 ### Layer LEDs (`default`)
@@ -129,7 +129,7 @@ sudo sinowisp write -d redragon-k530-draconic-pro --force build-release/redragon
 - `--force` only skips sinowisp's question about the size: the `.hex` ends far below 61440 bytes, so sinowisp pads it with 0x00 to 61440 and asks first.
 - sinowisp enters ISP by itself: it sends HID feature report 5 (`05 75`) to the running SMK firmware, which jumps to the stock ISP entry. If the board is already in ISP (`0603:1020`), sinowisp uses it directly.
 - The stock bootloader relocates the reset vector. In flash, 0x0000 holds `LJMP 0xF000` (the bootloader) and 0xEFFB holds `LJMP <app reset target>`. A `sinowisp read` shows the app's own vector at 0x0000 and zeros at 0xEFFB–0xEFFD. `sinowisp convert --direction to_jtag` shows the real flash layout.
-- Settings (`default` only) live in the sector 0xEC00–0xEDFF. A `sinowisp write` erases the whole application area, so the settings go back to the defaults after each write.
+- Settings (`default` only) live in the sector 0xEC00–0xEDFF. A `sinowisp write` erases the whole application area, so the settings go back to the defaults after each write. Defaults: Solid effect, red (`led_color` 0), brightness 128, speed 4. The record carries the magic 5A A4 (`NVM_RECORD_VERSION 1` in `meson.build`); a record of an earlier image (5A A5) is ignored, so the board boots the defaults. Flash is never written at boot: the sector is written only when an LED key changes a setting.
 - Keep a dump of the stock firmware (`sinowisp read`) before the first write. Writing it back restores the stock keyboard.
 - Never run `sinowisp read` on a board whose last write did not finish: `read` first sends "enable firmware" (cmd 0x55), which marks the half-written application as bootable. Run the same write again instead. (From the sinowisp v2.1.0 source; not tested.)
 
@@ -185,7 +185,7 @@ It runs each image with the modules that apply to it (`default`: boot, early ISP
 | `test_k530_minimal.py` | `minimal`, the first image to flash: no RGB code linked, no flash erase or program on any Fn1/Fn2 key, Fn2 + F, the power-on escape and report 5, and the stock-bootloader tests on this image |
 | `test_k530_layers.py` | `layertest`: the core layer stack (fall-through, `KC_NO`, the layer of a held key, `MO` / `TG` / `TO` / `DF`, tri-layer and default layer hooks, a hook that blocks a layer key, layer numbers above 7) |
 
-Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_MINIMAL_FIRMWARE`, `SMK_K530_LAYERTEST_FIRMWARE`. A release image has no `.cdb`, no debug console and no static symbols in its `.map`: the banner test and the LED map test then skip with that reason, everything else runs.
+Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_MINIMAL_FIRMWARE`, `SMK_K530_LAYERTEST_FIRMWARE`. A release image has no `.cdb`, no debug console and no static symbols in its `.map`: the banner test, the LED map test and the five layer colour tests (they read `led_fb`) then skip with that reason, everything else runs.
 
 ## Not supported yet
 

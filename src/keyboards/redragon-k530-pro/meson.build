@@ -10,7 +10,9 @@ keyboards += {
         'platform' : 'sh68f90',
         'isp_device' : 'redragon-k530-draconic-pro',  # sinowisp's spec for 258a:0049
         # startup.c calls startup_early_hook() (early_isp.c) before any data init.
-        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1'],
+        # NVM_RECORD_VERSION 1 (src/nvm/flash/nvm.c): drops the settings saved by
+        # earlier images once (magic 5A A4), so the new LED defaults show.
+        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1', '-DNVM_RECORD_VERSION=1'],
         'src' : files(
             'early_isp.c',
             'user_matrix.c',

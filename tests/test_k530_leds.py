@@ -423,7 +423,8 @@ KEY_8, KEY_9, KEY_0, MINUS, EQUAL = (8, 0), (9, 0), (10, 0), (11, 0), (12, 0)
 KEY_A, KEY_Q, LSHIFT, RCTRL, LGUI = (1, 2), (1, 1), (0, 3), (13, 4), (1, 4)
 
 # user_settings_t (src/smk/settings.h) byte offsets
-LED_EFFECT, LED_BRIGHTNESS, LED_SPEED = 0, 1, 2
+LED_EFFECT, LED_BRIGHTNESS, LED_SPEED, LED_COLOR = 0, 1, 2, 3
+HUE_WHITE = 16                                  # led_effect.h LED_SOLID_WHITE
 FX_RADIAL, FX_HORIZONTAL, FX_SOLID, FX_OFF = 0, 1, 3, 4     # src/smk/led_effect.h
 LED_BRIGHTNESS_STEP = 32
 
@@ -510,17 +511,23 @@ class TestRgb(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.kb = kb = K530Sim(firmware=DEFAULT)
-        # Boot by hand with the flash commit log on: a blank settings sector
-        # must give the defaults in RAM without any flash write.
+        # A blank settings sector must give the defaults in RAM without any
+        # flash write.
+        cls.boot_flash_ops = cls.reboot(kb)
+        cls.boot_settings = cls.settings(kb) if "user_settings" in kb.sym else None
+        cls._effect_snaps = None
+
+    @staticmethod
+    def reboot(kb):
+        """Boot by hand with the flash commit log on (code memory, so the
+        settings sector, survives the reset); the flash commits of the boot."""
         kb.cmd("reset")
         kb.cmd("set mem rom 0x%x 0x22" % kb._a("delay_us"))   # RET
         kb.cmd("set mem rom 0x%x 0x22" % kb._a("delay_ms"))   # RET
         out = kb.batch(["delete"] + flash_log(kb) + ["break 0x%x 30" % kb._a("kb_update_switches"), "run"])[-1]
         kb.cmd("delete")
-        cls.boot_flash_ops = flash_ops(out)
         kb.mark_usb_configured()
-        cls.boot_settings = cls.settings(kb) if "user_settings" in kb.sym else None
-        cls._effect_snaps = None
+        return flash_ops(out)
 
     @classmethod
     def tearDownClass(cls):
@@ -528,13 +535,13 @@ class TestRgb(unittest.TestCase):
 
     @staticmethod
     def settings(kb):
-        """(led_effect, led_brightness, led_speed)"""
+        """(led_effect, led_brightness, led_speed, led_color)"""
         a = kb._a("user_settings")
-        return tuple(kb.get_xram(a, 3))
+        return tuple(kb.get_xram(a, 4))
 
-    def set_settings(self, effect=FX_RADIAL, brightness=255, speed=4):
+    def set_settings(self, effect=FX_RADIAL, brightness=255, speed=4, color=HUE_WHITE):
         a = self.kb._a("user_settings")
-        self.kb.cmd("set mem xram 0x%x 0x%02x 0x%02x 0x%02x" % (a, effect, brightness, speed))
+        self.kb.cmd("set mem xram 0x%x 0x%02x 0x%02x 0x%02x 0x%02x" % (a, effect, brightness, speed, color))
 
     def setUp(self):
         missing = [n for n in self.REQUIRED if n not in self.kb.sym]
@@ -562,7 +569,7 @@ class TestRgb(unittest.TestCase):
 
     # --- defaults and flash ----------------------------------------------
     def test_blank_sector_boots_defaults_without_write(self):
-        self.assertEqual(self.boot_settings, (FX_RADIAL, 255, 4))
+        self.assertEqual(self.boot_settings, (FX_SOLID, 128, 4, 0), "defaults: Solid, brightness 128, speed 4, red")
         self.assertEqual(self.boot_flash_ops, [], "no flash write may happen at boot")
 
     def test_save_writes_only_settings_sector(self):
@@ -580,8 +587,8 @@ class TestRgb(unittest.TestCase):
         self.assertEqual(rom_out(FLASH_CFG_ADDR + FLASH_SECTOR, 0xFFFF), outside_before,
                          "code memory above the settings sector changed")
         rec = K530Sim.parse_dump(rom_out(FLASH_CFG_ADDR, FLASH_CFG_ADDR + 3))
-        self.assertEqual([rec[FLASH_CFG_ADDR + i] for i in range(4)], [0x5A, 0xA5, 9, FX_HORIZONTAL],
-                         "settings record: magic, length, led_effect")
+        self.assertEqual([rec[FLASH_CFG_ADDR + i] for i in range(4)], [0x5A, 0xA4, 9, FX_HORIZONTAL],
+                         "settings record: magic (NVM_RECORD_VERSION 1), length, led_effect")
 
     # --- multiplex (Review Focus 5) --------------------------------------
     def test_one_sink_at_a_time(self):
@@ -687,7 +694,7 @@ class TestRgb(unittest.TestCase):
         release(self.kb, FN2)
         new = self.new_reports(before)
         self.assertEqual([r for r in new if keycodes(r) or r[0]], [],
-                         f"no keycode (no 9, 8 or Menu) may be sent: {new}")
+                         f"no keycode (no 9 or 8) may be sent: {new}")
 
     def test_fn2_0_toggles_leds(self):
         self.set_settings(effect=FX_HORIZONTAL)
@@ -730,6 +737,82 @@ class TestRgb(unittest.TestCase):
         release(self.kb, FN2)
         self.assertEqual(self.settings(self.kb)[LED_SPEED], 3)
 
+    # --- Solid colour (led_color, HUE_DN / HUE_UP) --------------------------
+    def solid_planes(self, color):
+        """Solid at brightness 255 with led_color = `color`: {plane: duty} of
+        the lit subframes (a plane whose framebuffer is all 0 raises no sink,
+        so it is missing). Every column of a plane must have the same duty.
+        Reads the PWM registers, so it runs on a release image too."""
+        self.set_settings(effect=FX_SOLID, color=color)
+        repaint(self.kb)
+        planes = {}
+        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 15)):
+            (row, plane), = regs.sinks_high()
+            duties = set(regs.column_duties().values())
+            self.assertEqual(len(duties), 1, f"stop {i}: Solid gives every column one duty: {duties}")
+            planes.setdefault(plane, set()).update(duties)
+        return {p: d.pop() for p, d in planes.items() if len(d) == 1}
+
+    def test_solid_hue_red(self):
+        self.assertEqual(self.solid_planes(0), {0: 255 * 255 >> 8}, "hue 0: red only")
+
+    def test_solid_hue_mid(self):
+        # hue 8: wheel index 128 = (0, 129, 126) (led_color_wheel), scaled by 255
+        self.assertEqual(self.solid_planes(8), {1: 129 * 255 >> 8, 2: 126 * 255 >> 8}, "hue 8: green + blue")
+
+    def test_solid_white(self):
+        self.assertEqual(self.solid_planes(HUE_WHITE), {0: 255, 1: 255, 2: 255}, "hue 16: white")
+
+    def test_hue_keys_step_and_wrap(self):
+        HUE_DN, HUE_UP = (10, 2), (11, 2)                 # ; and '
+        self.set_settings(effect=FX_SOLID, color=15)
+        before = len(self.kb.ep1_reports())
+        press(self.kb, FN2)
+        seen = []
+        for _ in range(3):
+            tap_held(self.kb, HUE_UP, [FN2])
+            seen.append(self.settings(self.kb)[LED_COLOR])
+        for _ in range(3):
+            tap_held(self.kb, HUE_DN, [FN2])
+            seen.append(self.settings(self.kb)[LED_COLOR])
+        release(self.kb, FN2)
+        self.assertEqual(seen, [16, 0, 1, 0, 16, 15], "Fn2 + ' / ; step the hue and wrap 0..16")
+        new = self.new_reports(before)
+        self.assertEqual([r for r in new if keycodes(r) or r[0]], [], f"the hue keys send no keycode: {new}")
+
+    def test_hue_key_saves_settings(self):
+        """Fn2 + ' marks the settings dirty: the record in the settings sector
+        holds the new led_color, and the next boot reads it back."""
+        kb = self.kb
+        self.set_settings(effect=FX_SOLID, color=3)
+        press(kb, FN2)
+        kb.matrix.press(11, 2)
+        out = drive(kb, scans=kb.SETTLE_SCANS + 3, before=flash_log(kb))
+        release(kb, (11, 2), FN2)
+        self.assertIn(SSP_ERASE, [op for op, _ in flash_ops(out)], "Fn2 + ' must save the settings")
+        rec = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (FLASH_CFG_ADDR, FLASH_CFG_ADDR + 7)))
+        self.assertEqual([rec[FLASH_CFG_ADDR + i] for i in range(7)], [0x5A, 0xA4, 9, FX_SOLID, 255, 4, 4],
+                         "record: magic, length, led_effect, led_brightness, led_speed, led_color")
+        self.set_settings(effect=FX_RADIAL, color=0)
+        self.assertEqual(self.reboot(kb), [], "a boot with a valid record writes no flash")
+        self.assertEqual(self.settings(kb), (FX_SOLID, 255, 4, 4), "the boot restores led_color")
+
+    def test_old_record_dropped_once(self):
+        """A record of the earlier images (magic 5A A5, NVM_RECORD_VERSION 0)
+        is not valid any more: the boot gives the defaults, without a flash
+        write (the sector is rewritten at the next settings save only)."""
+        kb = self.kb
+        payload = [FX_RADIAL, 255, 4, 0, 0, 0, 0, 0, 0]
+        rec = [0x5A, 0xA5, len(payload)] + payload + [sum(payload) & 0xFF]
+        for i, b in enumerate(rec):
+            kb.cmd("set mem rom 0x%x 0x%02x" % (FLASH_CFG_ADDR + i, b))
+        self.assertEqual(self.reboot(kb), [], "no flash write at boot")
+        self.assertEqual(self.settings(kb), (FX_SOLID, 128, 4, 0), "old record ignored: the defaults")
+        # The same record with this version's magic is still read: only the magic drops it.
+        kb.cmd("set mem rom 0x%x 0xa4" % (FLASH_CFG_ADDR + 1))
+        self.assertEqual(self.reboot(kb), [])
+        self.assertEqual(self.settings(kb), (FX_RADIAL, 255, 4, 0), "record with magic 5A A4 is loaded")
+
     # --- typing with the LEDs running (Task 1 key checks) -----------------
     def test_typing_still_works(self):
         kb = self.kb
@@ -758,11 +841,9 @@ class TestRgb(unittest.TestCase):
         self.assertEqual([r for r in typed([KEY_Q], [FN1]) if keycodes(r)], [], "Fn1+Q sends nothing")
         self.assertIn(0x02, [r[0] for r in typed([LSHIFT], [FN1])], "Fn1+Shift passes")
 
-        new = typed([FN2])
-        self.assertEqual(len([r for r in new if 0x65 in r[2:]]), 1, f"Fn2 tap = one Menu: {new}")
-        self.assertEqual(new[-1], [0] * 8)
+        self.assertEqual(typed([FN2]), [], "an Fn2 tap sends nothing (no Menu)")
         new = typed([KEY_Q], [FN2])
-        self.assertEqual([r for r in new if keycodes(r)], [], f"Fn2+Q sends nothing, no Menu: {new}")
+        self.assertEqual([r for r in new if keycodes(r)], [], f"Fn2+Q sends nothing: {new}")
 
         self.assertEqual(kb.get_sfr(P7) & 0x80, 0x80, "P7.7 held high")
         new = typed([LGUI], [FN1])
@@ -784,6 +865,9 @@ class TestRgb(unittest.TestCase):
     def frame(self):
         """{(col, row): (R, G, B)} of the framebuffer led_fb[row][plane][col]."""
         kb = self.kb
+        if not Path(kb.firmware).with_suffix(".cdb").exists():
+            # As test_led_map: a release .map has no static symbols (led_fb).
+            self.skipTest("release image: the .map has no static symbols (led_fb); the debug run covers the layer colours")
         fb = kb._xdata_static("indicators", "led_fb")
         raw = kb.get_xram(fb, LED_ROWS * COLOURS * COLS)
         return {(c, r): tuple(raw[(r * COLOURS + p) * COLS + c] for p in range(COLOURS))

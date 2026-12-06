@@ -338,7 +338,7 @@ static void led_regen_one()
 {
     if (regen_row < LED_ROWS) {
         uint8_t rgb[3];
-        if (led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, rgb)) {
+        if (led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, LED_SOLID_WHITE, rgb)) {
             led_fb[regen_row][0][regen_col] = rgb[0];
             led_fb[regen_row][1][regen_col] = rgb[1];
             led_fb[regen_row][2][regen_col] = rgb[2];

@@ -234,7 +234,7 @@ class TestTransportUsb(Base):
         frames += self.release(ESC, FN2, scans=40)
         self.assertEqual(sent(frames), [])
         self.assertEqual(xram("wl_pair_left"), 0)
-        # Esc is eaten by Fn2 (no Esc), and Fn2 counts as used (no Menu)
+        # Esc is eaten by Fn2 (no Esc); Fn2 itself sends nothing
         self.assertEqual([r for r in KB.ep1_reports()[before:] if any(r)], [])
 
     def test_usb_to_wireless_and_back(self):
@@ -369,13 +369,25 @@ class TestKeyFrames(Base):
         f = sent(self.press(U, scans=2 * SLOT_SCANS))
         self.assertEqual(f, [keys(slots=[KC[k] for k in (Q, E, R, T, U)], bitmap=[KC[Y]])])
 
-    def test_fn2_tap_menu_both_frames(self):
-        """Fn2 tap: Menu press and release in one main loop pass; both go out,
-        one slot apart."""
-        self.press(FN2, scans=20)
-        f = self.release(FN2, scans=3 * SLOT_SCANS)
+    def test_tap_in_one_pass_both_frames(self):
+        """A key press and its release in one main loop pass (two keyboard
+        reports, as the old Fn2 Menu tap sent); both go out, one slot apart."""
+        # keyboard_report.keys[0] (report.h; add_key() is inline, so a
+        # release image has no symbol for it)
+        slot0 = KB._a("keyboard_report") + 2
+        KB.cmd("set mem xram 0x%x 0x%02x" % (slot0, KC_APP))
+        call(KB, "send_keyboard_report", 0)
+        KB.cmd("set mem xram 0x%x 0x00" % slot0)
+        call(KB, "send_keyboard_report", 0)
+        f = run_scans(KB, 3 * SLOT_SCANS)
         self.assertEqual(sent(f)[:2], [keys(slots=[KC_APP]), EMPTY])
         self.assertEqual((f[1][0] - f[0][0]) & 0xFF, SLOT_SCANS)
+
+    def test_fn2_tap_sends_nothing(self):
+        """Fn2 is a plain layer key: a tap sends no frame (no Menu)."""
+        self.press(FN2, scans=20)
+        f = self.release(FN2, scans=3 * SLOT_SCANS)
+        self.assertEqual(sent(f), [])
 
     def test_rate_limit(self):
         """Frames at least one slot apart, whatever comes in between."""
@@ -409,7 +421,7 @@ class TestPairing(Base):
         self.assertEqual(xram("wl_pair_left"), 11)
         self.assertGreaterEqual(xram("wl_pair_wait"), POLL_SLOTS - 3)
         f = self.release(ESC, FN2, scans=40)
-        self.assertEqual(sent(f), [], "Esc or Menu sent")
+        self.assertEqual(sent(f), [], "Esc sent")
         got = 1
         for _ in range(20):
             set_xram("wl_pair_wait", 0)           # fast-forward the 250 ms wait

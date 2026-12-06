@@ -66,7 +66,7 @@ assert len(KEYS) == 61
 FN1, FN2 = (9, 4), (12, 4)
 ESC, ENTER, SPACE = (0, 0), (13, 2), (5, 4)
 # Fn2 positions that are LED keys in the default image: KC_NO here.
-LED_KEY_POSITIONS = [(8, 0), (9, 0), (10, 0), (11, 0), (12, 0), (11, 1), (12, 1)]
+LED_KEY_POSITIONS = [(8, 0), (9, 0), (10, 0), (11, 0), (12, 0), (11, 1), (12, 1), (10, 2), (11, 2)]
 
 
 def setUpModule():

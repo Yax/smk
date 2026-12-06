@@ -33,16 +33,19 @@ void led_color_wheel(uint8_t index, uint8_t out[3])
     }
 }
 
-bool led_effect_rgb(led_effect_t fx, uint8_t row, uint8_t col, uint8_t phase, uint8_t brightness, uint8_t out[3])
+bool led_effect_rgb(led_effect_t fx, uint8_t row, uint8_t col, uint8_t phase, uint8_t brightness, uint8_t solid_hue, uint8_t out[3])
 {
     if (fx == FX_SOLID) {
-        out[0] = out[1] = out[2] = brightness; // white
-        return true;
-    }
-    if (fx >= FX_OFF) {
+        if (solid_hue >= LED_SOLID_WHITE) {
+            out[0] = out[1] = out[2] = brightness; // white
+            return true;
+        }
+        led_color_wheel((uint8_t)(solid_hue << 4), out); // hue step of 16 on the wheel
+    } else if (fx >= FX_OFF) {
         return false;
+    } else {
+        led_color_wheel(led_effect_index(fx, row, col, phase), out);
     }
-    led_color_wheel(led_effect_index(fx, row, col, phase), out);
     out[0] = (uint8_t)(((uint16_t)out[0] * brightness) >> 8);
     out[1] = (uint8_t)(((uint16_t)out[1] * brightness) >> 8);
     out[2] = (uint8_t)(((uint16_t)out[2] * brightness) >> 8);

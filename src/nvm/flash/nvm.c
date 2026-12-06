@@ -3,8 +3,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// NVM_RECORD_VERSION (a board's cc_args): a board bumps it when its saved
+// settings must be dropped once (e.g. new defaults). It changes the second
+// magic byte, so a record of another version fails header_valid(): the board
+// boots its defaults (RAM only) and the sector is rewritten at the next
+// settings save, never at boot. 0 = the original magic 5A A5.
+#ifndef NVM_RECORD_VERSION
+#    define NVM_RECORD_VERSION 0
+#endif
+_Static_assert(NVM_RECORD_VERSION >= 0 && NVM_RECORD_VERSION <= 0xFF && (0xA5u ^ NVM_RECORD_VERSION) != 0xFFu,
+               "NVM_RECORD_VERSION must fit a byte and must not make the magic look like erased flash");
+
 #define CFG_MAGIC0 0x5Au
-#define CFG_MAGIC1 0xA5u
+#define CFG_MAGIC1 (uint8_t)(0xA5u ^ (NVM_RECORD_VERSION))
 #define CFG_HDR    3u
 
 #define RECORD_AT(offset) (uint16_t)(NVM_BASE + (offset))

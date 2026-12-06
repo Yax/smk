@@ -179,15 +179,15 @@
 #define RF_BB_SPI_ACK_P4_2  _P4_2
 
 enum custom_keycodes {
-    FN2_MNU = SAFE_RANGE, // held: layer _FN2; released without another key: Menu (KC_APP)
-
-    FX_NEXT, // cycle to the next RGB animation
-    FX_PREV, // cycle to the previous RGB animation
-    LED_TOG, // backlight off / on
-    BRI_UP,  // backlight brightness up
-    BRI_DN,  // backlight brightness down
-    SPD_UP,  // animation speed up
-    SPD_DN,  // animation speed down
+    FX_NEXT = SAFE_RANGE, // cycle to the next RGB animation
+    FX_PREV,              // cycle to the previous RGB animation
+    LED_TOG,              // backlight off / on
+    BRI_UP,               // backlight brightness up
+    BRI_DN,               // backlight brightness down
+    SPD_UP,               // animation speed up
+    SPD_DN,               // animation speed down
+    HUE_UP,               // Solid effect colour: next hue step (wraps; 16 = white)
+    HUE_DN,               // Solid effect colour: previous hue step (wraps)
 
     RF_PAIR, // wireless (layout `default`): BK3632 pairing for the active K1 link
 

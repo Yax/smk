@@ -86,7 +86,7 @@ static __xdata uint8_t sent_leds = HOST_LEDS_NONE;
 
 // Keyboard state to send: modifiers + a bitmap of every key usage. Two
 // entries: the oldest unsent state and the latest; a third change overwrites
-// the latest. So a press and release in one slot (Fn2 tap = Menu) both go out.
+// the latest. So a press and release in one slot (a fast tap) both go out.
 typedef struct {
     uint8_t mods;
     uint8_t bits[32];

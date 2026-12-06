@@ -200,27 +200,27 @@ class TestK530Fn1(K530Case):
 
 
 class TestK530Fn2(K530Case):
-    def test_fn2_tap_sends_menu(self):
+    """Fn2 is a plain MO(_FN2): no Menu tap, no keycode of its own."""
+
+    def test_fn2_tap_sends_nothing(self):
         before = len(self.kb.ep1_reports())
         self.scan(press=[FN2])
-        self.assertEqual(len(self.kb.ep1_reports()), before, "Fn2 press sends nothing")
-        new = self.scan(release=[FN2])[before:]
-        menus = [i for i, r in enumerate(new) if 0x65 in r[2:]]
-        self.assertEqual(len(menus), 1, f"exactly one Menu report expected; got {new}")
-        self.assertGreater(len(new), menus[0] + 1, f"no release report after Menu; got {new}")
-        self.assertEqual(new[-1], [0] * 8, f"Menu must be released; got {new}")
+        self.assertEqual(self.kb.get_xram(self.kb._a("layer_state"))[0], 0b10000, "Fn2 held: _FN2 on")
+        self.scan(release=[FN2])
+        self.assertEqual(self.kb.ep1_reports()[before:], [], "an Fn2 tap sends no report (no Menu)")
+        self.assertEqual(self.kb.get_xram(self.kb._a("layer_state"))[0], 0, "Fn2 released: _FN2 off")
 
-    def test_fn2_used_as_layer_no_menu(self):
+    def test_fn2_used_as_layer_sends_nothing(self):
+        before = len(self.kb.ep1_reports())
         self.scan(press=[FN2])
         self.scan(press=[KEY_Q])
         self.scan(release=[KEY_Q])
-        reports = self.scan(release=[FN2])
-        bad = [r for r in reports if 0x65 in r[2:] or 0x14 in r[2:]]
-        self.assertEqual(bad, [], "Fn2 used as a layer must not send Menu or Q")
+        self.scan(release=[FN2])
+        self.assertEqual(self.kb.ep1_reports()[before:], [], "Fn2 + Q (KC_NO) sends nothing")
 
 
 class TestK530Fn1Fn2(K530Case):
-    """Fn1 (MO(1)) and Fn2 (FN2_MNU) together on the core layer stack, and
+    """Fn1 (MO(_FN1)) and Fn2 (MO(_FN2)) together on the core layer stack, and
     held keys across an Fn1 release (QMK behaviour: a held key keeps its
     keycode until its own release)."""
 
@@ -257,8 +257,7 @@ class TestK530Fn1Fn2(K530Case):
         self.scan(press=[FN1])
         self.scan(release=[FN2])
         self.assertEqual(self.state(), 0b00100)   # _FN1
-        self.assertEqual([r for r in self.since(m) if 0x65 in r[2:]], [],
-                         "Fn1 pressed during the hold: no Menu")
+        self.assertEqual(self.since(m), [], "no report (no Menu)")
         self.assertEqual(self.press(self.KEY_1)[-1][2], 0x3A)
 
     def test_fn1_then_fn2_does_nothing(self):
@@ -278,12 +277,12 @@ class TestK530Fn1Fn2(K530Case):
         self.assertEqual([r for r in self.since(m) if keycodes(r)], [],
                          "Fn2 pressed under Fn1 is KC_NO: no keycode")
 
-        m = self.mark()
+        # The KC_NO release left no stale state: Fn2 works again as a layer key.
         self.scan(press=[FN2])
-        new = self.scan(release=[FN2])[m:]
-        menus = [i for i, r in enumerate(new) if 0x65 in r[2:]]
-        self.assertEqual(len(menus), 1, f"exactly one Menu report expected; got {new}")
-        self.assertEqual(new[menus[0] + 1:], [[0] * 8], f"one empty report after Menu; got {new}")
+        self.assertEqual(self.state(), 0b10000)   # _FN2
+        self.scan(release=[FN2])
+        self.assertEqual(self.state(), 0)
+        self.assertEqual(self.since(m), [], "no report at all")
 
     def test_held_keys_survive_fn1_release(self):
         self.scan(press=[KEY_A])
@@ -344,7 +343,7 @@ class TestK530FRow(K530Case):
         return [keycodes(r) for r in self.since(m)]
 
     def test_toggle_swaps_number_row(self):
-        self.assertEqual(self.toggle(), [], "Fn2 + F sends nothing (no F, no Menu)")
+        self.assertEqual(self.toggle(), [], "Fn2 + F sends nothing")
         self.assertEqual(self.tap(self.KEY_1), [[0x3A], []], "1 = F1")
         self.assertEqual(self.tap(self.EQUAL), [[0x45], []], "= = F12")
         self.assertEqual(self.toggle(), [])
@@ -366,10 +365,6 @@ class TestK530FRow(K530Case):
         self.toggle()
         self.assertEqual([k for k in self.tap(self.KEY_9, [FN2]) if k], [],
                          "Fn2 + 9 sends no keycode with _FROW on")
-
-    def test_fn2_f_no_menu(self):
-        reports = self.toggle()
-        self.assertEqual([r for r in reports if 0x65 in r[2:]], [], "Fn2 + F: no Menu")
 
     def test_held_key_keeps_its_keycode(self):
         self.toggle()
@@ -415,6 +410,7 @@ class TestK530Stack(unittest.TestCase):
             kb.boot()
             kb.paint_stack()
             kb.mark_usb_configured()
+            effect0 = kb.get_xram(kb._a("user_settings"), 1)[0] if led_keys else None
             kb.matrix.press(*KEY_A)
             reps = kb.scan_for_report()
             kb.matrix.release(*KEY_A)
@@ -438,7 +434,8 @@ class TestK530Stack(unittest.TestCase):
         self.assertNotIn("Stack overflow", serr)
         self.assertTrue(reps and reps[-1][2] == 0x04, f"the key path must have run: {reps}")
         if led_keys:
-            self.assertEqual(effect, 1, "Fn2+9 must have run (led_effect 0 -> 1)")
+            # default effect FX_SOLID (3, the last): FX_NEXT wraps to FX_RADIAL (0)
+            self.assertEqual(effect, (effect0 + 1) % 4, f"Fn2+9 must have run (led_effect {effect0} -> next)")
         self.assertIn("EP0 IN", serr, "the deep USB ISR must have run")
         self.assertGreater(peak, 0)
         self.assertLess(peak, cap, f"stack peak {peak} must stay within {cap} bytes")

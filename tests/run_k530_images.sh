@@ -37,8 +37,9 @@
 # skips are allowed, by reason text, at most this many per image:
 #
 #   image     debug build   release build
-#   default   0             2: the debug banner test ("release image: the
-#                              banner ..."), test_led_map ("release image:
+#   default   0             7: the debug banner test ("release image: the
+#                              banner ..."), test_led_map and the 5 layer
+#                              colour tests that read led_fb ("release image:
 #                              the .map has no static symbols ...")
 #   ledwalk   0             1: the debug banner test
 #   minimal   0             1: the debug banner test
@@ -126,7 +127,7 @@ incomplete=0
 # allowed_release <layout>: how many "release image:" skips that image may have.
 allowed_release() {
     case $1 in
-        default) echo 2 ;;
+        default) echo 7 ;;
         layertest) echo 0 ;;
         *) echo 1 ;;
     esac

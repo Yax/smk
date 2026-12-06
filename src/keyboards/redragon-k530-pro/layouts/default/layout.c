@@ -55,6 +55,7 @@
 #define _FN2  4 // Fn2 held
 
 #define FN1 MO(_FN1)
+#define FN2 MO(_FN2)
 
 const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     /* Keymap _BL: (Base Layer) Default Layer
@@ -69,14 +70,13 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |-----------------------------------------------------------|
      * |Ctrl|Gui |Alt |         Space          |Alt |Fn1 |Fn2 |Ctrl|
      * `-----------------------------------------------------------'
-     * Fn2 = Menu when tapped alone.
      */
     [_BL] = LAYOUT_61_ANSI(
         KC_ESC,  KC_1,    KC_2,    KC_3,    KC_4,    KC_5,    KC_6,    KC_7,    KC_8,    KC_9,    KC_0,    KC_MINS, KC_EQL,  KC_BSPC,
         KC_TAB,  KC_Q,    KC_W,    KC_E,    KC_R,    KC_T,    KC_Y,    KC_U,    KC_I,    KC_O,    KC_P,    KC_LBRC, KC_RBRC, KC_BSLS,
         KC_CAPS, KC_A,    KC_S,    KC_D,    KC_F,    KC_G,    KC_H,    KC_J,    KC_K,    KC_L,    KC_SCLN, KC_QUOT,          KC_ENT,
         KC_LSFT, KC_Z,    KC_X,    KC_C,    KC_V,    KC_B,    KC_N,    KC_M,    KC_COMM, KC_DOT,  KC_SLSH,                   KC_RSFT,
-        KC_LCTL, KC_LGUI, KC_LALT,                            KC_SPC,                    KC_RALT, FN1,              FN2_MNU, KC_RCTL
+        KC_LCTL, KC_LGUI, KC_LALT,                            KC_SPC,                    KC_RALT, FN1,              FN2,     KC_RCTL
     ),
 
     /* Keymap _FROW: toggled with Fn2 + F (RAM only: off after power-on)
@@ -136,7 +136,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |-----------------------------------------------------------|
      * |     |   |   |   |   |   |   |   |   |   |   |Sp-|Sp+|     |
      * |-----------------------------------------------------------|
-     * |      |   |   |   |FRw|   |   |   |   |   |   |   |        |
+     * |      |   |   |   |FRw|   |   |   |   |   |Hu-|Hu+|        |
      * |-----------------------------------------------------------|
      * |        |   |   |   |   |   |   |   |   |   |   |          |
      * |-----------------------------------------------------------|
@@ -145,13 +145,14 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * FRw = toggle _FROW (F-row swap; in `minimal` too).
      * Pai = wireless pairing for the K1 link (wireless only; KC_NO in `minimal`).
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
-     * Sp = animation speed. Unmapped keys send nothing; the modifiers pass.
+     * Sp = animation speed, Hu = colour of the Solid effect (16 hues + white,
+     * wrapping). Unmapped keys send nothing; the modifiers pass.
      * With K530_LED_KEYS 0 (layout `minimal`) the LED keys are KC_NO too.
      */
     [_FN2] = LAYOUT_61_ANSI(
         WL_KEY(RF_PAIR), KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(FX_PREV), LED_KEY(FX_NEXT), LED_KEY(LED_TOG), LED_KEY(BRI_DN), LED_KEY(BRI_UP), KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(SPD_DN),  LED_KEY(SPD_UP),  KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   TG(_FROW), KC_NO,  KC_NO,  KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,            KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   TG(_FROW), KC_NO,  KC_NO,  KC_NO,   KC_NO,   KC_NO,   LED_KEY(HUE_DN),  LED_KEY(HUE_UP),  KC_NO,
         _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,                     _______,
         _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
     ),
@@ -184,14 +185,6 @@ uint8_t layout_layer_state_set(uint8_t state)
     return update_tri_layer_state(state, _FROW, _FN1, _FNUM);
 }
 
-// Fn2 (stock "Menu/Fn2"): layer _FN2 is on while the key is held. On release,
-// Menu is tapped only if no other key was pressed during the hold (no timing);
-// an Fn1 press counts as "used" too. The release finds FN2_MNU through the
-// per-key layer table (the layer of the press), whatever layers are on then.
-// Pressed while Fn1 is held it is KC_NO and does nothing.
-static bool fn2_held;
-static bool fn2_used;
-
 #if K530_LED_KEYS
 // RGB matrix (indicators.c). Each one marks the settings dirty: an LED key press
 // is the only thing that writes the settings sector.
@@ -202,79 +195,52 @@ extern void indicators_brightness_up();
 extern void indicators_brightness_down();
 extern void indicators_speed_up();
 extern void indicators_speed_down();
+extern void indicators_hue_up();
+extern void indicators_hue_down();
 #endif
 
-// The LED keys act on press. They are handled here, not in kb_process_record():
-// the core calls that first, so a key eaten there would never reach the Fn2
-// "used" check below and the Fn2 release would still send Menu.
-
+// The press-only keys (pairing, LED keys) act on press and send no keycode.
+// Their release goes on to the core, which sends nothing for a custom keycode.
 bool layout_process_record(uint16_t keycode, bool key_pressed)
 {
-    if (keycode != FN2_MNU && key_pressed && fn2_held) {
-        fn2_used = true;
+    if (!key_pressed) {
+        return true;
     }
 
     switch (keycode) {
-        case FN2_MNU:
-            if (key_pressed) {
-                fn2_held = true;
-                fn2_used = false;
-                layer_on(_FN2);
-            } else if (fn2_held) {
-                fn2_held = false;
-                layer_off(_FN2);
-                if (!fn2_used) {
-                    add_key(KC_APP);
-                    send_keyboard_report();
-                    del_key(KC_APP);
-                    send_keyboard_report();
-                }
-            }
-            return false;
-
 #ifdef K530_WIRELESS
         case RF_PAIR:
-            if (key_pressed) {
-                k530_wireless_pair();
-            }
+            k530_wireless_pair();
             return false;
 #endif
 
 #if K530_LED_KEYS
         case FX_NEXT:
-            if (key_pressed) {
-                indicators_next_effect();
-            }
+            indicators_next_effect();
             return false;
         case FX_PREV:
-            if (key_pressed) {
-                indicators_prev_effect();
-            }
+            indicators_prev_effect();
             return false;
         case LED_TOG:
-            if (key_pressed) {
-                indicators_toggle();
-            }
+            indicators_toggle();
             return false;
         case BRI_UP:
-            if (key_pressed) {
-                indicators_brightness_up();
-            }
+            indicators_brightness_up();
             return false;
         case BRI_DN:
-            if (key_pressed) {
-                indicators_brightness_down();
-            }
+            indicators_brightness_down();
             return false;
         case SPD_UP:
-            if (key_pressed) {
-                indicators_speed_up();
-            }
+            indicators_speed_up();
             return false;
         case SPD_DN:
-            if (key_pressed) {
-                indicators_speed_down();
-            }
+            indicators_speed_down();
+            return false;
+        case HUE_UP:
+            indicators_hue_up();
+            return false;
+        case HUE_DN:
+            indicators_hue_down();
             return false;
 #endif
 

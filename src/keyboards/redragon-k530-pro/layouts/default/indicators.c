@@ -29,7 +29,9 @@
 #define LED_SPEED_MIN     1
 #define LED_SPEED_MAX     16
 
-#define LED_BRIGHTNESS_DEFAULT 255
+#define LED_EFFECT_DEFAULT FX_SOLID
+
+#define LED_BRIGHTNESS_DEFAULT 128
 #define LED_BRIGHTNESS_STEP    32
 
 // The layer colours are scaled by max(led_brightness, this), so a layer still
@@ -81,9 +83,10 @@ void        led_enable_sink(void);
 void indicators_apply_defaults()
 {
     memset(&user_settings, 0, sizeof(user_settings));
-    user_settings.led_effect     = FX_RADIAL;
+    user_settings.led_effect     = LED_EFFECT_DEFAULT;
     user_settings.led_brightness = LED_BRIGHTNESS_DEFAULT;
     user_settings.led_speed      = LED_SPEED_DEFAULT;
+    user_settings.led_color      = 0; // Solid hue: red
 }
 
 void indicators_validate_settings()
@@ -96,6 +99,9 @@ void indicators_validate_settings()
     }
     if (user_settings.led_speed > LED_SPEED_MAX) {
         user_settings.led_speed = LED_SPEED_MAX;
+    }
+    if (user_settings.led_color > LED_SOLID_WHITE) {
+        user_settings.led_color = LED_SOLID_WHITE;
     }
 }
 
@@ -115,7 +121,7 @@ void indicators_start()
     regen_row = 0;
     regen_col = 0;
 
-    led_effect_on = (user_settings.led_effect < FX_OFF) ? user_settings.led_effect : FX_RADIAL;
+    led_effect_on = (user_settings.led_effect < FX_OFF) ? user_settings.led_effect : LED_EFFECT_DEFAULT;
 
     indicators_pwm_enable();
 }
@@ -187,6 +193,22 @@ void indicators_speed_down()
     if (user_settings.led_speed > LED_SPEED_MIN) {
         user_settings.led_speed--;
     }
+    settings_mark_dirty();
+}
+
+// HUE_UP / HUE_DN step the Solid colour (user_settings.led_color): 0..15 = hues,
+// LED_SOLID_WHITE (16) = white, wrapping. Only FX_SOLID shows it.
+void indicators_hue_up()
+{
+    user_settings.led_color = (uint8_t)(user_settings.led_color >= LED_SOLID_WHITE ? 0 : user_settings.led_color + 1);
+    render_dirty            = true;
+    settings_mark_dirty();
+}
+
+void indicators_hue_down()
+{
+    user_settings.led_color = (uint8_t)(user_settings.led_color ? user_settings.led_color - 1 : LED_SOLID_WHITE);
+    render_dirty            = true;
     settings_mark_dirty();
 }
 
@@ -295,7 +317,7 @@ static void led_layer_rgb()
 
 static void led_regen_one()
 {
-    if (!led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, regen_rgb)) {
+    if (!led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, user_settings.led_color, regen_rgb)) {
         regen_rgb[0] = regen_rgb[1] = regen_rgb[2] = 0; // LEDs off (FX_OFF): no stale colour stays in the frame
     }
     if (layers_shown) {
