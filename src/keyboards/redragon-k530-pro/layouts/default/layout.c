@@ -149,6 +149,25 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
 // clang-format on
 
+#if K530_LED_KEYS
+// Layer indication (indicators.c): R, G, B of each layer of keymaps[], shown
+// while the layer is on in layer_state. {0, 0, 0} = the layer shows nothing.
+// The colour is scaled by the LED brightness, but never below
+// LAYER_LED_MIN_BRIGHTNESS (indicators.c), so it stays visible at brightness 0.
+const uint8_t layer_led_color[][3] = {
+    [_BL]   = {0, 0, 0},
+    [_FROW] = {255, 80, 0},  // orange
+    [_FN1]  = {0, 200, 255}, // cyan
+    [_FNUM] = {0, 255, 0},   // green
+    [_FN2]  = {255, 0, 200}, // magenta
+};
+_Static_assert(sizeof(layer_led_color) / sizeof(layer_led_color[0]) == sizeof(keymaps) / sizeof(keymaps[0]),
+               "layer_led_color needs one entry per layer of keymaps");
+_Static_assert(sizeof(keymaps) / sizeof(keymaps[0]) <= MAX_LAYER, "at most MAX_LAYER layers");
+
+const uint8_t layer_led_layers = sizeof(keymaps) / sizeof(keymaps[0]);
+#endif
+
 // _FNUM follows _FROW + _FN1 (overrides the weak default of src/user/).
 uint8_t layout_layer_state_set(uint8_t state)
 {

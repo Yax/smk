@@ -427,6 +427,19 @@ LED_EFFECT, LED_BRIGHTNESS, LED_SPEED = 0, 1, 2
 FX_RADIAL, FX_HORIZONTAL, FX_SOLID, FX_OFF = 0, 1, 3, 4     # src/smk/led_effect.h
 LED_BRIGHTNESS_STEP = 32
 
+# Layer indication (layouts/default/layout.c layer_led_color, indicators.c)
+KEY_F = (4, 2)
+LED_ROWS = WALK_ROWS - 1
+FROW = 1                                        # _FROW
+ORANGE, CYAN, GREEN = (255, 80, 0), (0, 200, 255), (0, 255, 0)   # _FROW, _FN1, _FNUM
+LAYER_LED_MIN_BRIGHTNESS = 64
+NUMBER_ROW = [(c, 0) for c in range(1, 13)]     # 1 ... =
+
+
+def scaled(rgb, scale):
+    """A layer colour at `scale` (indicators.c: c * scale >> 8)."""
+    return tuple(c * scale >> 8 for c in rgb)
+
 # The settings sector: smk puts it two 512-byte sectors below the bootloader
 # (meson.build: FLASH_CFG_ADDR = flash_size - bootloader_size - 2 * 512), so on
 # the SH68F90 (64 KiB, 4 KiB bootloader) it is 0xEC00-0xEDFF: clear of the
@@ -530,6 +543,12 @@ class TestRgb(unittest.TestCase):
             self.kb.matrix.clear()
             drive(self.kb)
         self.set_settings()
+        if self.layer_state():                       # a failed layer test left a layer on
+            self.kb.cmd("set mem xram 0x%x 0" % self.kb._a("layer_state"))
+            main_loops(self.kb, 2)
+
+    def layer_state(self):
+        return self.kb.get_xram(self.kb._a("layer_state"))[0]
 
     def effect_snaps(self):
         """600 Regs at led_enable_sink return with the default effect, shared
@@ -760,6 +779,130 @@ class TestRgb(unittest.TestCase):
             self.assertEqual(power_on([SPACE], sess=sess)[0], "app")
         finally:
             sess.close()
+
+    # --- layer indication --------------------------------------------------
+    def frame(self):
+        """{(col, row): (R, G, B)} of the framebuffer led_fb[row][plane][col]."""
+        kb = self.kb
+        fb = kb._xdata_static("indicators", "led_fb")
+        raw = kb.get_xram(fb, LED_ROWS * COLOURS * COLS)
+        return {(c, r): tuple(raw[(r * COLOURS + p) * COLS + c] for p in range(COLOURS))
+                for r in range(LED_ROWS) for c in range(COLS)}
+
+    def toggle_frow(self, log=None):
+        """Fn2 + F, then the main loop paints. `log`: a list that collects the
+        flash commits of the run (flash_log)."""
+        kb = self.kb
+        before = flash_log(kb) if log is not None else ()
+        for k, down in ((FN2, True), (KEY_F, True), (KEY_F, False), (FN2, False)):
+            (kb.matrix.press if down else kb.matrix.release)(*k)
+            out = drive(kb, before=before)
+            if log is not None:
+                log += flash_ops(out)
+        main_loops(kb, 2)
+
+    def assert_keys(self, frame, keys, rgb, msg):
+        self.assertEqual({k: frame[k] for k in keys}, {k: rgb for k in keys}, msg)
+
+    def test_frow_number_row_orange(self):
+        self.set_settings(effect=FX_SOLID)
+        repaint(self.kb)
+        before = self.frame()
+        self.toggle_frow()
+        self.assertEqual(self.layer_state(), 1 << FROW)
+        frame = self.frame()
+        self.assert_keys(frame, NUMBER_ROW, scaled(ORANGE, 255), "_FROW: number row orange")
+        self.assert_keys(frame, [ESC, BSPC, KEY_A, SPACE], (63,) * 3, "transparent keys: background >> 2")
+        # the duties the LEDs really get: LED row 0 (walk row 1), each plane
+        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 15)):
+            on = regs.sinks_high()
+            self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
+            (walk_row, plane), = on
+            if walk_row == 1:
+                want = {c: scaled(ORANGE, 255)[plane] if 1 <= c <= 12 else 63 for c in range(COLS)}
+                self.assertEqual(regs.column_duties(), want, f"stop {i}: plane {plane}")
+        self.toggle_frow()
+        self.assertEqual(self.layer_state(), 0)
+        self.assertEqual(self.frame(), before, "_FROW off: the frame before the toggle")
+
+    def test_fn1_held_colours(self):
+        self.set_settings(effect=FX_SOLID)
+        press(self.kb, FN1)
+        main_loops(self.kb, 2)
+        frame = self.frame()
+        release(self.kb, FN1)
+        self.assertEqual(frame[KEY_A], scaled(CYAN, 255), "Fn1: A (Left) cyan")
+        self.assertEqual(frame[KEY_Q], (0, 0, 0), "Fn1: Q (KC_NO) off")
+        self.assertEqual(frame[LSHIFT], (63,) * 3, "Fn1: LShift (transparent) background")
+
+    def test_frow_and_fn1_show_fnum(self):
+        self.set_settings(effect=FX_SOLID)
+        self.toggle_frow()
+        press(self.kb, FN1)
+        main_loops(self.kb, 2)
+        frame = self.frame()
+        release(self.kb, FN1)
+        self.toggle_frow()
+        self.assert_keys(frame, NUMBER_ROW, scaled(GREEN, 255), "_FNUM: number row green")
+        self.assertEqual(frame[KEY_A], scaled(CYAN, 255), "A: _FN1 cyan")
+
+    def test_led_off_shows_layer_only(self):
+        self.set_settings(effect=FX_OFF)
+        self.toggle_frow()
+        frame = self.frame()
+        self.assert_keys(frame, NUMBER_ROW, scaled(ORANGE, 255), "LEDs off: number row orange")
+        others = [k for k in frame if k not in NUMBER_ROW]
+        self.assert_keys(frame, others, (0, 0, 0), "LEDs off: every other key dark")
+        lit = set()
+        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 20)):
+            on = regs.sinks_high()
+            self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
+            lit |= on
+        self.assertEqual(lit, {(1, 0), (1, 1)}, "only LED row 0, R and G (orange)")
+        self.toggle_frow()
+        self.assertEqual(set(self.frame().values()), {(0, 0, 0)}, "layer off: no stale colour")
+        for i, regs in enumerate(snapshots_after(self.kb, "indicators_update_step", 45)):
+            self.assertEqual(regs.sinks_high(), set(), f"LEDs off, but a sink is high at stop {i}")
+
+    def test_brightness_zero_floor(self):
+        self.set_settings(effect=FX_SOLID, brightness=0)
+        self.toggle_frow()
+        frame = self.frame()
+        self.toggle_frow()
+        self.assert_keys(frame, NUMBER_ROW, scaled(ORANGE, LAYER_LED_MIN_BRIGHTNESS),
+                         "brightness 0: the number row at the floor")
+        self.assertNotEqual(frame[KEY_1], (0, 0, 0))
+
+    def test_one_sink_at_a_time_with_layer(self):
+        self.toggle_frow()
+        try:
+            for i, regs in enumerate(snapshots_after_stale_sinks(self.kb, 45)):
+                on = regs.sinks_high()
+                self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
+                self.assertEqual(on & ROW_X, set(), f"stop {i}: row X on")
+        finally:
+            self.toggle_frow()
+
+    def test_layer_toggle_writes_no_settings(self):
+        before = self.settings(self.kb)
+        log = []
+        self.toggle_frow(log)
+        self.toggle_frow(log)
+        self.kb.matrix.press(*FN1)
+        log += flash_ops(drive(self.kb, before=flash_log(self.kb)))
+        self.kb.matrix.release(*FN1)
+        log += flash_ops(drive(self.kb, before=flash_log(self.kb)))
+        self.assertEqual(log, [], "a layer change must not write flash")
+        self.assertEqual(self.settings(self.kb), before)
+
+    def test_fn2_9_changes_effect_with_frow(self):
+        self.set_settings(effect=FX_SOLID)
+        self.toggle_frow()
+        press(self.kb, FN2)
+        tap_held(self.kb, KEY_9, [FN2])
+        release(self.kb, FN2)
+        self.toggle_frow()
+        self.assertEqual(self.settings(self.kb)[LED_EFFECT], FX_RADIAL, "Fn2 + 9 above _FROW: next effect")
 
 
 if __name__ == "__main__":

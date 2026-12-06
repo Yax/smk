@@ -6,6 +6,8 @@
 #include "keyboard.h"
 #include "led_effect.h"
 #include "user_matrix.h"
+#include "layout.h"
+#include "keycodes.h"
 #include <string.h>
 
 // RGB matrix, derived from nuphy-air60's: no underglow, no battery or RF
@@ -29,6 +31,10 @@
 
 #define LED_BRIGHTNESS_DEFAULT 255
 #define LED_BRIGHTNESS_STEP    32
+
+// The layer colours are scaled by max(led_brightness, this), so a layer still
+// shows at brightness 0.
+#define LAYER_LED_MIN_BRIGHTNESS 64
 
 // 8-bit framebuffer value -> column PWM DUTY2. The column PWMs run with MOD = 0
 // (idle level low) and DUTY1 = 0 (user_init.c). Per the SH68F90 datasheet
@@ -56,6 +62,17 @@ static uint8_t anim_ctr;
 static volatile bool render_dirty;
 
 static uint8_t led_effect_on; // the effect LED_TOG turns back on
+
+// Layer indication. layout.c: one R, G, B per layer of keymaps[]; {0, 0, 0} =
+// the layer shows nothing.
+extern const uint8_t layer_led_color[][3];
+extern const uint8_t layer_led_layers;
+
+static uint8_t       layers_seen;             // layer_state at the last check (main loop)
+static uint8_t       layers_shown;            // its layers with a colour; the paint reads it
+static volatile bool layers_drive;            // layers_shown != 0, set after each paint; the LED tick reads it
+static uint8_t       layer_rgb[MAX_LAYER][3]; // the layer colours at the brightness of this paint
+static uint8_t       regen_rgb[3];            // R, G, B of the key led_regen_one() paints
 
 static void led_regen_one();
 static bool led_set_columns();
@@ -173,16 +190,44 @@ void indicators_speed_down()
     settings_mark_dirty();
 }
 
+// Main loop. A change of layer_state repaints at once. Not a settings change:
+// nothing here marks the settings dirty.
 void indicators_render()
 {
+    if (layer_state != layers_seen) {
+        layers_seen  = layer_state;
+        layers_shown = 0;
+        for (uint8_t i = 0; i < layer_led_layers; i++) {
+            const uint8_t *c = layer_led_color[i];
+            if ((layers_seen & (uint8_t)(1 << i)) && (c[0] | c[1] | c[2])) {
+                layers_shown |= (uint8_t)(1 << i);
+            }
+        }
+        render_dirty = true;
+    }
+
     if (!render_dirty) {
         return;
     }
     render_dirty = false; // cleared first: a phase bump mid-render re-arms it
 
+    if (layers_shown) {
+        const uint8_t scale = user_settings.led_brightness > LAYER_LED_MIN_BRIGHTNESS ? user_settings.led_brightness : LAYER_LED_MIN_BRIGHTNESS;
+        for (uint8_t i = 0; i < layer_led_layers; i++) {
+            for (uint8_t p = 0; p < 3; p++) {
+                layer_rgb[i][p] = (uint8_t)(((uint16_t)layer_led_color[i][p] * scale) >> 8);
+            }
+        }
+    }
+
     for (uint8_t i = 0; i < (uint8_t)(LED_ROWS * LED_COLS); i++) {
         led_regen_one();
     }
+
+    // Published after the paint: a layer that goes on is drawn before the
+    // tick drives it with the LEDs off (FX_OFF); one that goes off has
+    // already been painted over.
+    layers_drive = layers_shown != 0;
 }
 
 // One LED subframe of the Timer2 tick (smk/tick.c), taking turns with the key
@@ -205,7 +250,7 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
     indicators_pwm_disable();
     user_matrix_sinks_off(); // the last subframe's sink goes off before the next one
 
-    if (user_settings.led_effect < FX_OFF && led_set_columns()) {
+    if ((user_settings.led_effect < FX_OFF || layers_drive) && led_set_columns()) {
         led_enable_sink();       // raise this subframe's sink while parked
         indicators_pwm_enable(); // re-enable last - the selected row lights now
     }
@@ -222,14 +267,43 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
     return frame_wrapped;
 }
 
+// The colour of key (regen_row, regen_col) with layers shown: the highest
+// shown layer whose keycode there is not transparent decides. KC_NO = off
+// (the key does nothing now), any other keycode = the layer colour. No layer
+// decides: the effect colour in regen_rgb, dimmed (>> 2).
+static void led_layer_rgb()
+{
+    uint8_t                i   = layer_led_layers;
+    uint8_t                bit = (uint8_t)(1 << (i - 1));
+    const uint16_t __code *kc  = &keymaps[i - 1][regen_row][regen_col];
+
+    while (i--) {
+        if ((layers_shown & bit) && *kc != KC_TRANSPARENT) {
+            const bool off = *kc == KC_NO;
+            regen_rgb[0]   = off ? 0 : layer_rgb[i][0];
+            regen_rgb[1]   = off ? 0 : layer_rgb[i][1];
+            regen_rgb[2]   = off ? 0 : layer_rgb[i][2];
+            return;
+        }
+        bit >>= 1;
+        kc -= MATRIX_ROWS * MATRIX_COLS;
+    }
+    regen_rgb[0] >>= 2;
+    regen_rgb[1] >>= 2;
+    regen_rgb[2] >>= 2;
+}
+
 static void led_regen_one()
 {
-    uint8_t rgb[3];
-    if (led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, rgb)) {
-        led_fb[regen_row][0][regen_col] = rgb[0];
-        led_fb[regen_row][1][regen_col] = rgb[1];
-        led_fb[regen_row][2][regen_col] = rgb[2];
+    if (!led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, regen_rgb)) {
+        regen_rgb[0] = regen_rgb[1] = regen_rgb[2] = 0; // LEDs off (FX_OFF): no stale colour stays in the frame
     }
+    if (layers_shown) {
+        led_layer_rgb();
+    }
+    led_fb[regen_row][0][regen_col] = regen_rgb[0];
+    led_fb[regen_row][1][regen_col] = regen_rgb[1];
+    led_fb[regen_row][2][regen_col] = regen_rgb[2];
 
     if (++regen_col >= LED_COLS) {
         regen_col = 0;
