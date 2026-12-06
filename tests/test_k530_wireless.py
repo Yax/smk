@@ -40,6 +40,7 @@ LSFT = (0, 3)
 KC_APP = 0x65
 
 SLOT_SCANS = 8
+SLOT_SCANS_BT = 11  # Bluetooth: the BK3632 drops frames that come closer
 POLL_SLOTS = 36
 
 KB = None
@@ -447,12 +448,27 @@ class TestPairing(Base):
         set_xram("wl_poll_left", 200)
         steps = []
         for i in range(POLL_SLOTS + 4):
-            if [b for b in sent(run_scans(KB, SLOT_SCANS)) if b[2] == 0x01]:
+            if [b for b in sent(run_scans(KB, SLOT_SCANS_BT)) if b[2] == 0x01]:  # BT2: longer slots
                 steps.append(i)
         # the first frame came at most one slot before this loop: the next one 36 slots
         # (~250 ms) after it
         self.assertEqual(len(steps), 1, steps)
         self.assertIn(steps[0], (POLL_SLOTS - 2, POLL_SLOTS - 1, POLL_SLOTS))
+
+
+    def test_bluetooth_frames_are_a_long_slot_apart(self):
+        """On a Bluetooth link two queued key frames go out SLOT_SCANS_BT scans
+        apart (the module drops a frame that comes sooner); 2.4G keeps
+        SLOT_SCANS (TestKeyFrames.test_tap_in_one_pass_both_frames)."""
+        self.assertEqual(self.first_frames(), [link(0, 2)])
+        slot0 = KB._a("keyboard_report") + 2
+        KB.cmd("set mem xram 0x%x 0x%02x" % (slot0, KC_APP))
+        call(KB, "send_keyboard_report", 0)
+        KB.cmd("set mem xram 0x%x 0x00" % slot0)
+        call(KB, "send_keyboard_report", 0)
+        f = run_scans(KB, 3 * SLOT_SCANS_BT)
+        self.assertEqual(sent(f)[:2], [keys(slots=[KC_APP]), EMPTY])
+        self.assertEqual((f[1][0] - f[0][0]) & 0xFF, SLOT_SCANS_BT)
 
 
 class TestImageMap(unittest.TestCase):

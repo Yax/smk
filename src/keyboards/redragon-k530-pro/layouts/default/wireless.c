@@ -20,7 +20,8 @@
 //   or a new link -> cmd 0x01 [0, link]. The first poll (first kb_update())
 //   always sends, because the module keeps its link across MCU resets.
 // - Wireless: key reports as cmd 0x02, consumer/system as cmd 0x05, at most one
-//   frame per slot (WL_SLOT_SCANS key scans, ~7 ms; stock: one per 7.3 ms
+//   frame per slot (WL_SLOT_SCANS key scans, ~7.5 ms, WL_SLOT_SCANS_BT on
+//   Bluetooth; stock: one per 7.3 ms
 //   scan). Nothing over USB then, and no key frame in USB.
 // - Fn2 + Esc (RF_PAIR): 12 x cmd 0x01 [1, link], WL_POLL_SLOTS apart.
 //
@@ -30,7 +31,14 @@
 
 // --- timing -----------------------------------------------------------------
 
-#define WL_SLOT_SCANS 8  // 8 x 0.87 ms = ~7 ms between two frames
+#define WL_SLOT_SCANS 8  // 8 scans = ~7.5 ms between two frame starts (2.4G, USB)
+
+// Bluetooth: the BK3632 drops a frame that starts less than ~7 ms after the
+// end of the previous one (bench 2026-12-06, redragon re/NOTES.md "Lost key
+// presses": 8-18 % lost at a 2-6 ms pause, 0 of 960 at 7-14 ms). With 8 scans
+// the pause is ~5.5-6 ms and about one key press in fifteen was lost. 11 scans
+// = ~10.3 ms between two frame starts, a pause of ~8.5 ms.
+#define WL_SLOT_SCANS_BT 11
 #define WL_POLL_SLOTS 36 // 36 x ~7 ms = ~250 ms: switch poll, pairing repeat
 
 #define WL_PAIR_FRAMES 12 // 12 frames over ~3 s (one frame does not put BT on air)
@@ -451,7 +459,7 @@ void kb_update()
         slot_mark    = k530_scan_count;
         wl_poll_left = WL_POLL_SLOTS;
         sent         = poll();
-    } else if ((uint8_t)(k530_scan_count - slot_mark) >= WL_SLOT_SCANS) {
+    } else if ((uint8_t)(k530_scan_count - slot_mark) >= ((wl_link == RF_MODE_BT1 || wl_link == RF_MODE_BT2) ? WL_SLOT_SCANS_BT : WL_SLOT_SCANS)) {
         slot_mark = k530_scan_count;
         if (--wl_poll_left == 0) {
             wl_poll_left = WL_POLL_SLOTS;
