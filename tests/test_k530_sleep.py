@@ -295,11 +295,14 @@ class TestDefaultWirelessSleep(DefaultCase):
         a = kb._a("battery_lpd_below")
         # return LPDSEL >= 5 (the simulator has no detector): VUSB below level 5
         kb.cmd("set mem rom 0x%x 0xe5 0x89 0x24 0xfb 0xe4 0x33 0xf5 0x82 0x22" % a)
-        self.assertEqual(kb.get_xram(kb.sym_("bat_last_k"))[0], 0xFF, "no reading before the first sleep")
+        self.assertEqual(kb.get_xram(kb.sym_("bat_last_k"))[0], 16, "the reading of the start on battery (no LPDF: above every level)")
         self.to_sleep()
         kb.matrix.press(*W)
         f = self.wake_to_first_frame()
         self.assertEqual(f[0], keys(slots=[KC[W]]))
+        # The test sleeps within the dark time of the start reading (64 LED
+        # subframes): the wake reading waits for its end.
+        run_scans(kb, 120, forbid=FLASH_WRITES)
         self.assertEqual(kb.get_xram(kb.sym_("bat_last_k"))[0], 5)
         self.assertEqual(kb.get_sfr(0xB3), 0, "LPD left on")
         self.assertTrue(kb.get_sfr(0xF8) & 0x40, "P7.6 high again on battery")

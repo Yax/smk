@@ -1155,13 +1155,13 @@ class TestRgb(unittest.TestCase):
         return sinks, reds
 
     def test_low_battery_mode(self):
-        """A reading at level 6 or lower on battery: the effect goes off and
+        """A reading at level 8 or lower on battery: the effect goes off and
         Esc pulses red; cable power ends the mode. Nothing is saved."""
         kb = self.kb
         self.set_settings(effect=FX_SOLID)
         was = self.settings(kb)
         try:
-            sinks, reds = self.low_battery_frames(6)
+            sinks, reds = self.low_battery_frames(8)
             self.assertEqual(sinks, {(1, 0)}, "low battery: only LED row 0, red")
             for _ in range(6):                      # about 1.6 s more: the pulse moves
                 repaint(kb)
@@ -1180,8 +1180,8 @@ class TestRgb(unittest.TestCase):
     def test_no_low_battery_above_the_level(self):
         try:
             self.set_settings(effect=FX_SOLID)
-            sinks, _ = self.low_battery_frames(7, n=30, low=False)
-            self.assertEqual(sinks, RGB_SINKS, "level 7: the effect stays on")
+            sinks, _ = self.low_battery_frames(9, n=30, low=False)
+            self.assertEqual(sinks, RGB_SINKS, "level 9: the effect stays on")
         finally:
             self.kb.set_cable(True)
             repaint(self.kb)

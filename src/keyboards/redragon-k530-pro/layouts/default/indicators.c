@@ -125,11 +125,16 @@ uint16_t bat_ticks;
 // it on: the LED effect is off and Esc pulses red (the layer colours and the
 // battery bar still show). Only cable power turns it off: the voltage comes
 // back up when the LEDs go dark, so a later reading must not. The readings
-// come from Fn2 + B and from each wake out of sleep (the LEDs are dark there
-// anyway); there is no timed reading.
-#    define BAT_LOW_K 6 // 3.15-3.30 V: about the last quarter of the 2026-12-05 discharge run
+// come from Fn2 + B, from the start on battery, from the moment the cable
+// power goes away, and from each wake out of sleep; there is no timed reading.
+// 3.45-3.60 V. In the 2026-12-05 discharge run (all LEDs at full) this level
+// first showed when the BK3632 reported about 75 %, with about 65 % of the run
+// time left. (Level 6, 3.15-3.30 V, was about the last quarter of the time.)
+#    define BAT_LOW_K 8
 
-static uint8_t bat_sleeps_seen; // k530_sleep_state.count at the last check
+static uint8_t bat_sleeps_seen;       // k530_sleep_state.count at the last check
+static bool    bat_read_due;          // a reading waits for the LEDs to be free
+static bool    bat_cable_seen = true; // cable power at the last check; true, so a start on battery reads at once
 #endif
 
 // Outside the #ifndef: the paint and the LED tick read them; the RF bridge
@@ -378,8 +383,9 @@ static uint8_t battery_read(void)
     return k;
 }
 
-// Main loop, each pass: low-battery mode off on cable power; a reading after
-// each wake from sleep.
+// Main loop, each pass: low-battery mode off on cable power; a reading at the
+// start on battery, when the cable power goes away, and after each wake from
+// sleep.
 static void battery_task(void)
 {
     // P7 read as a byte, as kb.c (the simulator models P7.5 for byte reads only)
@@ -389,16 +395,25 @@ static void battery_task(void)
         bat_low      = false;
         render_dirty = true;
     }
+    if (cable != bat_cable_seen) {
+        bat_cable_seen = cable;
+        bat_read_due   = true;
+    }
 #    ifdef K530_SLEEP_RF
     if (k530_sleep_state.count != bat_sleeps_seen) {
         bat_sleeps_seen = k530_sleep_state.count;
-        if (!cable && !bat_active) {
+        bat_read_due    = true;
+    }
+#    endif
+    // A reading that is due waits for the bar or an earlier reading to end.
+    if (bat_read_due && !bat_active) {
+        bat_read_due = false;
+        if (!cable) {
             // Dark until the boost has settled, as after any reading.
             battery_leds_dark(BAT_SETTLE_TICKS, false);
             battery_read();
         }
     }
-#    endif
 }
 
 // Main loop (key press). Blocks for about 4 ms on battery. Not a settings
