@@ -36,9 +36,14 @@
     { K00_4, K01_4, K02_4, KC_NO, KC_NO, K05_4, KC_NO, KC_NO, K08_4, K09_4, KC_NO, KC_NO, K12_4, K13_4 }  \
 }
 
-#define _BL  0
-#define _FN1 1
-#define _FN2 2
+// Layers, bottom to top. _FN2 is on top so that its LED keys on the number
+// row stay reachable while _FROW is on. _FNUM is on while _FROW and _FN1 both
+// are (layout_layer_state_set() below).
+#define _BL   0 // base
+#define _FROW 1 // toggled with Fn2 + F: the number row sends F1-F12
+#define _FN1  2 // Fn1 held
+#define _FNUM 3 // _FROW + _FN1: the number row sends the digits again
+#define _FN2  4 // Fn2 held
 
 #define FN1 MO(_FN1)
 
@@ -65,6 +70,20 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         KC_LCTL, KC_LGUI, KC_LALT,                            KC_SPC,                    KC_RALT, FN1,              FN2_MNU, KC_RCTL
     ),
 
+    /* Keymap _FROW: toggled with Fn2 + F (RAM only: off after power-on)
+     * ,-----------------------------------------------------------.
+     * |   | F1| F2| F3| F4| F5| F6| F7| F8| F9|F10|F11|F12|       |
+     * `-----------------------------------------------------------'
+     * Every other key is transparent.
+     */
+    [_FROW] = LAYOUT_61_ANSI(
+        _______, KC_F1,   KC_F2,   KC_F3,   KC_F4,   KC_F5,   KC_F6,   KC_F7,   KC_F8,   KC_F9,   KC_F10,  KC_F11,  KC_F12,  _______,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,                   _______,
+        _______, _______, _______,                            _______,                   _______, _______,          _______, _______
+    ),
+
     /* Keymap _FN1: hold Fn1 (stock F-keys / navigation layer)
      * ,-----------------------------------------------------------.
      * |  `| F1| F2| F3| F4| F5| F6| F7| F8| F9|F10|F11|F12|       |
@@ -87,18 +106,34 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______, _______, _______,                            KC_NO,                     _______, _______,          KC_NO,   _______
     ),
 
+    /* Keymap _FNUM: _FROW and _FN1 both on (tri-layer): Fn1 + number row
+     * sends the digits while the F row is swapped.
+     * ,-----------------------------------------------------------.
+     * |   |  1|  2|  3|  4|  5|  6|  7|  8|  9|  0|  -|  =|       |
+     * `-----------------------------------------------------------'
+     * Every other key is transparent (the _FN1 key below it).
+     */
+    [_FNUM] = LAYOUT_61_ANSI(
+        _______, KC_1,    KC_2,    KC_3,    KC_4,    KC_5,    KC_6,    KC_7,    KC_8,    KC_9,    KC_0,    KC_MINS, KC_EQL,  _______,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,                   _______,
+        _______, _______, _______,                            _______,                   _______, _______,          _______, _______
+    ),
+
     /* Keymap _FN2: hold Fn2 (stock LED layer; pairing is not ported)
      * ,-----------------------------------------------------------.
      * |   |   |   |   |   |   |   |   |FX-|FX+|Tog|Br-|Br+|       |
      * |-----------------------------------------------------------|
      * |     |   |   |   |   |   |   |   |   |   |   |Sp-|Sp+|     |
      * |-----------------------------------------------------------|
-     * |      |   |   |   |   |   |   |   |   |   |   |   |        |
+     * |      |   |   |   |FRw|   |   |   |   |   |   |   |        |
      * |-----------------------------------------------------------|
      * |        |   |   |   |   |   |   |   |   |   |   |          |
      * |-----------------------------------------------------------|
      * |    |    |    |                        |    |    |    |    |
      * `-----------------------------------------------------------'
+     * FRw = toggle _FROW (F-row swap; in `minimal` too).
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
      * Sp = animation speed. Unmapped keys send nothing; the modifiers pass.
      * With K530_LED_KEYS 0 (layout `minimal`) the LED keys are KC_NO too.
@@ -106,13 +141,19 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     [_FN2] = LAYOUT_61_ANSI(
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(FX_PREV), LED_KEY(FX_NEXT), LED_KEY(LED_TOG), LED_KEY(BRI_DN), LED_KEY(BRI_UP), KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(SPD_DN),  LED_KEY(SPD_UP),  KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,            KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   TG(_FROW), KC_NO,  KC_NO,  KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,            KC_NO,
         _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,                     _______,
         _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
     ),
 };
 
 // clang-format on
+
+// _FNUM follows _FROW + _FN1 (overrides the weak default of src/user/).
+uint8_t layout_layer_state_set(uint8_t state)
+{
+    return update_tri_layer_state(state, _FROW, _FN1, _FNUM);
+}
 
 // Fn2 (stock "Menu/Fn2"): layer _FN2 is on while the key is held. On release,
 // Menu is tapped only if no other key was pressed during the hold (no timing);

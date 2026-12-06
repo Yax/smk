@@ -241,22 +241,22 @@ class TestK530Fn1Fn2(K530Case):
         m = self.mark()
         self.scan(press=[self.KEY_1])
         self.scan(release=[self.KEY_1])
-        self.assertEqual(self.state(), 0b110)
+        self.assertEqual(self.state(), 0b10100)   # _FN1 (2) + _FN2 (4)
         self.assertEqual([r for r in self.since(m) if keycodes(r)], [],
-                         "key 1 is KC_NO on layer 2")
+                         "key 1 is KC_NO on _FN2")
 
     def test_fn2_fn1_release_fn1_first(self):
         self.scan(press=[FN2])
         self.scan(press=[FN1])
         self.scan(release=[FN1])
-        self.assertEqual(self.state(), 0b100)
+        self.assertEqual(self.state(), 0b10000)   # _FN2
 
     def test_fn2_fn1_release_fn2_first(self):
         m = self.mark()
         self.scan(press=[FN2])
         self.scan(press=[FN1])
         self.scan(release=[FN2])
-        self.assertEqual(self.state(), 0b010)
+        self.assertEqual(self.state(), 0b00100)   # _FN1
         self.assertEqual([r for r in self.since(m) if 0x65 in r[2:]], [],
                          "Fn1 pressed during the hold: no Menu")
         self.assertEqual(self.press(self.KEY_1)[-1][2], 0x3A)
@@ -265,7 +265,7 @@ class TestK530Fn1Fn2(K530Case):
         m = self.mark()
         self.scan(press=[FN1])
         self.scan(press=[FN2])
-        self.assertEqual(self.state(), 0b010)
+        self.assertEqual(self.state(), 0b00100)   # _FN1
         self.assertEqual(self.since(m), [])
 
     def test_fn1_fn2_release_fn1_first(self):
@@ -307,6 +307,81 @@ class TestK530Fn1Fn2(K530Case):
         new = self.since(m)[len(after_press):]
         self.assertEqual(len(new), 1, f"one report after the LGui release; got {new}")
         self.assertFalse(new[0][0] & 0x08, f"LGui released, nothing stuck; got {new}")
+
+
+class TestK530FRow(K530Case):
+    """The F-row swap layer _FROW (layer 1), toggled with Fn2 + F: the number
+    row sends F1-F12, and Fn1 + number row sends the digits (tri-layer
+    _FROW + _FN1 -> _FNUM). The toggle is RAM only: each test starts with it
+    off (fresh boot)."""
+
+    KEY_1, KEY_9, EQUAL, KEY_F, ESC = (1, 0), (9, 0), (12, 0), (4, 2), (0, 0)
+
+    def mark(self):
+        return len(self.kb.ep1_reports())
+
+    def since(self, mark):
+        return self.kb.ep1_reports()[mark:]
+
+    def toggle(self):
+        """Fn2 + F; returns the reports it sent."""
+        m = self.mark()
+        self.scan(press=[FN2])
+        self.scan(press=[self.KEY_F])
+        self.scan(release=[self.KEY_F])
+        self.scan(release=[FN2])
+        return self.since(m)
+
+    def tap(self, key, held=()):
+        """Tap `key` with `held` down; the keycodes of the new reports."""
+        m = self.mark()
+        if held:
+            self.scan(press=held)
+        self.scan(press=[key])
+        self.scan(release=[key])
+        if held:
+            self.scan(release=held)
+        return [keycodes(r) for r in self.since(m)]
+
+    def test_toggle_swaps_number_row(self):
+        self.assertEqual(self.toggle(), [], "Fn2 + F sends nothing (no F, no Menu)")
+        self.assertEqual(self.tap(self.KEY_1), [[0x3A], []], "1 = F1")
+        self.assertEqual(self.tap(self.EQUAL), [[0x45], []], "= = F12")
+        self.assertEqual(self.toggle(), [])
+        self.assertEqual(self.tap(self.KEY_1), [[0x1E], []], "toggled off: 1 again")
+
+    def test_fn1_with_frow_sends_digits(self):
+        self.toggle()
+        self.assertEqual(self.tap(self.KEY_1, [FN1]), [[0x1E], []], "Fn1 + 1 = 1")
+        self.assertEqual(self.tap(self.EQUAL, [FN1]), [[0x2E], []], "Fn1 + = = =")
+        self.assertEqual(self.tap(KEY_A, [FN1]), [[0x50], []], "Fn1 + A = Left")
+        self.assertEqual(self.tap(self.ESC, [FN1]), [[0x35], []], "Fn1 + Esc = grave")
+
+    def test_fn1_without_frow_sends_f1(self):
+        self.assertEqual(self.tap(self.KEY_1, [FN1]), [[0x3A], []], "Fn1 + 1 = F1")
+
+    def test_fn2_9_reachable_with_frow(self):
+        """Fn2 stays above _FROW: Fn2 + 9 is the LED key (default) or KC_NO
+        (minimal), never F9 or 9. test_k530_leds checks the effect change."""
+        self.toggle()
+        self.assertEqual([k for k in self.tap(self.KEY_9, [FN2]) if k], [],
+                         "Fn2 + 9 sends no keycode with _FROW on")
+
+    def test_fn2_f_no_menu(self):
+        reports = self.toggle()
+        self.assertEqual([r for r in reports if 0x65 in r[2:]], [], "Fn2 + F: no Menu")
+
+    def test_held_key_keeps_its_keycode(self):
+        self.toggle()
+        self.assertEqual(keycodes(self.press(self.KEY_1)[-1]), [0x3A])
+        m = self.mark()
+        self.scan(press=[FN2])
+        self.scan(press=[self.KEY_F])
+        self.scan(release=[self.KEY_F])
+        self.scan(release=[FN2])
+        self.assertEqual(self.since(m), [], "the toggle while 1 is held sends nothing")
+        self.assertEqual(keycodes(self.release(self.KEY_1)[-1]), [], "F1 released, nothing stuck")
+        self.assertEqual(self.tap(self.KEY_1), [[0x1E], []], "_FROW off: 1")
 
 
 class TestK530Isp(unittest.TestCase):
