@@ -34,6 +34,8 @@ void rf_send_usb_mode(void);
 // cmd 0x07 [leds & 7, 0]: host lock LEDs (bit 0 Num, 1 Caps, 2 Scroll); the
 // BK3632 drives the CAP LED (verified on the K530 Pro).
 void rf_send_host_leds(uint8_t leds);
+// Any frame AA, n + 1, cmd, payload[0..n-1], checksum (n <= 28), sent once.
+void rf_send_tx(uint8_t cmd, const uint8_t *payload, uint8_t n);
 void rf_factory_reset_bonds(void);
 
 void rf_set_mac_mode_compat(bool is_mac);

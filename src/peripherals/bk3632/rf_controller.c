@@ -553,19 +553,29 @@ void rf_cmd_06(uint8_t param) // 0x00 or 0x01
     bb_spi_xfer(rf_tx_buf, len);
 }
 
-static void rf_send_short(uint8_t cmd, uint8_t p0, uint8_t p1)
+void rf_send_tx(uint8_t cmd, const uint8_t *payload, uint8_t n)
 {
-    const uint8_t len = 6;
+    const uint8_t len = n + 4; // AA, len, cmd, payload, checksum
 
     rf_tx_buf[0] = MAGIC_BYTE;
-    rf_tx_buf[1] = len - 3;
+    rf_tx_buf[1] = n + 1;
     rf_tx_buf[2] = cmd;
-    rf_tx_buf[3] = p0;
-    rf_tx_buf[4] = p1;
+    for (uint8_t i = 0; i < n; i++) {
+        rf_tx_buf[3 + i] = payload[i];
+    }
 
     rf_tx_buf[len - 1] = checksum(rf_tx_buf, len - 1);
 
     bb_spi_send(rf_tx_buf, len);
+}
+
+static void rf_send_short(uint8_t cmd, uint8_t p0, uint8_t p1)
+{
+    uint8_t payload[2];
+
+    payload[0] = p0;
+    payload[1] = p1;
+    rf_send_tx(cmd, payload, 2);
 }
 
 void rf_send_usb_mode(void)

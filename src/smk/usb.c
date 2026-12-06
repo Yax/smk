@@ -383,6 +383,9 @@ uint8_t            interface1_protocol;
 // Host-controlled remote-wakeup enable, per SET/CLEAR_FEATURE.
 static __bit usb_remote_wakeup;
 __bit        usb_suspended;
+// Set by every SOF, cleared by usb_take_sof(): "the host drove the bus since
+// the last look" (the K530's wired/wireless decision, as stock uses SOF).
+static volatile __bit usb_sof_flag;
 #ifdef ISP_ENABLE
 static __bit usb_isp_requested;
 static __bit ep0_isp_pending;
@@ -507,6 +510,17 @@ void usb_console_send(const __xdata uint8_t *data, uint8_t len)
 }
 #endif
 
+bool usb_take_sof(void)
+{
+    bool seen;
+    __critical
+    {
+        seen         = usb_sof_flag;
+        usb_sof_flag = 0;
+    }
+    return seen;
+}
+
 uint8_t usb_device_state_get_protocol()
 {
     return interface0_protocol;
@@ -544,6 +558,7 @@ void usb_irq_dispatch(void)
             enum_quiet_ticks--;
         }
         usb_suspended = 0; // a SOF means the host is driving the bus again
+        usb_sof_flag  = 1;
     }
 
     if (if1 & _RESMIF) {
