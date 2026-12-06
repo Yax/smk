@@ -1,6 +1,6 @@
 # Redragon K530 RGB PRO
 
-Status: **wired mode works on the real board.** The `default` image has run on the board since 2026-12-04 (keys, layers, RGB matrix, Caps Lock LED). Wireless is not supported yet.
+Status: **wired mode works on the real board.** The `default` image runs on the board: keys, layers and RGB matrix since 2026-12-04, the Caps Lock LED since 2026-12-05. Wireless is not supported yet.
 
 ## Specs
 
@@ -16,8 +16,8 @@ The PCB follows the same reference design as the NuPhy Air60 v1: same key rows a
 
 ## SMK Supported Features
 
-- [x] Key scan with 5 ms debounce, base layer, Fn1 layer, Menu/Fn2 key
-- [x] RGB matrix (layout `default`; colours not yet checked on hardware)
+- [x] Key scan with 5 ms debounce, base layer, Fn1 layer, Menu/Fn2 key, F-row swap layer (Fn2 + F)
+- [x] RGB matrix (layout `default`; colour planes R/G/B checked on hardware), LEDs show the active layers
 - [x] Two ways back to the stock ISP bootloader (Esc or Enter held at power-on, HID report 5)
 - [ ] Wireless (BK3632), K1 mode switch, battery, sleep
 - [x] Caps Lock LED (layout `default`: the MCU sends the host LEDs to the BK3632, which drives CAP)
@@ -48,10 +48,33 @@ r3      LSft  Z    X    C   V   B    N   M   ,     .    /    --   --   RSft
 r4      LCtl  LGui LAlt --  --  Spc  --  --  RAlt  Fn1  --   --   Fn2  RCtl
 ```
 
+Layers of `layouts/default/layout.c` (`minimal` has the same), bottom to top. The highest active layer that is not transparent at a key gives its keycode.
+
+| # | Name | On when | Content |
+| --- | --- | --- | --- |
+| 0 | `_BL` | always | base layer above |
+| 1 | `_FROW` | toggled with **Fn2 + F** | number row (c1–c12) → F1…F12; every other key transparent |
+| 2 | `_FN1` | Fn1 held | see below |
+| 3 | `_FNUM` | `_FROW` and `_FN1` both on (tri-layer, `layout_layer_state_set()`) | number row → 1…0, -, =; every other key transparent |
+| 4 | `_FN2` | Fn2 held | see below; on top, so its LED keys work while `_FROW` is on |
+
 - **Fn1** (hold): Esc → `` ` ``; 1…0, -, = → F1…F12; W/A/S/D → arrows; P → PrtSc; `[` → Home; `]` → End; `;` → PgUp; `'` → PgDn; `.` → Ins; `/` → Del. Shift, Ctrl, Alt and Win pass through.
 - **Fn2** (Menu/Fn2): hold for the Fn2 layer. Release without pressing another key: one Menu (`KC_APP`) tap. Fn2 layer in `default`: 8/9 previous/next effect, 0 LEDs off/on, `-`/`=` brightness, `[`/`]` speed. These are `KC_NO` in `minimal`.
   - This differs from stock. Stock sends Menu on release unless an Fn2 *function* fired, so Fn2 + a key without an Fn2 function (for example Fn2 + Q) types nothing and still sends Menu on release. SMK sends Menu only if no other key was pressed during the hold.
-- On both layers a key without a mapping sends nothing. Only the modifiers pass through.
+- **F-row swap** (Fn2 + F, `TG(_FROW)`): the number row sends F1…F12, and Fn1 + number row sends the digits. Fn2 + F again turns it off. The toggle is in RAM only: after power-on it is off. Fn2 + F counts as "Fn2 used" (no Menu on release). A key held across the toggle releases the keycode of its press.
+- On the Fn1 and Fn2 layers a key without a mapping sends nothing. Only the modifiers pass through.
+
+### Layer LEDs (`default`)
+
+The LEDs show which layers are on. `layer_led_color` in `layouts/default/layout.c` holds one R, G, B entry per layer: `_FROW` orange {255, 80, 0}, `_FN1` cyan {0, 200, 255}, `_FNUM` green {0, 255, 0}, `_FN2` magenta {255, 0, 200}. `{0, 0, 0}` means the layer shows nothing (`_BL`). To change a colour, edit its entry; the table must keep one entry per layer (a `_Static_assert` checks it).
+
+When at least one layer with a colour is on in `layer_state` (the default layer state is not shown), each key is painted from the highest such layer whose keycode at the key is not transparent:
+
+- `KC_NO` → the LED is off (the key does nothing now);
+- any other keycode → the layer colour, scaled by the LED brightness but never below 64/256, so the indication shows at brightness 0;
+- no such layer (transparent everywhere) → the effect colour of the key, dimmed to a quarter (dark with the LEDs toggled off).
+
+The indication also shows with the LEDs toggled off (Fn2 + 0). With no coloured layer on, the LEDs behave as without layers. A layer change repaints at once and never marks the settings dirty (no flash write). Example: with `_FROW` on, the number row is orange and every other key shows the effect at a quarter; while Fn2 is held, its LED keys and F are magenta, its `KC_NO` keys are dark and the modifiers show the dimmed effect.
 
 ## Pins
 
@@ -68,7 +91,7 @@ Columns (driven low one at a time, input when not selected; also the LED PWM col
 | Pin | P5.0 | P5.1 | P5.2 | P3.5 | P3.4 | P3.3 | P3.2 | P3.1 | P3.0 | P2.5 | P2.4 | P2.3 | P2.2 | P2.1 |
 | PWM | 40 | 41 | 42 | 05 | 04 | 03 | 02 | 01 | 00 | 15 | 14 | 13 | 12 | 11 |
 
-LED row sinks (high = on). The LED under key (c, r) is LED row r, column c. R/G/B per plane is a strong guess from the stock firmware, not yet seen on the board. If it is wrong, correct it in one place: the plane-to-sink table (`PLANE0_SINK` … `PLANE2_SINK`) at the top of `layouts/default/indicators.c`.
+LED row sinks (high = on). The LED under key (c, r) is LED row r, column c. The R/G/B planes below are confirmed on the board. The plane-to-sink table is `PLANE0_SINK` … `PLANE2_SINK` at the top of `layouts/default/indicators.c`.
 
 | LED row | R | G | B |
 | --- | --- | --- | --- |
@@ -153,13 +176,13 @@ It runs each image with the modules that apply to it (`default`: boot, early ISP
 
 | Module | Covers |
 | --- | --- |
-| `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, Win passes through Fn1, report-5 ISP jump (and no jump on a wrong payload), stack headroom, P7.6 |
+| `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, F-row swap (Fn2 + F), Win passes through Fn1, report-5 ISP jump (and no jump on a wrong payload), stack headroom, P7.6 |
 | `test_k530_debounce.py` | key debounce: bouncing press and release give one report, a pulse under 5 ms gives none, press timing, two keys in one scan or 2 ms apart |
 | `test_k530_early_isp.py` | power-on escape: Esc and Enter enter ISP (alone or with other keys), every other key starts the app, release and late press, pins restored, clock state at the jump |
 | `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths; skips without `SMK_STOCK_BOOTLOADER`, fails if it is set and the image is missing |
-| `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED map, LED keys, settings sector; `ledwalk` never writes flash) |
+| `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED map, LED keys, layer colours, settings sector; `ledwalk` never writes flash) |
 | `test_k530_host_leds.py` | `default`: the host LEDs go to the BK3632 (cmd 0x06 once in USB mode, cmd 0x07 on each change), checked byte by byte and bit by bit on MOSI |
-| `test_k530_minimal.py` | `minimal`, the first image to flash: no RGB code linked, no flash erase or program on any Fn1/Fn2 key, the power-on escape and report 5, and the stock-bootloader tests on this image |
+| `test_k530_minimal.py` | `minimal`, the first image to flash: no RGB code linked, no flash erase or program on any Fn1/Fn2 key, Fn2 + F, the power-on escape and report 5, and the stock-bootloader tests on this image |
 | `test_k530_layers.py` | `layertest`: the core layer stack (fall-through, `KC_NO`, the layer of a held key, `MO` / `TG` / `TO` / `DF`, tri-layer and default layer hooks, a hook that blocks a layer key, layer numbers above 7) |
 
 Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_MINIMAL_FIRMWARE`, `SMK_K530_LAYERTEST_FIRMWARE`. A release image has no `.cdb`, no debug console and no static symbols in its `.map`: the banner test and the LED map test then skip with that reason, everything else runs.
