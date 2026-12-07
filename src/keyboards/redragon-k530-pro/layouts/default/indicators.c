@@ -85,6 +85,14 @@ static uint8_t       layers_shown;            // its layers with a colour; the p
 static volatile bool layers_drive;            // layers_shown != 0, set after each paint; the LED tick reads it
 static uint8_t       layer_rgb[MAX_LAYER][3]; // the layer colours at the brightness of this paint
 static uint8_t       regen_rgb[3];            // R, G, B of the key led_regen_one() paints
+static uint8_t       layer_scale;             // brightness of the layer colours in this paint
+
+#ifndef RFBRIDGE_ENABLE
+// Keys with their own colour on a shown layer (layout.c).
+extern const uint16_t key_led_keycode[];
+extern const uint8_t  key_led_color[][3];
+extern const uint8_t  key_led_count;
+#endif
 
 static void led_regen_one();
 static bool led_set_columns();
@@ -486,10 +494,10 @@ void indicators_render()
     }
 
     if (layers_shown) {
-        const uint8_t scale = user_settings.led_brightness > LAYER_LED_MIN_BRIGHTNESS ? user_settings.led_brightness : LAYER_LED_MIN_BRIGHTNESS;
+        layer_scale = user_settings.led_brightness > LAYER_LED_MIN_BRIGHTNESS ? user_settings.led_brightness : LAYER_LED_MIN_BRIGHTNESS;
         for (uint8_t i = 0; i < layer_led_layers; i++) {
             for (uint8_t p = 0; p < 3; p++) {
-                layer_rgb[i][p] = (uint8_t)(((uint16_t)layer_led_color[i][p] * scale) >> 8);
+                layer_rgb[i][p] = (uint8_t)(((uint16_t)layer_led_color[i][p] * layer_scale) >> 8);
             }
         }
     }
@@ -559,8 +567,9 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
 
 // The colour of key (regen_row, regen_col) with layers shown: the highest
 // shown layer whose keycode there is not transparent decides. KC_NO = off
-// (the key does nothing now), any other keycode = the layer colour. No layer
-// decides: the effect colour in regen_rgb, dimmed (>> 2).
+// (the key does nothing now), a keycode in key_led_keycode = its own colour,
+// any other keycode = the layer colour. No layer decides: the effect colour in
+// regen_rgb, dimmed (>> 2).
 static void led_layer_rgb()
 {
     uint8_t                i   = layer_led_layers;
@@ -569,6 +578,16 @@ static void led_layer_rgb()
 
     while (i--) {
         if ((layers_shown & bit) && *kc != KC_TRANSPARENT) {
+#ifndef RFBRIDGE_ENABLE
+            for (uint8_t k = 0; k < key_led_count; k++) {
+                if (*kc == key_led_keycode[k]) {
+                    for (uint8_t p = 0; p < 3; p++) {
+                        regen_rgb[p] = (uint8_t)(((uint16_t)key_led_color[k][p] * layer_scale) >> 8);
+                    }
+                    return;
+                }
+            }
+#endif
             const bool off = *kc == KC_NO;
             regen_rgb[0]   = off ? 0 : layer_rgb[i][0];
             regen_rgb[1]   = off ? 0 : layer_rgb[i][1];

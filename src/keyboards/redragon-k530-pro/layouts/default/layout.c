@@ -135,11 +135,11 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * ,-----------------------------------------------------------.
      * |Pai|   |   |   |   |   |   |   |FX-|FX+|Tog|Br-|Br+|       |
      * |-----------------------------------------------------------|
-     * |     |   |   |   |   |   |   |   |   |   |   |Sp-|Sp+|     |
+     * |     |   |   |   |   |   |   |   |   |Ply|Sp-|Sp+|     |
      * |-----------------------------------------------------------|
      * |      |   |   |Dmp|FRw|   |   |   |   |   |Hu-|Hu+|        |
      * |-----------------------------------------------------------|
-     * |        |   |   |   |   |Bat|   |   |   |   |   |          |
+     * |        |   |   |   |   |Bat|   |Mut|Vo-|Vo+|   |          |
      * |-----------------------------------------------------------|
      * |    |    |    |                        |    |    |    |    |
      * `-----------------------------------------------------------'
@@ -149,14 +149,15 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * Pai = wireless pairing for the K1 link (wireless only; KC_NO in `minimal`).
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
      * Sp = animation speed, Hu = colour of the Solid effect (16 hues + white,
-     * wrapping). Unmapped keys send nothing; the modifiers pass.
+     * wrapping). Ply = play/pause, Mut = mute, Vo-/Vo+ = volume (consumer
+     * usages, USB and wireless). Unmapped keys send nothing; the modifiers pass.
      * With K530_LED_KEYS 0 (layout `minimal`) the LED keys are KC_NO too.
      */
     [_FN2] = LAYOUT_61_ANSI(
         WL_KEY(RF_PAIR), KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(FX_PREV), LED_KEY(FX_NEXT), LED_KEY(LED_TOG), LED_KEY(BRI_DN), LED_KEY(BRI_UP), KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(SPD_DN),  LED_KEY(SPD_UP),  KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_MPLY, LED_KEY(SPD_DN),  LED_KEY(SPD_UP),  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   WL_KEY(ST_DUMP), TG(_FROW), KC_NO,  KC_NO,  KC_NO,   KC_NO,   KC_NO,   LED_KEY(HUE_DN),  LED_KEY(HUE_UP),  KC_NO,
-        _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(BAT_LVL), KC_NO, KC_NO, KC_NO, KC_NO,   KC_NO,                     _______,
+        _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(BAT_LVL), KC_NO, KC_MUTE, KC_VOLD, KC_VOLU, KC_NO,                   _______,
         _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
     ),
 };
@@ -180,6 +181,19 @@ _Static_assert(sizeof(layer_led_color) / sizeof(layer_led_color[0]) == sizeof(ke
 _Static_assert(sizeof(keymaps) / sizeof(keymaps[0]) <= MAX_LAYER, "at most MAX_LAYER layers");
 
 const uint8_t layer_led_layers = sizeof(keymaps) / sizeof(keymaps[0]);
+
+// Keys with their own colour on a shown layer (indicators.c): the keycode, then
+// R, G, B in place of the layer colour, scaled the same way.
+const uint16_t key_led_keycode[] = {KC_MUTE, KC_VOLD, KC_VOLU, KC_MPLY};
+const uint8_t  key_led_color[][3] = {
+    {255, 0, 0}, // Mute: red
+    {0, 255, 0}, // Vol-: green
+    {0, 255, 0}, // Vol+: green
+    {0, 0, 255}, // Play/pause: blue
+};
+_Static_assert(sizeof(key_led_keycode) / sizeof(key_led_keycode[0]) == sizeof(key_led_color) / sizeof(key_led_color[0]),
+               "key_led_color needs one entry per key_led_keycode");
+const uint8_t key_led_count = sizeof(key_led_keycode) / sizeof(key_led_keycode[0]);
 #endif
 
 // _FNUM follows _FROW + _FN1 (replaces the no-op default of user.lib).
