@@ -871,7 +871,9 @@ class TestRgb(unittest.TestCase):
         self.assertEqual([r for r in typed([KEY_Q], [FN1]) if keycodes(r)], [], "Fn1+Q sends nothing")
         self.assertIn(0x02, [r[0] for r in typed([LSHIFT], [FN1])], "Fn1+Shift passes")
 
-        self.assertEqual(typed([FN2]), [], "an Fn2 tap sends nothing (no Menu)")
+        new = typed([FN2])
+        self.assertIn(0x65, [r[2] for r in new], f"an Fn2 tap sends Menu: {new}")
+        self.assertEqual(new[-1], [0] * 8, f"Menu must be released: {new}")
         new = typed([KEY_Q], [FN2])
         self.assertEqual([r for r in new if keycodes(r)], [], f"Fn2+Q sends nothing: {new}")
 
