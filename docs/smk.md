@@ -56,15 +56,12 @@ Order for one key event (`process_key_event()` in `matrix.c`): keycode,
 The hooks see the layer keys and can block them (return false).
 
 State functions (main loop only, never from an interrupt): `layer_on`,
-`layer_off`, `layer_invert`, `layer_move`, `layer_clear`, `layer_state_set`,
-`layer_state_is`, `get_highest_layer`, `default_layer_set`,
-`update_tri_layer_state`.
+`layer_off`, `layer_invert`, `layer_move`, `layer_state_set`,
+`default_layer_set`, `update_tri_layer_state`.
 
-Hooks. Each change of `layer_state` calls `kb_layer_state_set(state)` (board),
-then `layout_layer_state_set(state)` (layout) with its result, and stores
-what the layout hook returns. `default_layer_set()` does the same with
-`kb_default_layer_state_set` and `layout_default_layer_state_set`. The
-defaults (`src/kb/`, `src/user/`) return `state`. A hook must not call the
+Hooks. Each change of `layer_state` calls `layout_layer_state_set(state)` and
+stores what it returns. `default_layer_set()` does the same with
+`layout_default_layer_state_set`. The defaults (`src/user/`) return `state`. A hook must not call the
 state functions. Tri-layer in a layout:
 
 ```c

@@ -32,13 +32,10 @@ extern uint8_t default_layer_state; // mask of the default layers; 1 after start
 
 void    layer_init(void);
 void    layer_state_set(uint8_t state);
-void    layer_clear(void);
 void    layer_move(uint8_t layer);
 void    layer_on(uint8_t layer);
 void    layer_off(uint8_t layer);
 void    layer_invert(uint8_t layer);
-bool    layer_state_is(uint8_t layer);
-uint8_t get_highest_layer(uint8_t state);
 void    default_layer_set(uint8_t state);
 uint8_t update_tri_layer_state(uint8_t state, uint8_t layer1, uint8_t layer2, uint8_t layer3);
 

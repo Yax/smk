@@ -143,7 +143,7 @@ static bool process_layer_key(uint16_t qcode, bool pressed)
 // One key event: keycode (layer lookup at press, the stored layer at
 // release), board hook, layout hook, layer key, send. A held key keeps the
 // keycode of its press until its release; a layer change releases nothing.
-void process_key_event(uint8_t row, uint8_t col, bool pressed)
+static void process_key_event(uint8_t row, uint8_t col, bool pressed)
 {
     const uint16_t qcode = layer_get_keycode(row, col, pressed);
 

@@ -21,7 +21,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "layer.h"
 #include "layout.h"
-#include "kb.h"
 #include "user_layout.h"
 #include "keycodes.h"
 
@@ -46,34 +45,12 @@ void layer_init(void)
 
 void default_layer_set(uint8_t state)
 {
-    state               = kb_default_layer_state_set(state);
-    state               = layout_default_layer_state_set(state);
-    default_layer_state = state;
+    default_layer_state = layout_default_layer_state_set(state);
 }
 
 void layer_state_set(uint8_t state)
 {
-    state       = kb_layer_state_set(state);
-    state       = layout_layer_state_set(state);
-    layer_state = state;
-}
-
-void layer_clear(void)
-{
-    layer_state_set(0);
-}
-
-static bool layer_state_cmp(uint8_t cmp_layer_state, uint8_t layer)
-{
-    if (!cmp_layer_state) {
-        return layer == 0;
-    }
-    return (cmp_layer_state & ((uint8_t)1 << layer)) != 0;
-}
-
-bool layer_state_is(uint8_t layer)
-{
-    return layer_state_cmp(layer_state, layer);
+    layer_state = layout_layer_state_set(state);
 }
 
 void layer_move(uint8_t layer)
@@ -94,15 +71,6 @@ void layer_off(uint8_t layer)
 void layer_invert(uint8_t layer)
 {
     layer_state_set(layer_state ^ ((uint8_t)1 << layer));
-}
-
-uint8_t get_highest_layer(uint8_t state)
-{
-    uint8_t layer = 0;
-    while (state >>= 1) {
-        layer++;
-    }
-    return layer;
 }
 
 uint8_t update_tri_layer_state(uint8_t state, uint8_t layer1, uint8_t layer2, uint8_t layer3)
