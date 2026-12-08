@@ -71,6 +71,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |-----------------------------------------------------------|
      * |Ctrl|Gui |Alt |         Space          |Alt |Fn1 |Fn2 |Ctrl|
      * `-----------------------------------------------------------'
+     * Fn2 = Menu when tapped alone (`default` only; fn2_tap_event() below).
      */
     [_BL] = LAYOUT_61_ANSI(
         KC_ESC,  KC_1,    KC_2,    KC_3,    KC_4,    KC_5,    KC_6,    KC_7,    KC_8,    KC_9,    KC_0,    KC_MINS, KC_EQL,  KC_BSPC,
@@ -218,6 +219,44 @@ extern void indicators_hue_down();
 extern void indicators_battery_show();
 #endif
 
+#ifdef K530_WIRELESS
+// Fn2 tap = Menu (`default` only: the time base is k530_scan_count). Fn2 is
+// MO(_FN2) and the core switches the layer as before. A release sends Menu
+// (press and release reports) if no key was pressed since the Fn2 press and
+// the hold was shorter than FN2_TAP_MS. Pressed under Fn1 the position is
+// KC_NO: no tap.
+#    define FN2_TAP_MS    200
+#    define FN2_TAP_SCANS (FN2_TAP_MS * 1000UL / MATRIX_SCAN_PERIOD_US)
+_Static_assert(FN2_TAP_SCANS <= 240, "FN2_TAP_SCANS must stay well inside the 8-bit scan count");
+
+static bool    fn2_tap;  // Fn2 is down and its release still sends Menu
+static uint8_t fn2_mark; // k530_scan_count at the Fn2 press
+
+// Main loop (kb_update()): the tap term ends. The scan count is a byte, so
+// this must run before it wraps: the main loop passes many times in the
+// scans left after FN2_TAP_SCANS.
+void k530_fn2_task(void)
+{
+    if (fn2_tap && (uint8_t)(k530_scan_count - fn2_mark) >= FN2_TAP_SCANS) {
+        fn2_tap = false;
+    }
+}
+
+static void fn2_tap_event(uint16_t keycode, bool key_pressed)
+{
+    if (key_pressed) {
+        fn2_tap  = (keycode == FN2); // any other press: Fn2 is used as a layer key
+        fn2_mark = k530_scan_count;
+    } else if (keycode == FN2 && fn2_tap) {
+        fn2_tap = false;
+        add_key(KC_APP);
+        send_keyboard_report();
+        del_key(KC_APP);
+        send_keyboard_report();
+    }
+}
+#endif
+
 // The press-only keys (pairing, LED keys) act on press and send no keycode.
 // Their release goes on to the core, which sends nothing for a custom keycode.
 bool layout_process_record(uint16_t keycode, bool key_pressed)
@@ -226,6 +265,7 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
     if (k530_dump_key(key_pressed)) {
         return false; // the key press that stops a dump does nothing else
     }
+    fn2_tap_event(keycode, key_pressed);
 #endif
 
     if (!key_pressed) {

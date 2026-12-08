@@ -200,15 +200,35 @@ class TestK530Fn1(K530Case):
 
 
 class TestK530Fn2(K530Case):
-    """Fn2 is a plain MO(_FN2): no Menu tap, no keycode of its own."""
+    """Fn2 is MO(_FN2). In `default` a tap alone, shorter than the tap term,
+    also sends Menu on release; the other images have no tap."""
 
-    def test_fn2_tap_sends_nothing(self):
+    MENU = 0x65
+    TAP_SCANS = 230   # FN2_TAP_SCANS (layout.c): 200 ms of 0.87 ms scans
+
+    def has_tap(self):
+        return "k530_fn2_task" in self.kb.sym
+
+    def test_fn2_tap(self):
         before = len(self.kb.ep1_reports())
         self.scan(press=[FN2])
         self.assertEqual(self.kb.get_xram(self.kb._a("layer_state"))[0], 0b10000, "Fn2 held: _FN2 on")
+        self.assertEqual(self.kb.ep1_reports()[before:], [], "the Fn2 press sends nothing")
         self.scan(release=[FN2])
-        self.assertEqual(self.kb.ep1_reports()[before:], [], "an Fn2 tap sends no report (no Menu)")
+        new = self.kb.ep1_reports()[before:]
+        if self.has_tap():
+            self.assertEqual([keycodes(r) for r in new], [[self.MENU], []], "Fn2 tap: Menu down, then up")
+        else:
+            self.assertEqual(new, [], "an Fn2 tap sends no report (no Menu)")
         self.assertEqual(self.kb.get_xram(self.kb._a("layer_state"))[0], 0, "Fn2 released: _FN2 off")
+
+    def test_fn2_long_hold_sends_nothing(self):
+        before = len(self.kb.ep1_reports())
+        self.scan(press=[FN2])
+        self.kb.drive(self.TAP_SCANS + 10)
+        self.scan(release=[FN2])
+        self.assertEqual(self.kb.ep1_reports()[before:], [], "Fn2 held past the tap term: no Menu")
+        self.assertEqual(self.kb.get_xram(self.kb._a("layer_state"))[0], 0)
 
     def test_fn2_used_as_layer_sends_nothing(self):
         before = len(self.kb.ep1_reports())
@@ -216,7 +236,7 @@ class TestK530Fn2(K530Case):
         self.scan(press=[KEY_Q])
         self.scan(release=[KEY_Q])
         self.scan(release=[FN2])
-        self.assertEqual(self.kb.ep1_reports()[before:], [], "Fn2 + Q (KC_NO) sends nothing")
+        self.assertEqual(self.kb.ep1_reports()[before:], [], "Fn2 + Q (KC_NO) sends nothing, no Menu")
 
 
 class TestK530Fn1Fn2(K530Case):
@@ -280,9 +300,11 @@ class TestK530Fn1Fn2(K530Case):
         # The KC_NO release left no stale state: Fn2 works again as a layer key.
         self.scan(press=[FN2])
         self.assertEqual(self.state(), 0b10000)   # _FN2
+        self.assertEqual(self.since(m), [], "no report up to here")
         self.scan(release=[FN2])
         self.assertEqual(self.state(), 0)
-        self.assertEqual(self.since(m), [], "no report at all")
+        self.assertIn([k for r in self.since(m) for k in keycodes(r)], ([], [0x65]),
+                      "nothing but the Menu of the Fn2 tap (`default`)")
 
     def test_held_keys_survive_fn1_release(self):
         self.scan(press=[KEY_A])

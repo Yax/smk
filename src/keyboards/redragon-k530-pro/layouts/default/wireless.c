@@ -472,6 +472,7 @@ void kb_update()
     }
 
     k530_dump_task(); // types a state dump, one step per call at most
+    k530_fn2_task();  // Fn2 tap = Menu: the tap term
 
     // Host lock LEDs (CAP is lit by the BK3632), USB only: in wireless the
     // host's LED state reaches the BK3632 over the radio.

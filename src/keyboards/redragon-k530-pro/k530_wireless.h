@@ -22,3 +22,6 @@ void k530_wireless_pair(void);
 void k530_wireless_sleep_prepare(void);
 // After an RF wake: drop a stale SOF flag, poll K1 at the next slot.
 void k530_wireless_wake(void);
+// Fn2 tap = Menu (layouts/default/layout.c): ends the tap term. Every main
+// loop pass (kb_update()).
+void k530_fn2_task(void);

@@ -380,7 +380,7 @@ class TestKeyFrames(Base):
 
     def test_tap_in_one_pass_both_frames(self):
         """A key press and its release in one main loop pass (two keyboard
-        reports, as the old Fn2 Menu tap sent); both go out, one slot apart."""
+        reports, as the Fn2 Menu tap sends); both go out, one slot apart."""
         # keyboard_report.keys[0] (report.h; add_key() is inline, so a
         # release image has no symbol for it)
         slot0 = KB._a("keyboard_report") + 2
@@ -392,9 +392,25 @@ class TestKeyFrames(Base):
         self.assertEqual(sent(f)[:2], [keys(slots=[KC_APP]), EMPTY])
         self.assertEqual((f[1][0] - f[0][0]) & 0xFF, SLOT_SCANS)
 
-    def test_fn2_tap_sends_nothing(self):
-        """Fn2 is a plain layer key: a tap sends no frame (no Menu)."""
+    def test_fn2_tap_sends_menu(self):
+        """Fn2 tapped alone: Menu and its release, one slot apart."""
+        self.assertEqual(sent(self.press(FN2, scans=20)), [], "the Fn2 press sends nothing")
+        f = self.release(FN2, scans=3 * SLOT_SCANS)
+        self.assertEqual(sent(f)[:2], [keys(slots=[KC_APP]), EMPTY])
+        self.assertEqual((f[1][0] - f[0][0]) & 0xFF, SLOT_SCANS)
+
+    def test_fn2_long_hold_sends_nothing(self):
+        """Fn2 held past the tap term (200 ms = 230 scans): no Menu, also
+        after the 8-bit scan count has wrapped."""
+        for scans in (240, 300):
+            self.press(FN2, scans=scans)
+            f = self.release(FN2, scans=3 * SLOT_SCANS)
+            self.assertEqual(sent(f), [], "hold of %d scans" % scans)
+
+    def test_fn2_with_a_key_sends_no_menu(self):
         self.press(FN2, scans=20)
+        self.press(Q, scans=20)        # KC_NO on _FN2
+        self.release(Q, scans=20)
         f = self.release(FN2, scans=3 * SLOT_SCANS)
         self.assertEqual(sent(f), [])
 
