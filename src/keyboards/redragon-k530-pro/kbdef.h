@@ -21,7 +21,7 @@
 // keymap sees it (QMK sym_defer_g); hardware showed 1 ms bounces on Z and
 // Right Ctrl. The debounce counts scans, so it needs the shortest scan period:
 // one 400 us LED subframe (sh68f90/systick.c, LED_SUBFRAMES_PER_SCAN = 1)
-// plus the key scan, 469 us in `minimal` and 478 us in `ledwalk`/`default`
+// plus the key scan, 478 us in `ledwalk`/`default`
 // (matrix_scan_full at 24 MHz, counted with redragon re/scripts/cycles.py).
 // 6 scans of at least 870 us = at least 5.2 ms.
 #define MATRIX_DEBOUNCE_MS    5
@@ -210,3 +210,22 @@ enum custom_keycodes {
 
     KB_SAFE_RANGE,
 };
+
+// clang-format off
+
+// 61-key ANSI. Kcc_r = column cc, smk row r. Positions without a switch are KC_NO.
+#define LAYOUT_61_ANSI( \
+                   K00_0, K01_0, K02_0, K03_0, K04_0, K05_0, K06_0, K07_0, K08_0, K09_0, K10_0, K11_0, K12_0, K13_0, \
+                   K00_1, K01_1, K02_1, K03_1, K04_1, K05_1, K06_1, K07_1, K08_1, K09_1, K10_1, K11_1, K12_1, K13_1, \
+                   K00_2, K01_2, K02_2, K03_2, K04_2, K05_2, K06_2, K07_2, K08_2, K09_2, K10_2, K11_2,        K13_2, \
+                   K00_3, K01_3, K02_3, K03_3, K04_3, K05_3, K06_3, K07_3, K08_3, K09_3, K10_3,               K13_3, \
+                   K00_4, K01_4, K02_4,                      K05_4,               K08_4, K09_4,        K12_4, K13_4  \
+                 ) { \
+    { K00_0, K01_0, K02_0, K03_0, K04_0, K05_0, K06_0, K07_0, K08_0, K09_0, K10_0, K11_0, K12_0, K13_0 }, \
+    { K00_1, K01_1, K02_1, K03_1, K04_1, K05_1, K06_1, K07_1, K08_1, K09_1, K10_1, K11_1, K12_1, K13_1 }, \
+    { K00_2, K01_2, K02_2, K03_2, K04_2, K05_2, K06_2, K07_2, K08_2, K09_2, K10_2, K11_2, KC_NO, K13_2 }, \
+    { K00_3, K01_3, K02_3, K03_3, K04_3, K05_3, K06_3, K07_3, K08_3, K09_3, K10_3, KC_NO, KC_NO, K13_3 }, \
+    { K00_4, K01_4, K02_4, KC_NO, KC_NO, K05_4, KC_NO, KC_NO, K08_4, K09_4, KC_NO, KC_NO, K12_4, K13_4 }  \
+}
+
+// clang-format on

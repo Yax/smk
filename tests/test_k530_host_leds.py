@@ -7,8 +7,7 @@ simulator boots with cable and SOF, so the first pass enters USB).
 
 The frames are read at the byte writer (bk3632_tx_byte, its uint8_t argument
 in DPL) and, for one frame, bit by bit on the MOSI pin at each SCK rising edge.
-Frames that were proven on the board (redragon re/NOTES.md, "Hardware results
-with the rfbridge image"): AA 03 06 01 00 A1 and AA 03 07 02 00 9F (CAP on).
+Frames checked on the board: AA 03 06 01 00 A1 and AA 03 07 02 00 9F (CAP on).
 
 Run from the repo root (inside `nix develop`, after building firmware):
 

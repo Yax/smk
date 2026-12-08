@@ -2,49 +2,12 @@
 #include "layout.h"
 #include "user_layout.h"
 #include "report.h"
+#include "k530_wireless.h"
+#include "dump.h"
 #include <stdint.h>
 #include <stdbool.h>
 
-// K530_LED_KEYS: the Fn2 LED keys and their handlers (1, the default). The
-// `minimal` layout includes this file with it set to 0: the same keymap and
-// layer logic, with KC_NO at the LED key positions and no call into the RGB
-// matrix (indicators.c), so nothing can mark the settings dirty or write flash.
-#ifndef K530_LED_KEYS
-#    define K530_LED_KEYS 1
-#endif
-
-#if K530_LED_KEYS
-#    define LED_KEY(kc) kc
-#else
-#    define LED_KEY(kc) KC_NO
-#endif
-
-// K530_WIRELESS (layout `default` only, meson.build): the wireless transport
-// (wireless.c) and its pairing key. Without it the key is KC_NO.
-#ifdef K530_WIRELESS
-#    include "k530_wireless.h"
-#    include "dump.h"
-#    define WL_KEY(kc) kc
-#else
-#    define WL_KEY(kc) KC_NO
-#endif
-
 // clang-format off
-
-// 61-key ANSI. Kcc_r = column cc, smk row r. Positions without a switch are KC_NO.
-#define LAYOUT_61_ANSI( \
-                   K00_0, K01_0, K02_0, K03_0, K04_0, K05_0, K06_0, K07_0, K08_0, K09_0, K10_0, K11_0, K12_0, K13_0, \
-                   K00_1, K01_1, K02_1, K03_1, K04_1, K05_1, K06_1, K07_1, K08_1, K09_1, K10_1, K11_1, K12_1, K13_1, \
-                   K00_2, K01_2, K02_2, K03_2, K04_2, K05_2, K06_2, K07_2, K08_2, K09_2, K10_2, K11_2,        K13_2, \
-                   K00_3, K01_3, K02_3, K03_3, K04_3, K05_3, K06_3, K07_3, K08_3, K09_3, K10_3,               K13_3, \
-                   K00_4, K01_4, K02_4,                      K05_4,               K08_4, K09_4,        K12_4, K13_4  \
-                 ) { \
-    { K00_0, K01_0, K02_0, K03_0, K04_0, K05_0, K06_0, K07_0, K08_0, K09_0, K10_0, K11_0, K12_0, K13_0 }, \
-    { K00_1, K01_1, K02_1, K03_1, K04_1, K05_1, K06_1, K07_1, K08_1, K09_1, K10_1, K11_1, K12_1, K13_1 }, \
-    { K00_2, K01_2, K02_2, K03_2, K04_2, K05_2, K06_2, K07_2, K08_2, K09_2, K10_2, K11_2, KC_NO, K13_2 }, \
-    { K00_3, K01_3, K02_3, K03_3, K04_3, K05_3, K06_3, K07_3, K08_3, K09_3, K10_3, KC_NO, KC_NO, K13_3 }, \
-    { K00_4, K01_4, K02_4, KC_NO, KC_NO, K05_4, KC_NO, KC_NO, K08_4, K09_4, KC_NO, KC_NO, K12_4, K13_4 }  \
-}
 
 // Layers, bottom to top. _FN2 is on top so that its LED keys on the number
 // row stay reachable while _FROW is on. _FNUM is on while _FROW and _FN1 both
@@ -71,7 +34,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |-----------------------------------------------------------|
      * |Ctrl|Gui |Alt |         Space          |Alt |Fn1 |Fn2 |Ctrl|
      * `-----------------------------------------------------------'
-     * Fn2 = Menu when tapped alone (`default` only; fn2_tap_event() below).
+     * Fn2 = Menu when tapped alone (fn2_tap_event() below).
      */
     [_BL] = LAYOUT_61_ANSI(
         KC_ESC,  KC_1,    KC_2,    KC_3,    KC_4,    KC_5,    KC_6,    KC_7,    KC_8,    KC_9,    KC_0,    KC_MINS, KC_EQL,  KC_BSPC,
@@ -144,28 +107,26 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |-----------------------------------------------------------|
      * |    |    |    |                        |    |    |    |    |
      * `-----------------------------------------------------------'
-     * FRw = toggle _FROW (F-row swap; in `minimal` too).
-     * Dmp = type the keyboard's state as text (dump.c; `default` only).
+     * FRw = toggle _FROW (F-row swap).
+     * Dmp = type the keyboard's state as text (dump.c).
      * Bat = battery level on the number row for about 3 s (indicators.c).
-     * Pai = wireless pairing for the K1 link (wireless only; KC_NO in `minimal`).
+     * Pai = wireless pairing for the K1 link (wireless only).
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
      * Sp = animation speed, Hu = colour of the Solid effect (16 hues + white,
      * wrapping). Ply = play/pause, Mut = mute, Vo-/Vo+ = volume (consumer
      * usages, USB and wireless). Unmapped keys send nothing; the modifiers pass.
-     * With K530_LED_KEYS 0 (layout `minimal`) the LED keys are KC_NO too.
      */
     [_FN2] = LAYOUT_61_ANSI(
-        WL_KEY(RF_PAIR), KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(FX_PREV), LED_KEY(FX_NEXT), LED_KEY(LED_TOG), LED_KEY(BRI_DN), LED_KEY(BRI_UP), KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_MPLY, LED_KEY(SPD_DN),  LED_KEY(SPD_UP),  KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   WL_KEY(ST_DUMP), TG(_FROW), KC_NO,  KC_NO,  KC_NO,   KC_NO,   KC_NO,   LED_KEY(HUE_DN),  LED_KEY(HUE_UP),  KC_NO,
-        _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_KEY(BAT_LVL), KC_NO, KC_MUTE, KC_VOLD, KC_VOLU, KC_NO,                   _______,
+        RF_PAIR, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   FX_PREV, FX_NEXT, LED_TOG, BRI_DN,  BRI_UP,  KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_MPLY, SPD_DN,  SPD_UP,  KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   ST_DUMP, TG(_FROW), KC_NO, KC_NO,   KC_NO,   KC_NO,   KC_NO,   HUE_DN,  HUE_UP,           KC_NO,
+        _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   BAT_LVL, KC_NO,   KC_MUTE, KC_VOLD, KC_VOLU, KC_NO,                     _______,
         _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
     ),
 };
 
 // clang-format on
 
-#if K530_LED_KEYS
 // Layer indication (indicators.c): R, G, B of each layer of keymaps[], shown
 // while the layer is on in layer_state. {0, 0, 0} = the layer shows nothing.
 // The colour is scaled by the LED brightness, but never below
@@ -195,7 +156,6 @@ const uint8_t  key_led_color[][3] = {
 _Static_assert(sizeof(key_led_keycode) / sizeof(key_led_keycode[0]) == sizeof(key_led_color) / sizeof(key_led_color[0]),
                "key_led_color needs one entry per key_led_keycode");
 const uint8_t key_led_count = sizeof(key_led_keycode) / sizeof(key_led_keycode[0]);
-#endif
 
 // _FNUM follows _FROW + _FN1 (replaces the no-op default of user.lib).
 uint8_t layout_layer_state_set(uint8_t state)
@@ -203,7 +163,6 @@ uint8_t layout_layer_state_set(uint8_t state)
     return update_tri_layer_state(state, _FROW, _FN1, _FNUM);
 }
 
-#if K530_LED_KEYS
 // RGB matrix (indicators.c). Each one but indicators_battery_show() marks the
 // settings dirty: an LED key press is the only thing that writes the settings
 // sector.
@@ -217,16 +176,14 @@ extern void indicators_speed_down();
 extern void indicators_hue_up();
 extern void indicators_hue_down();
 extern void indicators_battery_show();
-#endif
 
-#ifdef K530_WIRELESS
-// Fn2 tap = Menu (`default` only: the time base is k530_scan_count). Fn2 is
+// Fn2 tap = Menu (the time base is k530_scan_count). Fn2 is
 // MO(_FN2) and the core switches the layer as before. A release sends Menu
 // (press and release reports) if no key was pressed since the Fn2 press and
 // the hold was shorter than FN2_TAP_MS. Pressed under Fn1 the position is
 // KC_NO: no tap.
-#    define FN2_TAP_MS    200
-#    define FN2_TAP_SCANS (FN2_TAP_MS * 1000UL / MATRIX_SCAN_PERIOD_US)
+#define FN2_TAP_MS    200
+#define FN2_TAP_SCANS (FN2_TAP_MS * 1000UL / MATRIX_SCAN_PERIOD_US)
 _Static_assert(FN2_TAP_SCANS <= 240, "FN2_TAP_SCANS must stay well inside the 8-bit scan count");
 
 static bool    fn2_tap;  // Fn2 is down and its release still sends Menu
@@ -255,34 +212,27 @@ static void fn2_tap_event(uint16_t keycode, bool key_pressed)
         send_keyboard_report();
     }
 }
-#endif
 
 // The press-only keys (pairing, LED keys) act on press and send no keycode.
 // Their release goes on to the core, which sends nothing for a custom keycode.
 bool layout_process_record(uint16_t keycode, bool key_pressed)
 {
-#ifdef K530_WIRELESS
     if (k530_dump_key(key_pressed)) {
         return false; // the key press that stops a dump does nothing else
     }
     fn2_tap_event(keycode, key_pressed);
-#endif
 
     if (!key_pressed) {
         return true;
     }
 
     switch (keycode) {
-#ifdef K530_WIRELESS
         case RF_PAIR:
             k530_wireless_pair();
             return false;
         case ST_DUMP:
             k530_dump_start();
             return false;
-#endif
-
-#if K530_LED_KEYS
         case FX_NEXT:
             indicators_next_effect();
             return false;
@@ -313,7 +263,6 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
         case BAT_LVL:
             indicators_battery_show();
             return false;
-#endif
 
         default:
             return true;
