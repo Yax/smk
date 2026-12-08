@@ -37,7 +37,6 @@
 #define ST_WAIT 1 // waiting for every key to be up
 #define ST_TYPE 2
 
-extern uint8_t wl_transport, wl_link, wl_k1_link; // wireless.c
 extern uint8_t bat_last_k;                        // indicators.c
 bool           indicators_low_battery(void);
 bool           indicators_settings_saved(void);

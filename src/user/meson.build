@@ -15,6 +15,7 @@ src_user += files(
     'layout_process_record.c',
     'layout_layer_state_set.c',
     'layout_default_layer_state_set.c',
+    'layout_task.c',
     'indicators_start.c',
     'indicators_pre_update.c',
     'indicators_update_step.c',

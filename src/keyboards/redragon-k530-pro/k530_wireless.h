@@ -1,7 +1,7 @@
 #pragma once
 
-// Wireless transport of the `default` image (layouts/default/wireless.c,
-// built with K530_WIRELESS): USB while the cable is in and a host sends SOFs,
+// Wireless transport of the `default` image (wireless.c, built with
+// K530_WIRELESS): USB while the cable is in and a host sends SOFs,
 // else one-way frames to the BK3632 on the K1 link.
 
 #include "report.h"
@@ -22,6 +22,9 @@ void k530_wireless_pair(void);
 void k530_wireless_sleep_prepare(void);
 // After an RF wake: drop a stale SOF flag, poll K1 at the next slot.
 void k530_wireless_wake(void);
-// Fn2 tap = Menu (layouts/default/layout.c): ends the tap term. Every main
-// loop pass (kb_update()).
-void k530_fn2_task(void);
+// Main loop (kb_update()): the frame slots, the transport poll, the host LEDs.
+void k530_wireless_task(void);
+
+// TRANSPORT_* (1 USB, 2 wireless), the link sent with cmd 0x01 and the
+// accepted K1 link (RF_MODE_*, 0xFF none). Read by the state dump.
+extern uint8_t wl_transport, wl_link, wl_k1_link;

@@ -33,7 +33,7 @@ void user_matrix_scan_pre(void)
 }
 
 #ifdef K530_WIRELESS
-// Scan count, the wireless time base (layouts/default/wireless.c): one key
+// Scan count, the wireless time base (wireless.c): one key
 // scan per MATRIX_SCAN_PERIOD_US (~0.87 ms). Written here only (timer 2
 // interrupt); a byte, so the main loop reads it atomically.
 volatile uint8_t k530_scan_count;

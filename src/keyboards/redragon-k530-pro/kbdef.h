@@ -189,7 +189,7 @@
 #define CHARGE_STATUS_P5_5 _P5_5
 
 // BK3632 bit-banged SPI. The default image sends transmit-only frames (host
-// LEDs and the wireless transport, layouts/default/wireless.c) through
+// LEDs and the wireless transport, wireless.c) through
 // peripherals/bk3632/bk3632_tx.c; MISO and ACK are never read.
 
 #define RF_BB_SPI_CS   P7_4

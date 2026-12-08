@@ -2,12 +2,13 @@
 #include "kb.h"
 #include "report.h"
 #include "usb.h"
+#include "user_layout.h"
 #ifdef K530_WIRELESS
 #    include "k530_wireless.h"
 #endif
 
 // Reports go to USB; in the `default` image they go to the BK3632 instead
-// while the wireless transport is on (layouts/default/wireless.c).
+// while the wireless transport is on (wireless.c).
 
 void kb_send_report(__xdata report_keyboard_t *report)
 {
@@ -45,4 +46,12 @@ void kb_send_extra(__xdata report_extra_t *report)
 void kb_update_switches()
 {
     K530_BOOST_UPDATE();
+}
+
+void kb_update()
+{
+#ifdef K530_WIRELESS
+    k530_wireless_task();
+#endif
+    layout_task();
 }

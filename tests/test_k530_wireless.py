@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro, default image: wired / wireless transport
-(layouts/default/wireless.c). The BK3632 never answers, so every check reads
+(wireless.c). The BK3632 never answers, so every check reads
 the frames the firmware sends (bk3632_tx_byte arguments, as
 test_k530_host_leds does):
 

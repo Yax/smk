@@ -189,10 +189,10 @@ _Static_assert(FN2_TAP_SCANS <= 240, "FN2_TAP_SCANS must stay well inside the 8-
 static bool    fn2_tap;  // Fn2 is down and its release still sends Menu
 static uint8_t fn2_mark; // k530_scan_count at the Fn2 press
 
-// Main loop (kb_update()): the tap term ends. The scan count is a byte, so
-// this must run before it wraps: the main loop passes many times in the
-// scans left after FN2_TAP_SCANS.
-void k530_fn2_task(void)
+// Main loop: the tap term ends. The scan count is a byte, so this must run
+// before it wraps: the main loop passes many times in the scans left after
+// FN2_TAP_SCANS.
+static void fn2_task(void)
 {
     if (fn2_tap && (uint8_t)(k530_scan_count - fn2_mark) >= FN2_TAP_SCANS) {
         fn2_tap = false;
@@ -211,6 +211,13 @@ static void fn2_tap_event(uint16_t keycode, bool key_pressed)
         del_key(KC_APP);
         send_keyboard_report();
     }
+}
+
+// Main loop (kb_update()).
+void layout_task(void)
+{
+    k530_dump_task(); // types a state dump, one step per call at most
+    fn2_task();       // Fn2 tap = Menu: the tap term
 }
 
 // The press-only keys (pairing, LED keys) act on press and send no keycode.

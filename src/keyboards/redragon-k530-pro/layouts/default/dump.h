@@ -11,5 +11,5 @@ void k530_dump_start(void);
 // dump and must go no further.
 bool k530_dump_key(bool pressed);
 
-// Main loop (kb_update()).
+// Main loop (layout_task()).
 void k530_dump_task(void);

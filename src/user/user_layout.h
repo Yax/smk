@@ -16,3 +16,8 @@ bool layout_process_record(uint16_t keycode, bool key_pressed);
 */
 uint8_t layout_layer_state_set(uint8_t state);
 uint8_t layout_default_layer_state_set(uint8_t state);
+
+/*
+  called on each main loop pass, from the board's kb_update() (if it calls it)
+*/
+void layout_task(void);

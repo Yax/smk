@@ -1,7 +1,6 @@
 #include "kbdef.h"
 #include "kb.h"
 #include "k530_wireless.h"
-#include "dump.h"
 #include "keyboard.h"
 #include "report.h"
 #include "usb.h"
@@ -78,8 +77,7 @@
 #define HOST_LEDS_MASK 0x07 // bit 0 Num, bit 1 Caps, bit 2 Scroll
 #define HOST_LEDS_NONE 0xA5 // never a masked LED byte: forces the next send
 
-// Not static: the simulator tests read and set them (a release .map lists no
-// static symbols).
+// Not static: the state dump and the simulator tests read them.
 uint8_t wl_transport = TRANSPORT_NONE;
 uint8_t wl_link      = LINK_NONE; // link sent with cmd 0x01 (LINK_NONE: none since USB/boot)
 uint8_t wl_k1_link   = LINK_NONE; // accepted K1 link
@@ -449,7 +447,7 @@ static void wireless_slot(void)
     }
 }
 
-void kb_update()
+void k530_wireless_task(void)
 {
     bool sent = false;
 
@@ -471,9 +469,6 @@ void kb_update()
             wireless_slot();
         }
     }
-
-    k530_dump_task(); // types a state dump, one step per call at most
-    k530_fn2_task();  // Fn2 tap = Menu: the tap term
 
     // Host lock LEDs (CAP is lit by the BK3632), USB only: in wireless the
     // host's LED state reaches the BK3632 over the radio.
