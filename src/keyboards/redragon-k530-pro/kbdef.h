@@ -176,11 +176,8 @@
 #define CHARGE_STATUS_P5_5 _P5_5
 
 // BK3632 bit-banged SPI. The default image sends transmit-only frames (host
-// LEDs and the wireless transport, layouts/default/wireless.c) in push-pull drive with the timing proven
-// on the board (peripherals/bk3632/bb_spi.c bb_spi_send); MISO and ACK are
-// never read.
-#define RF_BB_SPI_PUSHPULL    1
-#define RF_BB_SPI_CS_SETUP_US 53 // CS low -> first bit (SDK value, verified)
+// LEDs and the wireless transport, layouts/default/wireless.c) through
+// peripherals/bk3632/bk3632_tx.c; MISO and ACK are never read.
 
 #define RF_BB_SPI_CS   P7_4
 #define RF_BB_SPI_SCK  P4_7

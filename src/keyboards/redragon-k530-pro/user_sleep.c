@@ -23,10 +23,7 @@ void user_sleep_wake(void) {}
 #        include "usb.h"
 #        include "gpio.h"
 #        include "delay.h"
-#        ifdef K530_SLEEP_RF
-#            include "bb_spi.h"
-#            include "rf_controller.h"
-#        endif
+#        include "bk3632_tx.h"
 #        ifdef K530_WIRELESS
 #            include "k530_wireless.h"
 #        endif
@@ -79,7 +76,7 @@ void user_sleep_prepare(void)
 #        endif
 #        ifdef K530_SLEEP_RF
     if (rf && k530_sleep_cfg.rf_before == K530_RF_BEFORE_0B) {
-        rf_send_wake();
+        bk3632_tx_wake();
     }
 #        endif
 
@@ -158,13 +155,13 @@ void user_sleep_wake(void)
     if (last_mode == USER_SLEEP_RF) {
         switch (k530_sleep_cfg.rf_after) {
             case K530_RF_AFTER_MOT_LOW:
-                bb_spi_mot_hold_low(); // as stock: MOT low until the next frame
+                bk3632_tx_mot_hold_low(); // as stock: MOT low until the next frame
                 break;
             case K530_RF_AFTER_0B:
-                rf_send_wake();
+                bk3632_tx_wake();
                 break;
             case K530_RF_AFTER_0C:
-                rf_send_wake_nudge();
+                bk3632_tx_wake_nudge();
                 break;
             default:
                 break;

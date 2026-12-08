@@ -5,7 +5,8 @@
 #include "keyboard.h"
 #include "report.h"
 #include "usb.h"
-#include "rf_controller.h"
+#include "bk3632_tx.h"
+#include "rf_controller.h" // rf_mode_t: the link numbers of cmd 0x01
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -27,7 +28,7 @@
 // - Fn2 + Esc (RF_PAIR): 12 x cmd 0x01 [1, link], WL_POLL_SLOTS apart.
 //
 // All of it runs in the main loop (kb_update() and the kb_send_* calls of the
-// key path). Frames go out through bb_spi_send(), which keeps interrupts off
+// key path). Frames go out through bk3632_tx_send(), which keeps interrupts off
 // for the bytes only (a 32-byte key frame: ~1.4 ms).
 
 // --- timing -----------------------------------------------------------------
@@ -131,7 +132,7 @@ static void send_link(uint8_t pairing, uint8_t link)
 {
     payload[0] = pairing;
     payload[1] = link;
-    rf_send_tx(CMD_LINK, payload, 2);
+    bk3632_tx_frame(CMD_LINK, payload, 2);
 }
 
 static void payload_clear(uint8_t n)
@@ -212,7 +213,7 @@ static void send_keys(__xdata wl_keys_t *k)
         }
     }
 
-    rf_send_tx(CMD_KEYS, payload, KEY_PAYLOAD);
+    bk3632_tx_frame(CMD_KEYS, payload, KEY_PAYLOAD);
 }
 
 // Phantom (ErrorRollOver in k5) or empty key frame; the placement state is
@@ -223,7 +224,7 @@ static void send_release(bool phantom)
     if (phantom) {
         payload[KEY_SLOTS] = KC_ERROR_ROLLOVER;
     }
-    rf_send_tx(CMD_KEYS, payload, KEY_PAYLOAD);
+    bk3632_tx_frame(CMD_KEYS, payload, KEY_PAYLOAD);
 }
 
 // cmd 0x05 [0, 0, 0, 0, 0, 1, consumer lo, hi, system lo, hi] (stock layout for
@@ -240,7 +241,7 @@ static void send_extra(__xdata wl_extra_t *e)
         payload[8] = (uint8_t)e->system;
         payload[9] = (uint8_t)(e->system >> 8);
     }
-    rf_send_tx(CMD_CONSUMER, payload, CONSUMER_PAYLOAD);
+    bk3632_tx_frame(CMD_CONSUMER, payload, CONSUMER_PAYLOAD);
 }
 
 // --- report entry points (kb.c, wireless transport only) ------------------------
@@ -359,7 +360,7 @@ void k530_wireless_sleep_prepare(void)
     // extra_now stays: it is the state of the keys, sent with the next change.
     if (extra_now.consumer || extra_now.system) {
         payload_clear(CONSUMER_PAYLOAD);
-        rf_send_tx(CMD_CONSUMER, payload, CONSUMER_PAYLOAD);
+        bk3632_tx_frame(CMD_CONSUMER, payload, CONSUMER_PAYLOAD);
     }
     drop_rf_queues();
 }
@@ -389,7 +390,7 @@ static bool poll(void)
             wl_link      = LINK_NONE; // leaving USB always resends cmd 0x01
             sent_leds    = HOST_LEDS_NONE;
             drop_rf_queues();
-            rf_send_usb_mode();
+            bk3632_tx_usb_mode();
             return true;
         }
         return false;
@@ -480,7 +481,7 @@ void kb_update()
         const uint8_t leds = keyboard_state.led_state & HOST_LEDS_MASK;
         if (leds != sent_leds) {
             sent_leds = leds;
-            rf_send_host_leds(leds);
+            bk3632_tx_host_leds(leds);
         }
     }
 }

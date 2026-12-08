@@ -32,10 +32,10 @@ keyboards += {
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
                 'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/wireless.c', 'layouts/default/dump.c'),
-                # BK3632 driver without the core's RF link (rf_init, status reads, ACK waits):
+                # BK3632 without the core's RF link (rf_init, status reads, ACK waits):
                 # transmit-only frames from wireless.c. USB with a live host, else
                 # wireless on the K1 link; the host LEDs go to the BK3632 in USB (CAP).
-                'wireless' : 'bk3632-usb-leds',
+                'wireless' : 'bk3632-tx',
                 # Wireless idle sleep only (user_sleep.c): RF sleep while the transport is
                 # wireless, never in USB (no K530_SLEEP_USB).
                 'cc_args' : ['-DK530_WIRELESS=1', '-DK530_SLEEP_RF=1'],
