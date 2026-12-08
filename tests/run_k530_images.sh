@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run the Redragon K530 Pro simulator tests on each of the four images of one
+# Run the Redragon K530 Pro simulator tests on each of the three images of one
 # build directory (debug `build` or release `build-release`), with the modules
 # that apply to each image. Run it inside `nix develop` (it needs python3 and
 # the patched ucsim-sh68f90), from anywhere:
@@ -14,11 +14,9 @@
 #   ledwalk : test_k530_leds.TestLedWalk, test_k530_early_isp,
 #             test_k530_stock_boot, test_k530_debounce, and the identity, ISP
 #             report, stack and P7.6 classes of test_k530_boot
-#   minimal : test_k530_boot, test_k530_early_isp, test_k530_stock_boot,
-#             test_k530_debounce, test_k530_minimal
 #   layertest : test_k530_layers
 #
-# SMK_K530_FIRMWARE, SMK_K530_LEDWALK_FIRMWARE, SMK_K530_MINIMAL_FIRMWARE and
+# SMK_K530_FIRMWARE, SMK_K530_LEDWALK_FIRMWARE and
 # SMK_K530_LAYERTEST_FIRMWARE are set from the build directory; SMK_STOCK_BOOTLOADER is passed through.
 #
 # Verdict per image, one summary line each:
@@ -29,7 +27,7 @@
 #               missing).
 #   INCOMPLETE  --no-stock-bootloader was given: the stock-bootloader tests
 #               skip, so the run cannot clear an image. Never PASS.
-# Exit status: 0 only if all four lines are PASS; 1 on any FAIL; 3 if the
+# Exit status: 0 only if all three lines are PASS; 1 on any FAIL; 3 if the
 # run is INCOMPLETE; 2 on a usage or setup error (nothing run).
 #
 # Allowed skips. A build without .cdb files is a release build (meson's debug
@@ -42,7 +40,6 @@
 #                              colour tests that read led_fb ("release image:
 #                              the .map has no static symbols ...")
 #   ledwalk   0             1: the debug banner test
-#   minimal   0             1: the debug banner test
 #   layertest 0             0
 #
 # With --no-stock-bootloader, skips whose reason starts with
@@ -100,7 +97,7 @@ hex() {
 }
 
 missing=0
-for layout in default ledwalk minimal layertest; do
+for layout in default ledwalk layertest; do
     if [ ! -f "$(hex "$layout")" ]; then
         echo "FAIL $layout: $(hex "$layout") not built" >&2
         missing=1
@@ -116,9 +113,8 @@ fi
 echo "build: $build ($buildtype: $( [ "$buildtype" = debug ] && echo ".cdb present" || echo "no .cdb"))"
 
 SMK_K530_LEDWALK_FIRMWARE=$(hex ledwalk)
-SMK_K530_MINIMAL_FIRMWARE=$(hex minimal)
 SMK_K530_LAYERTEST_FIRMWARE=$(hex layertest)
-export SMK_K530_LEDWALK_FIRMWARE SMK_K530_MINIMAL_FIRMWARE SMK_K530_LAYERTEST_FIRMWARE
+export SMK_K530_LEDWALK_FIRMWARE SMK_K530_LAYERTEST_FIRMWARE
 
 logs=$(mktemp -d "${TMPDIR:-/tmp}/k530-images.XXXXXX")
 failed=0
@@ -186,7 +182,6 @@ run_image() {
 run_image default test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_debounce test_k530_leds.TestRgb test_k530_host_leds test_k530_wireless
 run_image ledwalk test_k530_leds.TestLedWalk test_k530_early_isp test_k530_stock_boot test_k530_debounce \
     test_k530_boot.TestK530Identity test_k530_boot.TestK530Isp test_k530_boot.TestK530Stack test_k530_boot.TestK530Power
-run_image minimal test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_debounce test_k530_minimal
 run_image layertest test_k530_layers
 
 if [ "$failed" -ne 0 ]; then

@@ -20,8 +20,7 @@ The .hex may hold the bootloader at 0x0000-0x0FFF (as a sinowisp dump of the
 bootloader region does) or at 0xF000-0xFFFF. Build the application first:
 `meson compile -C build redragon-k530-pro_default_smk.hex`. With
 SMK_STOCK_BOOTLOADER set, a missing application image fails the tests (it
-never skips them). test_k530_minimal.py runs the same tests on the `minimal`
-image.
+never skips them).
 
 Row/col are smk matrix indices (stock row - 1).
 """
@@ -115,8 +114,7 @@ def rom_bytes(sess, start, end):
 
 class TestK530StockBoot(unittest.TestCase):
     """The stock bootloader and one application image in one simulator
-    session per class. `firmware` is the image under test; test_k530_minimal
-    subclasses this class for the `minimal` image."""
+    session per class. `firmware` is the image under test."""
 
     firmware = FIRMWARE
 

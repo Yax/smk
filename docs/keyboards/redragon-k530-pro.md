@@ -26,12 +26,9 @@ The PCB follows the same reference design as the NuPhy Air60 v1: same key rows a
 
 | Layout | Purpose | LEDs | Writes flash |
 | --- | --- | --- | --- |
-| `minimal` | First image for a new board: keymap and layers only | off | never |
 | `ledwalk` | Wiring test: lights one LED position at a time | one LED | never |
 | `default` | Daily use: keymap, layers, RGB matrix and LED keys | RGB effects | only the settings sector, only after an LED key |
 | `layertest` | Simulator only, never flashed: test keymap for the core layer stack (`test_k530_layers.py`) | off | never |
-
-`minimal` is `layouts/default/layout.c` compiled with `K530_LED_KEYS 0`: the same keymap and layer logic, the Fn2 LED keys become `KC_NO`, and there is no `indicators.c`, so the core's no-op LED hooks are linked.
 
 All images use USB ID `258a:0049`, manufacturer `SMK`, product `K530 Pro SMK`. The product string is how `lsusb -v` tells SMK from the stock firmware.
 
@@ -48,7 +45,7 @@ r3      LSft  Z    X    C   V   B    N   M   ,     .    /    --   --   RSft
 r4      LCtl  LGui LAlt --  --  Spc  --  --  RAlt  Fn1  --   --   Fn2  RCtl
 ```
 
-Layers of `layouts/default/layout.c` (`minimal` has the same), bottom to top. The highest active layer that is not transparent at a key gives its keycode.
+Layers of `layouts/default/layout.c`, bottom to top. The highest active layer that is not transparent at a key gives its keycode.
 
 | # | Name | On when | Content |
 | --- | --- | --- | --- |
@@ -59,7 +56,7 @@ Layers of `layouts/default/layout.c` (`minimal` has the same), bottom to top. Th
 | 4 | `_FN2` | Fn2 held | see below; on top, so its LED keys work while `_FROW` is on |
 
 - **Fn1** (hold): Esc → `` ` ``; 1…0, -, = → F1…F12; W/A/S/D → arrows; P → PrtSc; `[` → Home; `]` → End; `;` → PgUp; `'` → PgDn; `.` → Ins; `/` → Del. Shift, Ctrl, Alt and Win pass through.
-- **Fn2** (`MO(_FN2)`): hold for the Fn2 layer. In `default`, a tap sends Menu on release: no other key pressed during the hold, and the hold shorter than 200 ms (`FN2_TAP_MS` in `layouts/default/layout.c`). Stock has no time limit and also sends Menu after Fn2 + a key without an Fn2 function. `minimal` has no tap. Fn2 layer in `default`: 8/9 previous/next effect, 0 LEDs off/on, `-`/`=` brightness, `[`/`]` speed, `;`/`'` previous/next colour of the Solid effect (16 hues and white, wrapping), B battery level. These are `KC_NO` in `minimal`. Media keys (all images with this keymap, USB and wireless): M mute, `,`/`.` volume down/up, P play/pause; while Fn2 is held they light red (mute), green (volume) and blue (play/pause) instead of the layer magenta.
+- **Fn2** (`MO(_FN2)`): hold for the Fn2 layer. In `default`, a tap sends Menu on release: no other key pressed during the hold, and the hold shorter than 200 ms (`FN2_TAP_MS` in `layouts/default/layout.c`). Stock has no time limit and also sends Menu after Fn2 + a key without an Fn2 function. Fn2 layer in `default`: 8/9 previous/next effect, 0 LEDs off/on, `-`/`=` brightness, `[`/`]` speed, `;`/`'` previous/next colour of the Solid effect (16 hues and white, wrapping), B battery level. Media keys (all images with this keymap, USB and wireless): M mute, `,`/`.` volume down/up, P play/pause; while Fn2 is held they light red (mute), green (volume) and blue (play/pause) instead of the layer magenta.
 - **Battery level** (Fn2 + B, `BAT_LVL`): the LEDs go dark, the firmware turns the boost off (P7.6 = 0) for about 4 ms and reads the supply with the low-voltage detector (LPD), then keys 1 to 0 show a bar for about 3 s: 1–2 keys red, 4–6 yellow, 8–10 green. The LPD has 0.15 V steps, so the bar has six steps (1, 2, 4, 6, 8, 10 keys). With cable power all ten keys are blue (no level: the supply is the cable). The bar shows at any LED brightness and with the LEDs off.
 - **Low-battery mode:** a battery reading of 3.45–3.60 V or lower (LPD level 8; about 75 % by the BK3632's own percentage in the discharge run) with no cable power turns the LED effect off and makes Esc pulse red, about 3 s per pulse. The layer colours and the battery bar still show; the stored LED settings do not change. Only cable power ends the mode. Readings are taken on Fn2 + B, at the start on battery, when the cable is pulled, and after each wake from sleep (each with one dark moment of about 60 ms); there is no timed reading, so the mode starts late if the keyboard never sleeps.
 - **State dump** (Fn2 + D, `ST_DUMP`, `default` only): when every key is up, the keyboard types its state as text into the focused window, on USB or wireless, at about 30 characters a second. Any key press stops it. Every line starts with `# `; numbers are hex. Example and field list: the comment at the top of `layouts/default/dump.c`. There is no build id in the dump (the build has no git data on the dev container) and no uptime (the firmware has no clock).
@@ -127,7 +124,7 @@ Other pins:
 The board keeps its **stock Sinowealth bootloader** (0xF000–0xFFFF). SMK's own bootloader is not built for this board (no `boot_src`), and there is no ICP target. SMK images are written over USB with [sinowisp](https://github.com/karstx/sinowisp), device spec `redragon-k530-draconic-pro` (the same `258a:0049` ID). The commands and the behaviour below were checked against the sinowisp v2.1.0 source (not yet on hardware):
 
 ```
-sudo sinowisp write -d redragon-k530-draconic-pro --force build-release/redragon-k530-pro_minimal_smk.hex
+sudo sinowisp write -d redragon-k530-draconic-pro --force build-release/redragon-k530-pro_default_smk.hex
 ```
 
 - `--force` only skips sinowisp's question about the size: the `.hex` ends far below 61440 bytes, so sinowisp pads it with 0x00 to 61440 and asks first.
@@ -157,14 +154,14 @@ How it works (`early_isp.c`): the stock bootloader hands over at the reset vecto
 
 The hardware showed 1 ms bounces (Z and Right Ctrl: press, release, press, then the real release). `MATRIX_DEBOUNCE_MS 5` in `kbdef.h` turns on the debounce in `smk/matrix.c`, the same algorithm as QMK's default `sym_defer_g`: a change reaches the keymap only after the whole matrix has been stable for 5 ms, and any change restarts the one board-wide timer. It runs in the key scan (Timer2 interrupt).
 
-The time is counted in scans. A scan comes once per Timer2 cycle: the key scan (469 us in `minimal`, 478 us in `ledwalk` and `default`, at 24 MHz) and one 400 us LED subframe, so at least 870 us (`MATRIX_SCAN_PERIOD_US`). 6 scans = at least 5.2 ms, about 5.3 ms in practice. If the scan or the subframe timing changes, measure the scan again and update `MATRIX_SCAN_PERIOD_US`.
+The time is counted in scans. A scan comes once per Timer2 cycle: the key scan (478 us in `ledwalk` and `default`, at 24 MHz) and one 400 us LED subframe, so at least 870 us (`MATRIX_SCAN_PERIOD_US`). 6 scans = at least 5.2 ms, about 5.3 ms in practice. If the scan or the subframe timing changes, measure the scan again and update `MATRIX_SCAN_PERIOD_US`.
 
 ## Simulator tests
 
 The K530 tests run the images in the patched uCsim (`nix develop`). The standard suite (each test module is its own meson test, selected with `--suite`):
 
 ```
-meson compile -C build redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_minimal_smk.hex redragon-k530-pro_layertest_smk.hex
+meson compile -C build redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_layertest_smk.hex
 SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex meson test -C build --suite sim-tests -j 2
 ```
 
@@ -172,11 +169,11 @@ The per-image matrix, for the images you are about to flash (here the release bu
 
 ```
 meson setup build-release -Dbuildtype=release
-ninja -C build-release redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_minimal_smk.hex redragon-k530-pro_layertest_smk.hex
+ninja -C build-release redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex redragon-k530-pro_layertest_smk.hex
 SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex tests/run_k530_images.sh build-release
 ```
 
-It runs each image with the modules that apply to it (`default`: boot, early ISP, stock boot, debounce, `TestRgb`, host LEDs; `ledwalk`: `TestLedWalk`, early ISP, stock boot, debounce and the identity, ISP, stack and P7.6 tests; `minimal`: boot, early ISP, stock boot, debounce, minimal; `layertest`: layers), prints one `PASS`/`FAIL` line per image and exits non-zero on any failure. All four images must be built, or the run stops with `FAIL <image>: … not built`. Only flash an image whose line is `PASS` with `SMK_STOCK_BOOTLOADER` set.
+It runs each image with the modules that apply to it (`default`: boot, early ISP, stock boot, debounce, `TestRgb`, host LEDs; `ledwalk`: `TestLedWalk`, early ISP, stock boot, debounce and the identity, ISP, stack and P7.6 tests; `layertest`: layers), prints one `PASS`/`FAIL` line per image and exits non-zero on any failure. All three images must be built, or the run stops with `FAIL <image>: … not built`. Only flash an image whose line is `PASS` with `SMK_STOCK_BOOTLOADER` set.
 
 | Module | Covers |
 | --- | --- |
@@ -186,10 +183,9 @@ It runs each image with the modules that apply to it (`default`: boot, early ISP
 | `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths; skips without `SMK_STOCK_BOOTLOADER`, fails if it is set and the image is missing |
 | `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED map, LED keys, layer colours, settings sector; `ledwalk` never writes flash) |
 | `test_k530_host_leds.py` | `default`: the host LEDs go to the BK3632 (cmd 0x06 once in USB mode, cmd 0x07 on each change), checked byte by byte and bit by bit on MOSI |
-| `test_k530_minimal.py` | `minimal`, the first image to flash: no RGB code linked, no flash erase or program on any Fn1/Fn2 key, Fn2 + F, the power-on escape and report 5, and the stock-bootloader tests on this image |
 | `test_k530_layers.py` | `layertest`: the core layer stack (fall-through, `KC_NO`, the layer of a held key, `MO` / `TG` / `TO` / `DF`, tri-layer and default layer hooks, a hook that blocks a layer key, layer numbers above 7) |
 
-Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_MINIMAL_FIRMWARE`, `SMK_K530_LAYERTEST_FIRMWARE`. A release image has no `.cdb`, no debug console and no static symbols in its `.map`: the banner test, the LED map test and the five layer colour tests (they read `led_fb`) then skip with that reason, everything else runs.
+Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`, `SMK_K530_LAYERTEST_FIRMWARE`. A release image has no `.cdb`, no debug console and no static symbols in its `.map`: the banner test, the LED map test and the five layer colour tests (they read `led_fb`) then skip with that reason, everything else runs.
 
 ## Not supported yet
 

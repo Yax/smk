@@ -34,11 +34,6 @@ keyboards += {
                 # wireless, never in USB (no K530_SLEEP_USB).
                 'cc_args' : ['-DK530_WIRELESS=1', '-DK530_SLEEP_RF=1'],
             },
-            # Wired-only first image: the default keymap and layers, no LEDs, no LED keys, never writes flash.
-            'minimal' : {
-                'dir' : kb_dir / 'layouts/minimal',
-                'src' : files('layouts/minimal/layout.c'),
-            },
             # LED walk test image (no RGB matrix, no LED keys, never writes the settings): one LED position at a time (Stage B wiring check).
             'ledwalk' : {
                 'dir' : kb_dir / 'layouts/ledwalk',

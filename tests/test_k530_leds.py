@@ -396,7 +396,7 @@ class TestLedWalk(unittest.TestCase):
 
     def test_settings_never_marked_dirty(self):
         """The walk image never writes flash: no code refers to
-        settings_mark_dirty() (same check as test_k530_minimal.py)."""
+        settings_mark_dirty()."""
         self.assertEqual(code_refs_to(LEDWALK, "settings_mark_dirty"), [],
                          "ledwalk code refers to settings_mark_dirty()")
 

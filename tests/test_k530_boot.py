@@ -382,8 +382,7 @@ class TestK530FRow(K530Case):
         self.assertEqual(self.tap(self.KEY_1, [FN1]), [[0x3A], []], "Fn1 + 1 = F1")
 
     def test_fn2_9_reachable_with_frow(self):
-        """Fn2 stays above _FROW: Fn2 + 9 is the LED key (default) or KC_NO
-        (minimal), never F9 or 9. test_k530_leds checks the effect change."""
+        """Fn2 stays above _FROW: Fn2 + 9 is the LED key, never F9 or 9. test_k530_leds checks the effect change."""
         self.toggle()
         self.assertEqual([k for k in self.tap(self.KEY_9, [FN2]) if k], [],
                          "Fn2 + 9 sends no keycode with _FROW on")
@@ -424,7 +423,7 @@ class TestK530Stack(unittest.TestCase):
         press (scan -> report) with the LED subframes running in the tick ISR,
         an LED key that saves the settings (flash erase + program), and the USB
         GET_DESCRIPTOR ISR nested over the main loop. Peak < capacity.
-        An image without the LED keys (layout `minimal`) has no LED subframes
+        An image without the LED keys (layout `ledwalk`) has no LED subframes
         and no flash write path, so the LED key step is left out there."""
         kb = K530Sim(firmware=FIRMWARE)
         led_keys = "indicators_next_effect" in kb.sym
@@ -438,7 +437,7 @@ class TestK530Stack(unittest.TestCase):
             kb.matrix.release(*KEY_A)
             kb.scan_for_report()
             # Fn2 + 9: FX_NEXT; settings_task() writes the flash after the wait below
-            # (in `minimal` Fn2 + 9 is KC_NO: the same keys, no LED key path)
+            # (without the LED keys: the same keys, no LED key path)
             kb.matrix.press(*FN2)
             kb.scan_for_report(max_hits=SCAN)
             kb.matrix.press(9, 0)

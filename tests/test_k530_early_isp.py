@@ -11,7 +11,6 @@ Run from the repo root (inside `nix develop`, after building firmware):
     python3 -m unittest discover -s tests -p test_k530_early_isp.py
 
 One simulator session serves the module: power_on() resets it each time.
-test_k530_minimal.py reuses check_isp_entry_state() for the `minimal` image.
 Row/col are smk matrix indices (stock row - 1).
 """
 
