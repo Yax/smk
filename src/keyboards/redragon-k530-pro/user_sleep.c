@@ -74,7 +74,7 @@ void user_sleep_prepare(void)
     GPIO_INPUT(1, MODE_SW_A_P1_0);
     GPIO_PULLUP_OFF(1, MODE_SW_A_P1_0);
 
-    LDO_CTRL = 0; // P7.7 (unused) stays high, as user_gpio_init() set it
+    BOOST_EN = 0; // P7.7 (unused) stays high, as user_gpio_init() set it
 
     // BK3632 link outputs: inputs without pull-up. MISO and ACK stay inputs.
     GPIO_INPUT(0, (uint8_t)(RF_BB_SPI_MOT_P0_5 | RF_BB_SPI_MOSI_P0_7));
@@ -95,7 +95,7 @@ void user_sleep_wake(void)
     user_gpio_init();
     // user_gpio_init() sets the P7.6 latch to 1 for a few us. On battery that is the
     // run level anyway; on cable power the supply it enables is not needed but harmless.
-    LDO_CTRL = !(P7 & CABLE_DETECT_P7_5);
+    K530_BOOST_UPDATE();
 
     bk3632_tx_mot_hold_low(); // as stock: MOT low until the next frame
     k530_wireless_wake();

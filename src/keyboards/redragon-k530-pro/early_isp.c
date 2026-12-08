@@ -37,9 +37,6 @@ static const __code uint8_t early_key_rows[] = EARLY_ISP_KEY_ROWS;
 
 _Static_assert(sizeof(early_key_cols) == sizeof(early_key_rows), "EARLY_ISP_KEY_COLS and EARLY_ISP_KEY_ROWS differ in length");
 
-#define EARLY_ROW_PULLUPS_P7 (uint8_t)(KB_R0_P7_1 | KB_R1_P7_2 | KB_R2_P7_3)
-#define EARLY_ROW_PULLUPS_P5 (uint8_t)(KB_R3_P5_3 | KB_R4_P5_4)
-
 #define EARLY_SAMPLES      8
 #define EARLY_SETTLE_FIRST 200 // loop passes after the column goes low
 #define EARLY_SETTLE       50  // loop passes between two samples
@@ -54,11 +51,10 @@ _Static_assert(sizeof(early_key_cols) == sizeof(early_key_rows), "EARLY_ISP_KEY_
 void    startup_early_hook(void);
 uint8_t early_isp_read_rows(void);
 
-// The row byte of user_matrix_read_rows(): bit n = row Rn, 1 = idle (pull-up),
-// 0 = a key on a driven column. Its own function so tests can break on it.
+// KB_READ_ROWS() in its own function: a test hook.
 uint8_t early_isp_read_rows(void)
 {
-    return (uint8_t)(((P7 >> 1) & 0x07) | (P5 & 0x18) | 0xE0);
+    return KB_READ_ROWS();
 }
 
 void startup_early_hook(void)
@@ -66,8 +62,8 @@ void startup_early_hook(void)
     uint8_t held = 0;
 
     // Rows: pull-ups on (the pins are inputs after reset).
-    GPIO_PULLUP_ON(7, EARLY_ROW_PULLUPS_P7);
-    GPIO_PULLUP_ON(5, EARLY_ROW_PULLUPS_P5);
+    GPIO_PULLUP_ON(7, KB_ROWS_P7_MASK);
+    GPIO_PULLUP_ON(5, KB_ROWS_P5_MASK);
 
     // Column latches low first (the columns stay inputs), so a column never
     // drives high and every latch ends in the reset state, low.
@@ -102,8 +98,8 @@ void startup_early_hook(void)
     }
 
     // Always restore the reset state: the row pull-ups off again.
-    GPIO_PULLUP_OFF(7, EARLY_ROW_PULLUPS_P7);
-    GPIO_PULLUP_OFF(5, EARLY_ROW_PULLUPS_P5);
+    GPIO_PULLUP_OFF(7, KB_ROWS_P7_MASK);
+    GPIO_PULLUP_OFF(5, KB_ROWS_P5_MASK);
 
     if (held) {
         ldo_init();

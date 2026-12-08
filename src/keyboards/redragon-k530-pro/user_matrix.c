@@ -150,7 +150,7 @@ void user_matrix_col_deselect(uint8_t col) // back to input (released by the pul
 
 uint8_t user_matrix_read_rows(void)
 {
-    return (uint8_t)(((P7 >> 1) & 0x07) | (P5 & 0x18) | 0xE0);
+    return KB_READ_ROWS();
 }
 
 void user_matrix_sinks_off(void)

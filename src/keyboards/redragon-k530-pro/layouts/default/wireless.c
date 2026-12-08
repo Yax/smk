@@ -384,7 +384,7 @@ static bool poll(void)
     k1_raw_prev = raw;
 
     const bool sof = usb_take_sof(); // always: never leave a stale SOF behind
-    if ((P7 & CABLE_DETECT_P7_5) && sof) {
+    if (K530_CABLE_POWER() && sof) {
         if (wl_transport != TRANSPORT_USB) {
             wl_transport = TRANSPORT_USB;
             wl_link      = LINK_NONE; // leaving USB always resends cmd 0x01

@@ -51,6 +51,15 @@
 #define KB_R3 P5_3
 #define KB_R4 P5_4
 
+// Row pins per port
+#define KB_ROWS_P7_MASK (uint8_t)(KB_R0_P7_1 | KB_R1_P7_2 | KB_R2_P7_3)
+#define KB_ROWS_P5_MASK (uint8_t)(KB_R3_P5_3 | KB_R4_P5_4)
+
+// The row byte: bit n = row n, 1 = idle (pull-up), 0 = a key on a driven
+// column. SFR reads only, so the power-on escape may use it before data init.
+// The int cast keeps SDCC's code as it was: P5 read once, before the AND.
+#define KB_READ_ROWS() (uint8_t)(((P7 >> 1) & (KB_ROWS_P7_MASK >> 1)) | (P5 & (int)KB_ROWS_P5_MASK) | 0xE0)
+
 // Column Pin Bits
 #define KB_C0_P5_0  _P5_0
 #define KB_C1_P5_1  _P5_1
@@ -151,27 +160,31 @@
 #define LED_SINKS_P5 (uint8_t)(RGB_R2B_P5_7)
 #define LED_SINKS_P6 (uint8_t)(RGB_RXG_P6_0 | RGB_R0G_P6_1 | RGB_R1G_P6_2 | RGB_R2G_P6_3 | RGB_R3G_P6_4 | RGB_R4G_P6_5 | RGB_R1B_P6_6 | RGB_R1R_P6_7) // all of P6
 
-// Power and indicator pins
+// Power pins
 #define CABLE_DETECT P7_5 // input, no pull-up: 1 = USB cable power present
-#define LDO_CTRL     P7_6 // output, = !CABLE_DETECT (stock); enables the LED supply boost on battery
+#define BOOST_EN     P7_6 // output: LED supply boost, on while there is no cable power (stock)
 
 #define CABLE_DETECT_P7_5 _P7_5
+#define BOOST_EN_P7_6     _P7_6
+#define UNUSED_P7_7       _P7_7 // P7.7: stock Win-lock output (no LED on the board); unused, held high
+
+// Macros, not static inline functions: SDCC emits a static inline function in
+// every file that includes this header. P7 is read as a byte: the same on the
+// chip, and the simulator models the level of P7.5 only for byte reads.
+#define K530_CABLE_POWER()  ((P7 & CABLE_DETECT_P7_5) != 0)
+#define K530_BOOST_UPDATE() (BOOST_EN = !(P7 & CABLE_DETECT_P7_5))
+
 // K1 mode switch, inputs with pull-up as stock. (A, B): 2.4G = (1, 1), BT1 = (1, 0),
 // BT2 = (0, 1), (0, 0) = between positions (stock decode, verified on the board).
 #define MODE_SW_A_P1_0 _P1_0
 #define MODE_SW_B_P5_6 _P5_6
-#define LDO_CTRL_P7_6     _P7_6
-#define UNUSED_P7_7       _P7_7 // P7.7: stock Win-lock output (no LED on the board); unused, held high
 
 // Unused stock outputs (columns 14-19 of the reference design): kept low.
 #define UNUSED_OUT_P1_MASK (uint8_t)(_P1_1 | _P1_2 | _P1_3 | _P1_4 | _P1_5)
 #define UNUSED_OUT_P2_MASK (uint8_t)(_P2_0)
 
-// Sleep pin masks (user_sleep.c). Rows per port (the INT4 wake pins); P7.0 is
-// an unused row of the reference design that stock also keeps as a wake pin.
-// P5.5 is the charge status input.
-#define KB_ROWS_P7_MASK    (uint8_t)(KB_R0_P7_1 | KB_R1_P7_2 | KB_R2_P7_3)
-#define KB_ROWS_P5_MASK    (uint8_t)(KB_R3_P5_3 | KB_R4_P5_4)
+// Sleep pins (user_sleep.c): P7.0 is an unused row of the reference design
+// that stock also keeps as a wake pin. P5.5 is the charge status input.
 #define UNUSED_ROW_P7_0    _P7_0
 #define CHARGE_STATUS_P5_5 _P5_5
 

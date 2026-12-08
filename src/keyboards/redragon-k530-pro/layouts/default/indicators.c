@@ -363,10 +363,10 @@ static void battery_leds_dark(uint16_t ticks, bool bar)
 // One reading, on battery only, with the LEDs dark: blocks for about 4 ms.
 static uint8_t battery_read(void)
 {
-    LDO_CTRL = 0; // boost off: VUSB = battery through the bypass
+    BOOST_EN = 0; // boost off: VUSB = battery through the bypass
     delay_ms(BAT_BLANK_MS);
     const uint8_t k = battery_lpd_k();
-    LDO_CTRL        = !(P7 & CABLE_DETECT_P7_5); // as kb_update_switches()
+    K530_BOOST_UPDATE();
 
     bat_last_k = k;
     if (k <= BAT_LOW_K && !bat_low) {
@@ -381,8 +381,7 @@ static uint8_t battery_read(void)
 // sleep.
 static void battery_task(void)
 {
-    // P7 read as a byte, as kb.c (the simulator models P7.5 for byte reads only)
-    const bool cable = (P7 & CABLE_DETECT_P7_5) != 0;
+    const bool cable = K530_CABLE_POWER();
 
     if (bat_low && cable) {
         bat_low      = false;
@@ -419,8 +418,7 @@ void indicators_battery_show()
     // Dark first: the LED tick drives nothing while bat_ticks > BAT_SHOW_TICKS.
     battery_leds_dark(BAT_SETTLE_TICKS + BAT_SHOW_TICKS, true);
 
-    // P7 read as a byte, as kb.c (the simulator models P7.5 for byte reads only)
-    if (!(P7 & CABLE_DETECT_P7_5)) {
+    if (!K530_CABLE_POWER()) {
         const uint8_t k = battery_read();
 
         n = (k < sizeof(bat_keys_of_k)) ? bat_keys_of_k[k] : BAT_KEYS;

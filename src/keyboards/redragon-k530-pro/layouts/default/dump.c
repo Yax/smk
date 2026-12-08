@@ -91,8 +91,6 @@ void k530_dump_start(void)
 // The snapshot, taken when the typing starts: no layer key is down then.
 static void snapshot(void)
 {
-    const uint8_t p7 = P7; // as a byte (the simulator models P7.5 for byte reads only)
-
     len = 0;
     put_str("# smk k530 default\n");
     put_str("#");
@@ -100,8 +98,8 @@ static void snapshot(void)
     put_nibble(wl_transport);
     put_hex(" link=", wl_link);
     put_hex(" k1=", wl_k1_link);
-    put_bit(" cable=", (p7 & CABLE_DETECT_P7_5) != 0);
-    put_bit(" boost=", (p7 & LDO_CTRL_P7_6) != 0);
+    put_bit(" cable=", K530_CABLE_POWER());
+    put_bit(" boost=", (P7 & BOOST_EN_P7_6) != 0);
     put_str("\n#");
     put_hex(" bat=", bat_last_k);
     put_bit(" low=", indicators_low_battery());
