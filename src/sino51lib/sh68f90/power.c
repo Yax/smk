@@ -14,17 +14,10 @@
 
 static volatile uint8_t int4_woke;
 static uint8_t          last_wake;
-// uint8_t, not bool: SDCC puts a bool in bit space, which the simulator tests cannot address.
-static uint8_t release_usb_pins_low;
 
 uint8_t power_last_wake(void)
 {
     return last_wake;
-}
-
-void power_set_release_usb_pins_low(bool low)
-{
-    release_usb_pins_low = low;
 }
 
 static void usb_park(powerdown_mode_t mode)
@@ -34,12 +27,12 @@ static void usb_park(powerdown_mode_t mode)
         return;
     }
     usb_deinit();
-    if (release_usb_pins_low) {
-        // stock parks D+/D- as driven-low outputs while the transceiver is off
-        P0 &= ~USB_DP_DM_PINS;
-        P0CR |= USB_DP_DM_PINS;
-        P0PCR &= ~USB_DP_DM_PINS;
-    }
+#ifdef POWER_RELEASE_USB_PINS_LOW
+    // D+/D- as driven-low outputs while the transceiver is off
+    P0 &= ~USB_DP_DM_PINS;
+    P0CR |= USB_DP_DM_PINS;
+    P0PCR &= ~USB_DP_DM_PINS;
+#endif
 }
 
 static void clock_tree_stop(void)
@@ -103,10 +96,10 @@ static void usb_resume(powerdown_mode_t mode)
         return;
     }
 
-    if (release_usb_pins_low) {
-        P0CR &= ~USB_DP_DM_PINS;
-        P0PCR &= ~USB_DP_DM_PINS;
-    }
+#ifdef POWER_RELEASE_USB_PINS_LOW
+    P0CR &= ~USB_DP_DM_PINS;
+    P0PCR &= ~USB_DP_DM_PINS;
+#endif
     REGCON |= _REGEN;
     delay_us(REGULATOR_SETTLE_US);
     usb_init();

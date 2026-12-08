@@ -29,7 +29,7 @@ import re
 import unittest
 
 from sim import Sim
-from devices import Air60Sim, P0
+from devices import Air60Sim
 
 # SFR addresses (src/sino51lib/sh68f90/sh68f90.h)
 IEN0 = 0xA8
@@ -288,15 +288,11 @@ class TestRfSleep(SleepCase):
         self.assertFalse(kb.get_sfr(IEN0) & EX4)
         print("\n  held key: clock_tree_stop -> user_sleep_wake in %s ticks" % ticks)
 
-    def test_usb_pins_low_option(self):
+    def test_usb_pins_left_alone_by_default(self):
+        """Without POWER_RELEASE_USB_PINS_LOW (the K530 tests cover it) D+/D- are not driven."""
         kb = self.kb
-        kb.cmd("set mem xram 0x%x 0x01" % kb.static("power", "release_usb_pins_low"))
         kb.rf_sleep_to_halt()
-        self.assertEqual(kb.get_sfr(P0CR) & 0x03, 0x03, "D+/D- not outputs at the halt")
-        self.assertEqual(kb.get_sfr(P0) & 0x03, 0x00, "D+/D- not low at the halt")
-        kb.wake(EXF1, 0xFF)
-        kb.run_to(kb.sym_("usb_init"))
-        self.assertEqual(kb.get_sfr(P0CR) & 0x03, 0x00, "D+/D- still outputs at usb_init")
+        self.assertEqual(kb.get_sfr(P0CR) & 0x03, 0x00, "D+/D- outputs at the halt")
 
     def test_usb_pins_untouched_by_default(self):
         kb = self.kb

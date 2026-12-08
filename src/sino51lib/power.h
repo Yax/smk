@@ -1,6 +1,5 @@
 #pragma once
 
-#include <stdbool.h>
 #include <stdint.h>
 
 typedef enum {
@@ -19,6 +18,3 @@ void power_enter_powerdown(powerdown_mode_t mode);
 
 // what woke the last power_enter_powerdown(); 0 when no known source did (a D+/D- glitch).
 uint8_t power_last_wake(void);
-
-// drive D+/D- low through a USB-released sleep, as the stock firmware does. Default off.
-void power_set_release_usb_pins_low(bool low);

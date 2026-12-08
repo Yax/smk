@@ -37,10 +37,6 @@
 #define K530_LED_FRAME_US 14050
 #define SLEEP_TIMEOUT     ((uint16_t)(((uint32_t)K530_SLEEP_IDLE_S * 1000000UL + K530_LED_FRAME_US / 2) / K530_LED_FRAME_US))
 
-// INT4 trigger of the RF sleep wake (extint.h EXTINT4_TRIG_*): both edges, so a
-// key held into the sleep does not wake it again; a press or a release does.
-#define K530_SLEEP_TRIG_RF EXTINT4_TRIG_BOTH
-
 // Row Pin Bits
 #define KB_R0_P7_1 _P7_1
 #define KB_R1_P7_2 _P7_2

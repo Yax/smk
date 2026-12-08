@@ -37,18 +37,10 @@ void user_sleep_wake(void) {}
 
 #        define K530_SLEEP_ALLOW_DEFAULT K530_SLEEP_ALLOW_RF
 
-#        define IENC_ROWS_P70 0xF3 // the five rows + P7.0 (stock)
-#        define IENC_ROWS     0xF2 // the five rows only
-
 __xdata k530_sleep_cfg_t k530_sleep_cfg = {
     .allow           = K530_SLEEP_ALLOW_DEFAULT,
-    .usb_hfon        = 1,
-    .int4_trig_usb   = EXTINT4_TRIG_BOTH,
-    .int4_trig_rf    = K530_SLEEP_TRIG_RF,
-    .int4_p70        = 1,
     .rf_before       = K530_RF_BEFORE_NONE,
     .rf_after        = K530_RF_AFTER_MOT_LOW,
-    .rf_usb_pins_low = 1,
     .k1a_pullup_off  = 1,
 };
 
@@ -79,8 +71,6 @@ user_sleep_mode_t user_sleep_supported(void)
 void user_sleep_prepare(void)
 {
     const uint8_t rf = (last_mode == USER_SLEEP_RF);
-
-    power_set_release_usb_pins_low(k530_sleep_cfg.rf_usb_pins_low);
 
 #        ifdef K530_WIRELESS
     if (rf) {
@@ -142,7 +132,8 @@ void user_sleep_prepare(void)
     GPIO_PULLUP_OFF(7, RF_BB_SPI_CS_P7_4);
 
     // Last: a key from here on is the wake (power.c skips the halt for it).
-    extint_wake_arm_cfg(k530_sleep_cfg.int4_p70 ? IENC_ROWS_P70 : IENC_ROWS, rf ? k530_sleep_cfg.int4_trig_rf : k530_sleep_cfg.int4_trig_usb);
+    // INT4 on the five rows + P7.0, both edges (EXTINT4_WAKE_TRIG in meson.build).
+    extint_wake_arm();
 }
 
 void user_sleep_wake(void)

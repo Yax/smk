@@ -263,10 +263,10 @@ class TestDefaultSleepState(DefaultCase):
     tests to `default`)."""
 
     def test_cfg_defaults(self):
-        """k530_sleep_cfg as `default` runs it: RF allowed, both edges, rows +
-        P7.0, MOT low after the wake, D+/D- low, K1a pull-up off."""
+        """k530_sleep_cfg as `default` runs it: RF allowed, nothing sent before
+        the sleep, MOT low after the wake, K1a pull-up off."""
         kb = self.kb
-        self.assertEqual(kb.get_xram(kb.cfg_addr(), 9), [0x02, 1, 0xC0, 0xC0, 1, 0, 1, 1, 1])
+        self.assertEqual(kb.get_xram(kb.cfg_addr(), 4), [0x02, 0, 1, 1])
 
     def assert_parked(self, p):
         """Pins at the halt, common to USB and RF sleep (p = ports())."""

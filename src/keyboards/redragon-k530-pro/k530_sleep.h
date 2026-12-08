@@ -19,13 +19,8 @@
 
 typedef struct {
     uint8_t allow;           // K530_SLEEP_ALLOW_* | FORCE_RF
-    uint8_t usb_hfon;        // 1: 24 MHz RC stays on in USB sleep (stock)
-    uint8_t int4_trig_usb;   // EXTINT4_TRIG_*
-    uint8_t int4_trig_rf;    // EXTINT4_TRIG_*
-    uint8_t int4_p70;        // 1: IENC 0xF3 (rows + P7.0, stock); 0: 0xF2
     uint8_t rf_before;       // K530_RF_BEFORE_*
     uint8_t rf_after;        // K530_RF_AFTER_* (after RF sleep only)
-    uint8_t rf_usb_pins_low; // 1: D+/D- driven low in RF sleep (stock)
     uint8_t k1a_pullup_off;  // 1: P1.0 pull-up off in sleep (stock leaves it on)
 } k530_sleep_cfg_t;
 

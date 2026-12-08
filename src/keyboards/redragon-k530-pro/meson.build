@@ -12,7 +12,15 @@ keyboards += {
         # startup.c calls startup_early_hook() (early_isp.c) before any data init.
         # NVM_RECORD_VERSION 1 (src/nvm/flash/nvm.c): drops the settings saved by
         # earlier images once (magic 5A A4), so the new LED defaults show.
-        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1', '-DNVM_RECORD_VERSION=1'],
+        # Sleep (sh68f90 power.c, extint.c): D+/D- driven low while USB is released,
+        # and the key wake on both edges, so a key held into the sleep does not wake
+        # it again; a press or a release does.
+        'cc_args' : [
+            '-DSTARTUP_EARLY_HOOK=1',
+            '-DNVM_RECORD_VERSION=1',
+            '-DPOWER_RELEASE_USB_PINS_LOW=1',
+            '-DEXTINT4_WAKE_TRIG=EXTINT4_TRIG_BOTH',
+        ],
         'src' : files(
             'early_isp.c',
             'user_matrix.c',
