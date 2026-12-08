@@ -2,6 +2,7 @@
 #include "kbdef.h"
 #include "k530_wireless.h"
 #include "k530_sleep.h"
+#include "battery.h"
 #include "layout.h"
 #include "report.h"
 #include "settings.h"
@@ -23,7 +24,7 @@
 //
 // tr: 1 USB, 2 wireless. link, k1: 00 2.4G, 01 BT1, 02 BT2, ff none (link: the
 // one sent to the BK3632; k1: the switch). bat: the last battery reading (LPD
-// level, indicators.c), ff = none since power-on. low: low-battery mode.
+// level, battery.c), ff = none since power-on. low: low-battery mode.
 // layers: layer_state. sleeps, wake: k530_sleep_state count and wake source.
 
 // One step = a press or a release. 16 scans (~15 ms) is longer than the
@@ -37,9 +38,7 @@
 #define ST_WAIT 1 // waiting for every key to be up
 #define ST_TYPE 2
 
-extern uint8_t bat_last_k;                        // indicators.c
-bool           indicators_low_battery(void);
-bool           indicators_settings_saved(void);
+bool indicators_settings_saved(void);
 
 static __xdata char buf[DUMP_MAX];
 static uint8_t      len, pos;
@@ -101,7 +100,7 @@ static void snapshot(void)
     put_bit(" boost=", (P7 & BOOST_EN_P7_6) != 0);
     put_str("\n#");
     put_hex(" bat=", bat_last_k);
-    put_bit(" low=", indicators_low_battery());
+    put_bit(" low=", battery_low());
     put_str("\n#");
     put_hex(" layers=", layer_state);
     put_hex(" fx=", user_settings.led_effect);

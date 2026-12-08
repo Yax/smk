@@ -4,6 +4,7 @@
 #include "report.h"
 #include "k530_wireless.h"
 #include "dump.h"
+#include "battery.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -218,6 +219,7 @@ void layout_task(void)
 {
     k530_dump_task(); // types a state dump, one step per call at most
     fn2_task();       // Fn2 tap = Menu: the tap term
+    battery_task();
 }
 
 // The press-only keys (pairing, LED keys) act on press and send no keycode.

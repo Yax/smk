@@ -8,9 +8,8 @@
 #include "user_matrix.h"
 #include "layout.h"
 #include "keycodes.h"
+#include "battery.h"
 #include <string.h>
-#include "delay.h"
-#include "k530_sleep.h"
 
 // RGB matrix, derived from nuphy-air60's: no underglow, no battery or RF
 // status. LED (row n, column c) is the LED under key (column c, row n): the
@@ -88,12 +87,9 @@ static void led_regen_one();
 static bool led_set_columns();
 void        led_enable_sink(void);
 
-// Battery level (BAT_LVL key, Fn2 + B). The LPD measures VUSB, and with the
-// boost off (P7.6 = 0) VUSB is the battery through a bypass (redragon
-// re/NOTES.md "Battery and supply"). So: LEDs dark, boost off for a few ms,
-// find the LPD level k (VUSB is in 2.40 V + 0.15 V x k .. + 0.15 V), boost
-// back on, LEDs dark until the boost has settled, then a bar on keys 1 to 0.
-// With cable power VUSB is the cable: all ten keys blue, no level.
+// Battery level (BAT_LVL key, Fn2 + B; battery.c). LEDs dark, one reading,
+// LEDs dark until the boost has settled, then a bar on keys 1 to 0. With cable
+// power all ten keys are blue, no level.
 #define BAT_KEYS      10
 #define BAT_FIRST_COL 1   // key 1 (LED row 0)
 #define BAT_COLOUR    128 // fixed, so the bar shows at any LED brightness and with the LEDs off
@@ -102,15 +98,9 @@ void        led_enable_sink(void);
 #define BAT_SETTLE_TICKS 64   // about 58 ms dark: the measurement, then the boost settles (50 ms)
 #define BAT_SHOW_TICKS   3300 // about 3 s
 
-#define BAT_BLANK_MS      2   // boost off before the first LPD read
-#define BAT_LPD_LEVELS    16
-#define BAT_LPD_SETTLE_US 100 // datasheet 8.6: 20 us after enable, 2 us after a level switch, 30-60 us debounce
-
-// Keys lit for LPD level k, from the discharge run of 2026-12-05 (share of
-// the run time left when the blanked reading first showed k).
+// Keys lit for LPD level k (share of a discharge run's time left when the
+// reading first showed k).
 static const uint8_t bat_keys_of_k[] = {1, 1, 1, 1, 1, 1, 2, 4, 6, 8};
-
-uint8_t bat_last_k = 0xFF; // the last reading (LPD level); 0xFF = none since power-on. dump.c reads it
 
 static volatile bool bat_active; // the bar or a dark reading owns the LEDs
 static volatile bool bat_bar;    // the bar shows after the lead-in; false: dark to the end (a reading only)
@@ -118,21 +108,8 @@ static volatile bool bat_bar;    // the bar shows after the lead-in; false: dark
 // simulator tests shorten the wait.
 uint16_t bat_ticks;
 
-// Low-battery mode. A reading at or below BAT_LOW_K with no cable power turns
-// it on: the LED effect is off and Esc pulses red (the layer colours and the
-// battery bar still show). Only cable power turns it off: the voltage comes
-// back up when the LEDs go dark, so a later reading must not. The readings
-// come from Fn2 + B, from the start on battery, from the moment the cable
-// power goes away, and from each wake out of sleep; there is no timed reading.
-// 3.45-3.60 V. In the 2026-12-05 discharge run (all LEDs at full) this level
-// first showed when the BK3632 reported about 75 %, with about 65 % of the run
-// time left. (Level 6, 3.15-3.30 V, was about the last quarter of the time.)
-#define BAT_LOW_K 8
-
-static uint8_t bat_sleeps_seen;       // k530_sleep_state.count at the last check
-static bool    bat_read_due;          // a reading waits for the LEDs to be free
-static bool    bat_cable_seen = true; // cable power at the last check; true, so a start on battery reads at once
-
+// Low-battery mode (battery.c): the LED effect is off and Esc pulses red (the
+// layer colours and the battery bar still show).
 #define LOW_PULSE_STEPS 48 // repaints per pulse (about 16 a second): about 3 s
 #define LOW_PULSE_MIN   8
 #define LOW_PULSE_STEP  8  // peak 8 + 23 x 8 = 192
@@ -229,12 +206,6 @@ bool indicators_settings_saved(void)
     return memcmp(&user_settings, &led_saved, sizeof(led_saved)) == 0;
 }
 
-// dump.c
-bool indicators_low_battery(void)
-{
-    return bat_low;
-}
-
 // The LED keys below are the only callers of led_settings_changed(): the
 // settings sector is written only after an LED key press.
 
@@ -321,32 +292,6 @@ void indicators_hue_down()
     led_settings_changed();
 }
 
-// Separate function: the simulator tests break here to force LPDF.
-bool battery_lpd_below(void)
-{
-    return (LPDCON & _LPDF) != 0;
-}
-
-// The lowest LPD level VUSB is below; BAT_LPD_LEVELS if above them all.
-static uint8_t battery_lpd_k(void)
-{
-    uint8_t k;
-
-    ELPD   = 0;      // polled, never an interrupt
-    LPDCON = _LPDEN; // enable; LPDIF cleared
-    for (k = 0; k < BAT_LPD_LEVELS; k++) {
-        LPDSEL = k;
-        delay_us(BAT_LPD_SETTLE_US);
-        if (battery_lpd_below()) {
-            break;
-        }
-        LPDCON = _LPDEN;
-    }
-    LPDCON = 0; // off again, as stock
-    LPDSEL = 0;
-    return k;
-}
-
 // LEDs dark at once, for `ticks` subframes or (bar) until the lead-in is over.
 static void battery_leds_dark(uint16_t ticks, bool bar)
 {
@@ -360,52 +305,20 @@ static void battery_leds_dark(uint16_t ticks, bool bar)
     }
 }
 
-// One reading, on battery only, with the LEDs dark: blocks for about 4 ms.
-static uint8_t battery_read(void)
+bool indicators_battery_busy(void)
 {
-    BOOST_EN = 0; // boost off: VUSB = battery through the bypass
-    delay_ms(BAT_BLANK_MS);
-    const uint8_t k = battery_lpd_k();
-    K530_BOOST_UPDATE();
-
-    bat_last_k = k;
-    if (k <= BAT_LOW_K && !bat_low) {
-        bat_low      = true;
-        render_dirty = true;
-    }
-    return k;
+    return bat_active;
 }
 
-// Main loop, each pass: low-battery mode off on cable power; a reading at the
-// start on battery, when the cable power goes away, and after each wake from
-// sleep.
-static void battery_task(void)
+void indicators_battery_dark(void)
 {
-    const bool cable = K530_CABLE_POWER();
+    battery_leds_dark(BAT_SETTLE_TICKS, false);
+}
 
-    if (bat_low && cable) {
-        bat_low      = false;
-        render_dirty = true;
-    }
-    if (cable != bat_cable_seen) {
-        bat_cable_seen = cable;
-        bat_read_due   = true;
-    }
-#ifdef K530_WIRELESS
-    if (k530_sleep_state.count != bat_sleeps_seen) {
-        bat_sleeps_seen = k530_sleep_state.count;
-        bat_read_due    = true;
-    }
-#endif
-    // A reading that is due waits for the bar or an earlier reading to end.
-    if (bat_read_due && !bat_active) {
-        bat_read_due = false;
-        if (!cable) {
-            // Dark until the boost has settled, as after any reading.
-            battery_leds_dark(BAT_SETTLE_TICKS, false);
-            battery_read();
-        }
-    }
+void indicators_battery_low(bool low)
+{
+    bat_low      = low;
+    render_dirty = true;
 }
 
 // Main loop (key press). Blocks for about 4 ms on battery. Not a settings
@@ -443,7 +356,6 @@ void indicators_render()
         led_save_due = false;
         led_settings_save();
     }
-    battery_task();
     if (bat_active) {
         return; // the battery bar stays; the LED tick asks for a repaint when it ends
     }

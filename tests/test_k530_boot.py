@@ -207,7 +207,7 @@ class TestK530Fn2(K530Case):
     TAP_SCANS = 230   # FN2_TAP_SCANS (layout.c): 200 ms of 0.87 ms scans
 
     def has_tap(self):
-        return "k530_fn2_task" in self.kb.sym
+        return "k530_dump_task" in self.kb.sym   # the `default` layout
 
     def test_fn2_tap(self):
         before = len(self.kb.ep1_reports())

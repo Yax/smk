@@ -18,6 +18,7 @@ void user_sleep_wake(void) {}
 #        include "kbdef.h"
 #        include "k530_sleep.h"
 #        include "k530_wireless.h"
+#        include "battery.h"
 #        include "user_init.h"
 #        include "extint.h"
 #        include "power.h"
@@ -99,6 +100,7 @@ void user_sleep_wake(void)
 
     bk3632_tx_mot_hold_low(); // as stock: MOT low until the next frame
     k530_wireless_wake();
+    battery_read_request();
 
     k530_sleep_state.wake = power_last_wake();
     k530_sleep_state.count++; // last: a reader that sees the new count sees the rest
