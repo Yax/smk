@@ -9,16 +9,8 @@
 #include "layout.h"
 #include "keycodes.h"
 #include <string.h>
-#ifndef RFBRIDGE_ENABLE
-#    include "delay.h"
-#    include "k530_sleep.h"
-#endif
-
-#ifdef RFBRIDGE_ENABLE
-// The RF bridge image links this driver for its LED drain op only. It never
-// writes the settings sector: the LED keys below change RAM only there.
-#    define settings_mark_dirty() ((void)0)
-#endif
+#include "delay.h"
+#include "k530_sleep.h"
 
 // RGB matrix, derived from nuphy-air60's: no underglow, no battery or RF
 // status. LED (row n, column c) is the LED under key (column c, row n): the
@@ -87,35 +79,32 @@ static uint8_t       layer_rgb[MAX_LAYER][3]; // the layer colours at the bright
 static uint8_t       regen_rgb[3];            // R, G, B of the key led_regen_one() paints
 static uint8_t       layer_scale;             // brightness of the layer colours in this paint
 
-#ifndef RFBRIDGE_ENABLE
 // Keys with their own colour on a shown layer (layout.c).
 extern const uint16_t key_led_keycode[];
 extern const uint8_t  key_led_color[][3];
 extern const uint8_t  key_led_count;
-#endif
 
 static void led_regen_one();
 static bool led_set_columns();
 void        led_enable_sink(void);
 
-#ifndef RFBRIDGE_ENABLE
 // Battery level (BAT_LVL key, Fn2 + B). The LPD measures VUSB, and with the
 // boost off (P7.6 = 0) VUSB is the battery through a bypass (redragon
 // re/NOTES.md "Battery and supply"). So: LEDs dark, boost off for a few ms,
 // find the LPD level k (VUSB is in 2.40 V + 0.15 V x k .. + 0.15 V), boost
 // back on, LEDs dark until the boost has settled, then a bar on keys 1 to 0.
 // With cable power VUSB is the cable: all ten keys blue, no level.
-#    define BAT_KEYS      10
-#    define BAT_FIRST_COL 1   // key 1 (LED row 0)
-#    define BAT_COLOUR    128 // fixed, so the bar shows at any LED brightness and with the LEDs off
+#define BAT_KEYS      10
+#define BAT_FIRST_COL 1   // key 1 (LED row 0)
+#define BAT_COLOUR    128 // fixed, so the bar shows at any LED brightness and with the LEDs off
 
 // In LED subframes (about 1100 per second).
-#    define BAT_SETTLE_TICKS 64   // about 58 ms dark: the measurement, then the boost settles (50 ms)
-#    define BAT_SHOW_TICKS   3300 // about 3 s
+#define BAT_SETTLE_TICKS 64   // about 58 ms dark: the measurement, then the boost settles (50 ms)
+#define BAT_SHOW_TICKS   3300 // about 3 s
 
-#    define BAT_BLANK_MS      2   // boost off before the first LPD read
-#    define BAT_LPD_LEVELS    16
-#    define BAT_LPD_SETTLE_US 100 // datasheet 8.6: 20 us after enable, 2 us after a level switch, 30-60 us debounce
+#define BAT_BLANK_MS      2   // boost off before the first LPD read
+#define BAT_LPD_LEVELS    16
+#define BAT_LPD_SETTLE_US 100 // datasheet 8.6: 20 us after enable, 2 us after a level switch, 30-60 us debounce
 
 // Keys lit for LPD level k, from the discharge run of 2026-12-05 (share of
 // the run time left when the blanked reading first showed k).
@@ -138,15 +127,12 @@ uint16_t bat_ticks;
 // 3.45-3.60 V. In the 2026-12-05 discharge run (all LEDs at full) this level
 // first showed when the BK3632 reported about 75 %, with about 65 % of the run
 // time left. (Level 6, 3.15-3.30 V, was about the last quarter of the time.)
-#    define BAT_LOW_K 8
+#define BAT_LOW_K 8
 
 static uint8_t bat_sleeps_seen;       // k530_sleep_state.count at the last check
 static bool    bat_read_due;          // a reading waits for the LEDs to be free
 static bool    bat_cable_seen = true; // cable power at the last check; true, so a start on battery reads at once
-#endif
 
-// Outside the #ifndef: the paint and the LED tick read them; the RF bridge
-// image never sets them.
 #define LOW_PULSE_STEPS 48 // repaints per pulse (about 16 a second): about 3 s
 #define LOW_PULSE_MIN   8
 #define LOW_PULSE_STEP  8  // peak 8 + 23 x 8 = 192
@@ -335,7 +321,6 @@ void indicators_hue_down()
     led_settings_changed();
 }
 
-#ifndef RFBRIDGE_ENABLE
 // Separate function: the simulator tests break here to force LPDF.
 bool battery_lpd_below(void)
 {
@@ -407,12 +392,12 @@ static void battery_task(void)
         bat_cable_seen = cable;
         bat_read_due   = true;
     }
-#    ifdef K530_SLEEP_RF
+#ifdef K530_SLEEP_RF
     if (k530_sleep_state.count != bat_sleeps_seen) {
         bat_sleeps_seen = k530_sleep_state.count;
         bat_read_due    = true;
     }
-#    endif
+#endif
     // A reading that is due waits for the bar or an earlier reading to end.
     if (bat_read_due && !bat_active) {
         bat_read_due = false;
@@ -451,7 +436,6 @@ void indicators_battery_show()
         led_fb[0][2][BAT_FIRST_COL + i] = b;
     }
 }
-#endif
 
 // Main loop. A change of layer_state repaints at once. Not a settings change:
 // nothing here marks the settings dirty.
@@ -461,12 +445,10 @@ void indicators_render()
         led_save_due = false;
         led_settings_save();
     }
-#ifndef RFBRIDGE_ENABLE
     battery_task();
     if (bat_active) {
         return; // the battery bar stays; the LED tick asks for a repaint when it ends
     }
-#endif
     if (layer_state != layers_seen) {
         layers_seen  = layer_state;
         layers_shown = 0;
@@ -538,7 +520,6 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
     }
 
     bool drive = user_settings.led_effect < FX_OFF || layers_drive || bat_low;
-#ifndef RFBRIDGE_ENABLE
     if (bat_active) {
         if (--bat_ticks == 0) {
             bat_active   = false;
@@ -546,7 +527,6 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
         }
         drive = bat_bar && bat_ticks <= BAT_SHOW_TICKS;
     }
-#endif
 
     if (drive && led_set_columns()) {
         led_enable_sink();       // raise this subframe's sink while parked
@@ -578,7 +558,6 @@ static void led_layer_rgb()
 
     while (i--) {
         if ((layers_shown & bit) && *kc != KC_TRANSPARENT) {
-#ifndef RFBRIDGE_ENABLE
             for (uint8_t k = 0; k < key_led_count; k++) {
                 if (*kc == key_led_keycode[k]) {
                     for (uint8_t p = 0; p < 3; p++) {
@@ -587,7 +566,6 @@ static void led_layer_rgb()
                     return;
                 }
             }
-#endif
             const bool off = *kc == KC_NO;
             regen_rgb[0]   = off ? 0 : layer_rgb[i][0];
             regen_rgb[1]   = off ? 0 : layer_rgb[i][1];

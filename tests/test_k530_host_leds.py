@@ -18,14 +18,13 @@ Run from the repo root (inside `nix develop`, after building firmware):
 Override the image with SMK_K530_FIRMWARE.
 """
 
+import re
 import unittest
 from pathlib import Path
 
 from sim import Sim, find_board_firmware, read_intel_hex
 from devices import K530Sim, P0
 from test_k530_leds import code_refs_to
-from test_k530_minimal import code_symbols
-from test_k530_rfbridge import control_setup, control_out, SLED_END
 
 FIRMWARE = find_board_firmware("redragon-k530-pro")
 
@@ -38,6 +37,62 @@ P4, P7 = 0xB0, 0xF8
 P0CR, P4CR, P7CR = 0xE1, 0xE5, 0xD1
 P0PCR, P4PCR, P7PCR = 0xE9, 0xED, 0xD9
 DPL, DPH = 0x82, 0x83
+
+# SH68F90 USB SFRs / bits (sim.Sim, test_usb_ep0.py)
+USBIF1, USBIF2, EP0CON, OEP0CNT = 0x92, 0x93, 0x97, 0x9E
+SETUPIF, OEP0IF = 0x10, 0x10
+OEP0RDY, OEP0STL, IEP0STL = 0x01, 0x02, 0x08
+EP0_OUT_BUF = 0x1100
+SLED, SLED_END = 0x9000, 0x900E   # 16-NOP sled, as sim.Sim
+
+
+def code_symbols(map_path):
+    """{name: (addr, module)} of the code-area symbols in an SDCC .map."""
+    pat = re.compile(r"^C:\s+([0-9A-Fa-f]+)\s+_(\S+)\s+(\S+)")
+    syms = {}
+    with open(map_path) as f:
+        for line in f:
+            m = pat.match(line)
+            if m:
+                syms[m.group(2)] = (int(m.group(1), 16), m.group(3))
+    return syms
+
+
+def _irq(kb, usbif1=0, usbif2=0):
+    """Raise USB interrupt flags while the CPU sits on a NOP sled, and run to
+    the sled's end: the USB ISR runs in between (as sim.Sim._ctrl)."""
+    kb.cmd("set mem rom 0x%x %s" % (SLED, " ".join(["0x00"] * 16)))
+    if usbif2:
+        kb.set_sfr(USBIF2, usbif2)
+    if usbif1:
+        kb.set_sfr(USBIF1, usbif1)
+    kb.cmd("pc 0x%x" % SLED)
+    out = kb.batch(["delete", "break 0x%x" % SLED_END, "run"])[-1]
+    kb.cmd("delete")
+    return kb.stopped_at(out)
+
+
+def _xram(kb, addr, data):
+    kb.cmd("set mem xram 0x%x %s" % (addr, " ".join("0x%02x" % b for b in data)))
+
+
+def control_setup(kb, setup):
+    """Deliver a SETUP packet to EP0 (as test_usb_ep0.Session.setup)."""
+    _xram(kb, EP0_OUT_BUF, setup)
+    kb.set_sfr(EP0CON, kb.get_sfr(EP0CON) & ~(OEP0RDY | OEP0STL | IEP0STL))
+    return _irq(kb, usbif1=SETUPIF)
+
+
+def control_out(kb, data):
+    """Deliver an OUT data-stage packet to EP0 (as test_usb_ep0.Session.out)."""
+    ep0con = kb.get_sfr(EP0CON)
+    assert ep0con & OEP0RDY, f"the host's OUT would be NAKed: EP0CON=0x{ep0con:02x}"
+    _xram(kb, EP0_OUT_BUF, list(data) + [0] * (8 - len(data)))
+    kb.set_sfr(EP0CON, ep0con & ~OEP0RDY)
+    kb.set_sfr(OEP0CNT, len(data))
+    return _irq(kb, usbif2=OEP0IF)
+
+
 P4_7_BIT = 0xB0 + 7   # SCK
 SETB = 0xD2
 

@@ -9,13 +9,6 @@ void int4_interrupt_handler(void) __interrupt(_INT_INT4);
 void uart_interrupt_handler(void) __interrupt(_INT_EUART0);
 #endif
 void pwm_interrupt_handler(void) __interrupt(_INT_PWM0);
-#ifdef RFBRIDGE_ENABLE
-// RF bridge image: the PWM2 bank is its 10 ms time base (layouts/rfbridge/rfb_time.c).
-void rfb_time_interrupt_handler(void) __interrupt(_INT_PWM2);
-#    define UNUSED_INTERRUPTS_PWM2(X)
-#else
-#    define UNUSED_INTERRUPTS_PWM2(X) X(pwm2, _INT_PWM2, IEN1, _EPWM2)
-#endif
 
 #ifdef DEBUG_SINK_UART
 #    define UNUSED_INTERRUPTS_EUART0(X)
@@ -30,7 +23,7 @@ void rfb_time_interrupt_handler(void) __interrupt(_INT_PWM2);
     X(lpd, _INT_LPD, IEN0, _ELPD)    \
     X(spi, _INT_SPI, IEN0, _ESPI)    \
     X(pwm1, _INT_PWM1, IEN1, _EPWM1) \
-    UNUSED_INTERRUPTS_PWM2(X)        \
+    X(pwm2, _INT_PWM2, IEN1, _EPWM2) \
     X(pwm3, _INT_PWM3, IEN1, _EPWM3) \
     X(pwm4, _INT_PWM4, IEN1, _EPWM4) \
     UNUSED_INTERRUPTS_EUART0(X)

@@ -3,8 +3,8 @@
 #include <stdint.h>
 
 // K530 Pro sleep settings and wake record (user_sleep.c). Both live in XRAM at
-// fixed .map symbols so a test bench (the rfbridge image) can set the options
-// and read what happened. Only built with K530_SLEEP_USB or K530_SLEEP_RF.
+// fixed .map symbols so a test bench can set the options and read what
+// happened. Only built with K530_SLEEP_USB or K530_SLEEP_RF.
 
 #define K530_SLEEP_ALLOW_USB 0x01
 #define K530_SLEEP_ALLOW_RF  0x02

@@ -44,7 +44,6 @@ class cl_sh68f90_sie : public cl_hw
     class cl_memory_cell   *cell_p0, *cell_p4;
     class cl_memory_cell   *cell_ibcon5, *cell_rststat, *cell_pcon;
     unsigned                pwm_acc;
-    unsigned long           pwm2_acc; // PWM2 bank as a timer: sys clocks into its period
     int                     in_packets;
     bool                    rf_ack_toggle; // BK3632 SPI: P4.2 ACK flips each pin-read so the
                                            // firmware's "wait for ACK to change" poll matches.
@@ -78,7 +77,6 @@ class cl_sh68f90_sie : public cl_hw
         cell_p1 = cell_p2 = cell_p3 = cell_p5 = cell_p7 = 0;
         cell_p0 = cell_p4 = 0;
         pwm_acc           = 0;
-        pwm2_acc          = 0;
         in_packets        = 0;
         rf_ack_toggle     = false;
         miso_bitpos       = 0;
@@ -203,29 +201,6 @@ class cl_sh68f90_sie : public cl_hw
             // 0x0003, stock scan) at a rate the ISRs can keep up with. (External-hardware
             // effects of those scans -- the key matrix, the BK3632 -- are modelled
             // test-side; INT4 wake is likewise triggered test-side by raising EXF1.)
-            // PWM2 bank as a 16-bit timer (datasheet 8.2.1 note 2): PWM2EN
-            // (PWM20CON 0xff8c bit7) on, clock = cycles / 2^CK (CK bits 2-0,
-            // 0..6; 7 = USB clock, not modelled), period PWM2PERD (0xff9e/0xff9a).
-            // Each period sets PWM2IF (bit5, the firmware writes 0 to clear it);
-            // with PWM2IE (bit6) it also raises the virtual flag 0x1f0a that
-            // requests the PWM2 vector (0x53, enabled by IEN1.EPWM2). One sim
-            // cycle counts as one system clock. Used by the rfbridge time base.
-            {
-                t_mem con = xram->get(0xff8c);
-                unsigned perd = ((unsigned)xram->get(0xff9e) << 8) | xram->get(0xff9a);
-                unsigned ck = con & 0x07;
-                if ((con & 0x80) && perd && ck < 7) {
-                    unsigned long per = (unsigned long)perd << ck;
-                    pwm2_acc += cycles;
-                    while (pwm2_acc >= per) {
-                        pwm2_acc -= per;
-                        xram->set(0xff8c, xram->get(0xff8c) | 0x20);
-                        if (con & 0x40) xram->set(0x1f0a, xram->get(0x1f0a) | 0x01);
-                    }
-                } else {
-                    pwm2_acc = 0;
-                }
-            }
             pwm_acc += cycles;
             // period must exceed the matrix-scan ISR duration or the main code starves
             if (pwm_acc >= 30000) {
@@ -381,11 +356,6 @@ void cl_sh68f90_interrupt::added_to_uc(void)
     // that the SIE's tick() raises periodically; clr_bit=true (HW auto-clears, the
     // firmware ISR doesn't).
     uc->it_sources->add(is = new cl_it_src(uc, 0x104, sfr->get_cell(0xa9), 0x02, uc->address_space("xram")->get_cell(0x1f08), 0x01, 0x0043, true, false, "PWM0 (SH68F90)", 8));
-    is->init();
-    // SH68F90 PWM2 interrupt (_INT_PWM2 = vector 10 @ 0x53): the PWM2 bank as a
-    // timer (tick() above). enable IEN1(0xa9)._EPWM2(0x08); request the virtual
-    // flag xram 0x1f0a; clr_bit=true (the firmware clears PWM2IF, not this flag).
-    uc->it_sources->add(is = new cl_it_src(uc, 0x109, sfr->get_cell(0xa9), 0x08, uc->address_space("xram")->get_cell(0x1f0a), 0x01, 0x0053, true, false, "PWM2 timer (SH68F90)", 10));
     is->init();
     // SH68F90 Timer2 overflow is remapped to the INT0 vector slot (0x0003): the
     // 1 ms Timer2 ISR @0x27bd is the LED-PWM-mux + MATRIX-SCAN handler. uCsim's

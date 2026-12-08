@@ -16,4 +16,3 @@ test_k530_minimal        600  5   yes
 test_k530_layers         600  5   yes
 test_sleep_core          300  0   yes
 test_k530_sleep          600  8   yes
-test_k530_rfb_sleep      600  8   yes

@@ -12,9 +12,6 @@
 #include "keyboard.h"
 #include "delay.h"
 #include "power.h"
-#ifdef RFBRIDGE_ENABLE
-#    include "rfbridge.h"
-#endif
 #include <stdint.h>
 #include <string.h>
 
@@ -61,9 +58,6 @@ typedef enum {
     EP0_OUT_LED,
     EP0_OUT_ISP,
     EP0_OUT_CONSOLE,
-#ifdef RFBRIDGE_ENABLE
-    EP0_OUT_RFB,
-#endif
 } ep0_out_target_t;
 
 const uint8_t hid_report_desc_keyboard[] = {
@@ -172,24 +166,6 @@ const uint8_t hid_report_desc_extra[] = {
         HID_RI_INPUT(8, HID_IOF_DATA | HID_IOF_VARIABLE | HID_IOF_ABSOLUTE),
     HID_RI_END_COLLECTION(0),
 #endif // DEBUG
-
-#ifdef RFBRIDGE_ENABLE
-    HID_RI_USAGE_PAGE(16, 0xff31),        // Vendor (console page)
-    HID_RI_USAGE(8, 0x76),                // RF bridge
-    HID_RI_COLLECTION(8, 0x01),           // Application
-        HID_RI_LOGICAL_MINIMUM(8, 0x00),
-        HID_RI_LOGICAL_MAXIMUM(16, 0x00ff),
-        HID_RI_REPORT_SIZE(8, 0x08),
-        HID_RI_REPORT_ID(8, REPORT_ID_RFB_REQ),
-        HID_RI_USAGE(8, 0x77),            // RF bridge request
-        HID_RI_REPORT_COUNT(8, RFB_REQ_LEN),
-        HID_RI_FEATURE(8, HID_IOF_DATA | HID_IOF_VARIABLE | HID_IOF_ABSOLUTE),
-        HID_RI_REPORT_ID(8, REPORT_ID_RFB_RESP),
-        HID_RI_USAGE(8, 0x78),            // RF bridge response
-        HID_RI_REPORT_COUNT(8, RFB_RESP_LEN),
-        HID_RI_FEATURE(8, HID_IOF_DATA | HID_IOF_VARIABLE | HID_IOF_ABSOLUTE),
-    HID_RI_END_COLLECTION(0),
-#endif // RFBRIDGE_ENABLE
 
 #ifdef NKRO_ENABLE
     HID_RI_USAGE_PAGE(8, 0x01),           // Generic Desktop
@@ -690,14 +666,6 @@ static void usb_ep0_out_irq(void)
                 break;
 #endif
 
-#ifdef RFBRIDGE_ENABLE
-            case EP0_OUT_RFB:
-                if (EP0_OUT_BUF[0] == REPORT_ID_RFB_REQ) {
-                    rfbridge_on_request((const __xdata uint8_t *)&EP0_OUT_BUF[1]);
-                }
-                break;
-#endif
-
             default:
                 break;
         }
@@ -899,16 +867,6 @@ static void usb_hid_request(struct usb_req_setup *req)
                 return;
             }
             break;
-
-#ifdef RFBRIDGE_ENABLE
-        case USB_HID_REQ_GET_REPORT:
-            if (in && (req->wValue >> 8) == REPORT_TYPE_FEATURE && iface == 1 &&
-                (req->wValue & 0xff) == REPORT_ID_RFB_RESP) {
-                ep0_send(rfb_resp, sizeof(rfb_resp), req->wLength);
-                return;
-            }
-            break;
-#endif
 
         case USB_HID_REQ_SET_IDLE:
             if (!in) {
@@ -1247,12 +1205,6 @@ static void usb_hid_set_report_handler(struct usb_req_setup *req)
 #if DEBUG == 1
         if (report_id == REPORT_ID_CONSOLE) {
             ep0_receive(EP0_OUT_CONSOLE, req->wLength);
-            return;
-        }
-#endif
-#ifdef RFBRIDGE_ENABLE
-        if (report_id == REPORT_ID_RFB_REQ && req->wLength == 1 + RFB_REQ_LEN) {
-            ep0_receive(EP0_OUT_RFB, req->wLength);
             return;
         }
 #endif
