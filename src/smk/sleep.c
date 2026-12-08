@@ -77,7 +77,7 @@ static bool sleep_due(user_sleep_mode_t mode)
     }
 }
 
-#    if defined(RF_ENABLED) && !defined(SLEEP_RF_BOARD_LINK)
+#    ifdef RF_ENABLED
 #        define RF_RESYNC_TRIES 10
 
 static void rf_resync_after_wake(void)
@@ -110,8 +110,7 @@ void sleep_task(void)
 
     const powerdown_mode_t powerdown = (mode == USER_SLEEP_USB) ? POWERDOWN_KEEP_USB_ALIVE : POWERDOWN_RELEASE_USB;
 
-// SLEEP_RF_BOARD_LINK: the board's sleep hooks do their own link actions.
-#    if defined(RF_ENABLED) && !defined(SLEEP_RF_BOARD_LINK)
+#    ifdef RF_ENABLED
     if (powerdown == POWERDOWN_RELEASE_USB) {
         rf_wake();
     }
@@ -127,7 +126,7 @@ void sleep_task(void)
     indicators_pwm_enable();
     tick_resume();
 
-#    if defined(RF_ENABLED) && !defined(SLEEP_RF_BOARD_LINK)
+#    ifdef RF_ENABLED
     if (powerdown == POWERDOWN_RELEASE_USB) {
         rf_resync_after_wake();
     }

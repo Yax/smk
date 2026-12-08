@@ -490,8 +490,7 @@ class TestPairing(Base):
 class TestImageMap(unittest.TestCase):
     def test_no_nuphy_link_code(self):
         """The NuPhy link (status reads, ACK waits, wake/resync) is not in the image
-        (rf_controller.c builds it only with RF_ENABLED; the sleep hooks use
-        SLEEP_RF_BOARD_LINK)."""
+        (rf_controller.c and sleep.c build it only with RF_ENABLED)."""
         for name in ("rf_wake", "rf_wake_nudge", "rf_update_keyboard_state"):
             self.assertNotIn(name, KB.sym, "%s in the .map" % name)
 

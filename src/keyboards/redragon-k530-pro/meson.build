@@ -12,9 +12,7 @@ keyboards += {
         # startup.c calls startup_early_hook() (early_isp.c) before any data init.
         # NVM_RECORD_VERSION 1 (src/nvm/flash/nvm.c): drops the settings saved by
         # earlier images once (magic 5A A4), so the new LED defaults show.
-        # SLEEP_RF_BOARD_LINK: user_sleep.c does the BK3632 actions around a
-        # sleep, the core sends nothing (src/smk/sleep.c).
-        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1', '-DNVM_RECORD_VERSION=1', '-DSLEEP_RF_BOARD_LINK=1'],
+        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1', '-DNVM_RECORD_VERSION=1'],
         'src' : files(
             'early_isp.c',
             'user_matrix.c',
