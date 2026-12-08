@@ -19,9 +19,5 @@ void bk3632_tx_usb_mode(void);
 // cmd 0x07 [leds & 7, 0]: host lock LEDs (bit 0 Num, 1 Caps, 2 Scroll).
 void bk3632_tx_host_leds(uint8_t leds);
 
-// cmd 0x0B [0, 0] and cmd 0x0C [0, 0]: wake and wake nudge.
-void bk3632_tx_wake(void);
-void bk3632_tx_wake_nudge(void);
-
 // MOT latch 0, then output: MOT stays low until the next frame releases it.
 void bk3632_tx_mot_hold_low(void);

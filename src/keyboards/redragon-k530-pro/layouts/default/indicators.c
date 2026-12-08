@@ -392,7 +392,7 @@ static void battery_task(void)
         bat_cable_seen = cable;
         bat_read_due   = true;
     }
-#ifdef K530_SLEEP_RF
+#ifdef K530_WIRELESS
     if (k530_sleep_state.count != bat_sleeps_seen) {
         bat_sleeps_seen = k530_sleep_state.count;
         bat_read_due    = true;

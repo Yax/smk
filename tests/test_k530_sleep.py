@@ -38,7 +38,6 @@ HFON, REGEN = 0x08, 0x01
 ENUSB = 0x80
 
 POWER_WAKE_INT4 = 0x01
-USER_SLEEP_RF = 1
 
 # kbdef.h pin masks
 KB_C = {"P2": 0x3E, "P3": 0x3F, "P5": 0x07}
@@ -49,7 +48,7 @@ LINK_OUT = {"P0": 0xA0, "P4": 0x80, "P7": 0x10}   # MOT, MOSI, SCK, CS
 LINK_IN = {"P0": 0x40, "P4": 0x04}                # MISO, ACK
 
 # k530_sleep_state_t offsets
-COUNT, MODE, WAKE, ROWS_REC, PINS = range(5)
+COUNT, WAKE = range(2)
 
 # Wireless idle sleep of `default` (kbdef.h): the timeout in LED frames, as the firmware derives it.
 KBDEF = Path(__file__).resolve().parent.parent / "src/keyboards/redragon-k530-pro/kbdef.h"
@@ -77,11 +76,8 @@ def setUpModule():
 class K530SleepSim(K530Sim, SleepSim):
     """K530Sim (board pins, boot) with the sleep helpers of test_sleep_core."""
 
-    def cfg_addr(self):
-        return self.sym_("k530_sleep_cfg")
-
     def state(self):
-        return self.get_xram(self.sym_("k530_sleep_state"), 5)
+        return self.get_xram(self.sym_("k530_sleep_state"), 2)
 
     def regs(self, addrs):
         return {a: self.get_sfr(a) for a in addrs}
@@ -179,7 +175,6 @@ class TestDefaultWirelessSleep(DefaultCase):
         run_scans(kb, 90, stop=kb.halt)
         self.assertEqual(kb.last_stop, kb.halt, "no sleep at the timeout")
         self.assertEqual(self.inactivity(), TIMEOUT_FRAMES)
-        self.assertEqual(kb.get_xram(kb.static("user_sleep", "last_mode"))[0], USER_SLEEP_RF)
 
     def test_idle_sleep_sends_nothing(self):
         self.assertEqual(self.to_sleep(), [])
@@ -259,14 +254,7 @@ class TestDefaultChargerSleep(DefaultCase):
 
 
 class TestDefaultSleepState(DefaultCase):
-    """Entry and wake state of the RF sleep (ported from the bench image's
-    tests to `default`)."""
-
-    def test_cfg_defaults(self):
-        """k530_sleep_cfg as `default` runs it: RF allowed, nothing sent before
-        the sleep, MOT low after the wake, K1a pull-up off."""
-        kb = self.kb
-        self.assertEqual(kb.get_xram(kb.cfg_addr(), 4), [0x02, 0, 1, 1])
+    """Entry and wake state of the RF sleep."""
 
     def assert_parked(self, p):
         """Pins at the halt, common to USB and RF sleep (p = ports())."""
@@ -303,12 +291,12 @@ class TestDefaultSleepState(DefaultCase):
         self.assertTrue(r[IEN0] & EX4)
         p = kb.ports()
         self.assert_parked(p)
-        self.assertEqual(p[("P1", "PCR")] & 0x01, 0, "P1.0 pull-up on (k1a_pullup_off 1)")
+        self.assertEqual(p[("P1", "PCR")] & 0x01, 0, "P1.0 pull-up on")
         self.assertEqual(p[("P0", "CR")] & 0x03, 0x03, "D+/D- not outputs")
         self.assertEqual(p[("P0", "L")] & 0x03, 0x00, "D+/D- not low")
 
     def test_state_record_and_interrupts_after_wake(self):
-        """After a key wake: the wake record (count, RF, INT4), EX4 off and
+        """After a key wake: the wake record (count, INT4), EX4 off and
         IEN1 back to its boot value."""
         kb = self.kb
         ien1 = kb.get_sfr(IEN1)
@@ -317,7 +305,6 @@ class TestDefaultSleepState(DefaultCase):
         self.wake_to_first_frame()
         s = kb.state()
         self.assertEqual(s[COUNT], 1)
-        self.assertEqual(s[MODE], USER_SLEEP_RF)
         self.assertEqual(s[WAKE], POWER_WAKE_INT4)
         self.assertFalse(kb.get_sfr(IEN0) & EX4, "EX4 left on")
         self.assertEqual(kb.get_sfr(IEN1), ien1, "IEN1 not restored")

@@ -2,7 +2,7 @@
 
 #ifdef SLEEP_ENABLE
 
-#    if !defined(K530_SLEEP_RF)
+#    ifndef K530_WIRELESS
 
 // No sleep in this image (ledwalk, layertest).
 user_sleep_mode_t user_sleep_supported(void)
@@ -17,68 +17,26 @@ void user_sleep_wake(void) {}
 
 #        include "kbdef.h"
 #        include "k530_sleep.h"
+#        include "k530_wireless.h"
 #        include "user_init.h"
 #        include "extint.h"
 #        include "power.h"
-#        include "usb.h"
 #        include "gpio.h"
-#        include "delay.h"
 #        include "bk3632_tx.h"
-#        ifdef K530_WIRELESS
-#            include "k530_wireless.h"
-#        endif
 
-// RF sleep (released USB, wireless transport), pins parked in the stock order
-// (redragon re/NOTES.md "Sleep: full sequence"). Every choice that is still open on the hardware is a field of
-// k530_sleep_cfg, so a test bench can change it without a new image.
-
-#        define K530_SLEEP_ALLOW_DEFAULT K530_SLEEP_ALLOW_RF
-
-__xdata k530_sleep_cfg_t k530_sleep_cfg = {
-    .allow           = K530_SLEEP_ALLOW_DEFAULT,
-    .rf_before       = K530_RF_BEFORE_NONE,
-    .rf_after        = K530_RF_AFTER_MOT_LOW,
-    .k1a_pullup_off  = 1,
-};
+// Wireless idle sleep: USB released, pins parked in the stock order, a key
+// press or release on the rows wakes the MCU. The USB transport never sleeps.
 
 __xdata k530_sleep_state_t k530_sleep_state;
 
-// sleep_task() calls user_sleep_supported() and then user_sleep_prepare() with
-// nothing in between, so prepare and wake use the mode decided here.
-// uint8_t, not the enum: one byte the tests can read.
-static __xdata uint8_t last_mode;
-
 user_sleep_mode_t user_sleep_supported(void)
 {
-    const uint8_t allow = k530_sleep_cfg.allow;
-    uint8_t       mode  = USER_SLEEP_NONE;
-
-#        ifdef K530_WIRELESS
-    // `default`: the transport decides, not the cable. Wireless (battery or a
-    // charger) sleeps after the idle timeout; USB never sleeps.
-    if ((allow & K530_SLEEP_ALLOW_RF) && k530_wireless_active()) {
-        mode = USER_SLEEP_RF;
-    }
-#        endif
-
-    last_mode = mode;
-    return (user_sleep_mode_t)mode;
+    return k530_wireless_active() ? USER_SLEEP_RF : USER_SLEEP_NONE;
 }
 
 void user_sleep_prepare(void)
 {
-    const uint8_t rf = (last_mode == USER_SLEEP_RF);
-
-#        ifdef K530_WIRELESS
-    if (rf) {
-        k530_wireless_sleep_prepare(); // empty key report if a key is down
-    }
-#        endif
-#        ifdef K530_SLEEP_RF
-    if (rf && k530_sleep_cfg.rf_before == K530_RF_BEFORE_0B) {
-        bk3632_tx_wake();
-    }
-#        endif
+    k530_wireless_sleep_prepare(); // empty key report if a key is down
 
     // LED sinks, columns and the unused outputs: latch low, output, pull-up off.
     GPIO_LOW(0, LED_SINKS_P0);
@@ -114,9 +72,7 @@ void user_sleep_prepare(void)
     GPIO_INPUT(5, (uint8_t)(CHARGE_STATUS_P5_5 | MODE_SW_B_P5_6));
     GPIO_PULLUP_OFF(5, (uint8_t)(CHARGE_STATUS_P5_5 | MODE_SW_B_P5_6));
     GPIO_INPUT(1, MODE_SW_A_P1_0);
-    if (k530_sleep_cfg.k1a_pullup_off) {
-        GPIO_PULLUP_OFF(1, MODE_SW_A_P1_0);
-    }
+    GPIO_PULLUP_OFF(1, MODE_SW_A_P1_0);
 
     LDO_CTRL = 0; // P7.7 (unused) stays high, as user_gpio_init() set it
 
@@ -135,50 +91,19 @@ void user_sleep_prepare(void)
 
 void user_sleep_wake(void)
 {
-    // First, while the columns are still low: which rows a key holds down.
-    // Rows 0-2 = P7.1-P7.3 -> bits 0-2, rows 3-4 = P5.3-P5.4 -> bits 3-4.
-    const uint8_t rows = (uint8_t)(((P7 & KB_ROWS_P7_MASK) >> 1) | (P5 & KB_ROWS_P5_MASK));
-    uint8_t       p7, pins;
-
     extint_wake_disable();
     user_gpio_init();
     // user_gpio_init() sets the P7.6 latch to 1 for a few us. On battery that is the
     // run level anyway; on cable power the supply it enables is not needed but harmless.
     LDO_CTRL = !(P7 & CABLE_DETECT_P7_5);
 
-    delay_us(10); // K1 pull-ups back on: let the inputs settle
-    p7   = P7;
-    pins = ((p7 & CABLE_DETECT_P7_5) ? 0x01 : 0) | ((p7 & LDO_CTRL_P7_6) ? 0x02 : 0) | ((P1 & MODE_SW_A_P1_0) ? 0x04 : 0) | ((P5 & MODE_SW_B_P5_6) ? 0x08 : 0);
+    bk3632_tx_mot_hold_low(); // as stock: MOT low until the next frame
+    k530_wireless_wake();
 
-#        ifdef K530_SLEEP_RF
-    // After a USB sleep the link is never touched.
-    if (last_mode == USER_SLEEP_RF) {
-        switch (k530_sleep_cfg.rf_after) {
-            case K530_RF_AFTER_MOT_LOW:
-                bk3632_tx_mot_hold_low(); // as stock: MOT low until the next frame
-                break;
-            case K530_RF_AFTER_0B:
-                bk3632_tx_wake();
-                break;
-            case K530_RF_AFTER_0C:
-                bk3632_tx_wake_nudge();
-                break;
-            default:
-                break;
-        }
-#        ifdef K530_WIRELESS
-        k530_wireless_wake();
-#        endif
-    }
-#        endif
-
-    k530_sleep_state.mode = last_mode;
     k530_sleep_state.wake = power_last_wake();
-    k530_sleep_state.rows = rows;
-    k530_sleep_state.pins = pins;
     k530_sleep_state.count++; // last: a reader that sees the new count sees the rest
 }
 
-#    endif // K530_SLEEP_RF
+#    endif // K530_WIRELESS
 
 #endif // SLEEP_ENABLE

@@ -36,9 +36,8 @@ keyboards += {
                 # transmit-only frames from wireless.c. USB with a live host, else
                 # wireless on the K1 link; the host LEDs go to the BK3632 in USB (CAP).
                 'wireless' : 'bk3632-tx',
-                # Wireless idle sleep only (user_sleep.c): RF sleep while the transport is
-                # wireless, never in USB (no K530_SLEEP_USB).
-                'cc_args' : ['-DK530_WIRELESS=1', '-DK530_SLEEP_RF=1'],
+                # Wireless transport and its idle sleep (user_sleep.c).
+                'cc_args' : ['-DK530_WIRELESS=1'],
             },
             # LED walk test image (no RGB matrix, no LED keys, never writes the settings): one LED position at a time (Stage B wiring check).
             'ledwalk' : {

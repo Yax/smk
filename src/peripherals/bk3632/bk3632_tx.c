@@ -122,16 +122,6 @@ void bk3632_tx_host_leds(uint8_t leds)
     tx_short(0x07, leds & 0x07, 0x00);
 }
 
-void bk3632_tx_wake(void)
-{
-    tx_short(0x0B, 0x00, 0x00);
-}
-
-void bk3632_tx_wake_nudge(void)
-{
-    tx_short(0x0C, 0x00, 0x00);
-}
-
 void bk3632_tx_mot_hold_low(void)
 {
     RF_BB_SPI_MOT = 0;
