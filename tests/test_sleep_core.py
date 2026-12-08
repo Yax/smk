@@ -32,27 +32,21 @@ from sim import Sim
 from devices import Air60Sim, P0
 
 # SFR addresses (src/sino51lib/sh68f90/sh68f90.h)
-IEN0, IEN1, CLKCON = 0xA8, 0xA9, 0xB2
+IEN0 = 0xA8
 EXF0, EXF1, IENC = 0xB6, 0xE8, 0xBA
 USBCON, USBIF1, USBADDR = 0x91, 0x92, 0x96
 P0CR = 0xE1
 PCON, PD = 0x87, 0x02
 
-ET2, EX4 = 0x01, 0x02          # IEN0 bits
-EUSB, EPWM3 = 0x01, 0x10       # IEN1 bits
-HFON = 0x08                    # CLKCON bit
+EX4 = 0x02                     # IEN0 bit
 GOSUSP, WKUP = 0x01, 0x02      # USBCON bits
 USBRSTIF, SUSPIF, RESMIF, SETUPIF, PUPIF = 0x01, 0x02, 0x04, 0x10, 0x80
-# src/smk/usb.c: the bus counts as suspended after this many SUSPIFs in a row
-USB_SUSPEND_SLEEP_IRQS = 202
-SOFIF = 0x08
 
 POWER_WAKE_INT4, POWER_WAKE_USB_RESUME = 0x01, 0x02
 
 SETUP_BUF = 0x1100
 GET_STATUS_DEVICE = [0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00]
 SET_FEATURE_REMOTE_WAKEUP = [0x00, 0x03, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]
-CLEAR_FEATURE_REMOTE_WAKEUP = [0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]
 
 
 def setUpModule():
@@ -119,21 +113,11 @@ class SleepSim(Air60Sim):
         if self.stopped_at(out) != a:
             raise AssertionError("main loop did not come round (stopped at %r)" % (self.stopped_at(out),))
 
-    def usb_irq(self, flags, setup=GET_STATUS_DEVICE, prime=True):
+    def usb_irq(self, flags, setup=GET_STATUS_DEVICE):
         """Raise USBIF1 `flags` together with SETUPIF (the only flag the model
-        vectors on) and a setup packet; the interrupt runs on the next run.
-        With SUSPIF and `prime`, the SUSPIF run is preset so this SUSPIF is
-        the one that marks the bus suspended (one interrupt instead of 202)."""
-        if (flags & SUSPIF) and prime:
-            self.set_suspend_run(USB_SUSPEND_SLEEP_IRQS - 1)
+        vectors on) and a setup packet; the interrupt runs on the next run."""
         self.cmd("set mem xram 0x%x %s" % (SETUP_BUF, " ".join("0x%02x" % b for b in setup)))
         self.set_sfr(USBIF1, (self.get_sfr(USBIF1) or 0) | flags | SETUPIF)
-
-    def set_suspend_run(self, n):
-        self.cmd("set mem xram 0x%x 0x%02x" % (self.static("usb", "usb_suspend_run"), n))
-
-    def suspend_run(self):
-        return self.get_xram(self.static("usb", "usb_suspend_run"))[0]
 
     def control(self, setup):
         self.usb_irq(0, setup)
@@ -223,23 +207,6 @@ class TestUsbSleep(SleepCase):
         self.assertEqual(kb.get_sfr(EXF0), 0x40)
         self.assertTrue(kb.get_sfr(IEN0) & EX4, "EX4 armed at the halt")
 
-    def _key_wake_wkup(self):
-        kb = self.kb
-        kb.usb_sleep_to_halt()
-        kb.clear_wkup()
-        kb.int4_wake()
-        wkup = bool(kb.get_sfr(USBCON) & WKUP)
-        kb.loops(1)
-        return wkup
-
-    def test_wkup_needs_remote_wakeup(self):
-        kb = self.kb
-        self.assertFalse(self._key_wake_wkup(), "WKUP without the host's permission")
-        kb.control(SET_FEATURE_REMOTE_WAKEUP)
-        self.assertTrue(self._key_wake_wkup(), "WKUP after SET_FEATURE(DEVICE_REMOTE_WAKEUP)")
-        kb.control(CLEAR_FEATURE_REMOTE_WAKEUP)
-        self.assertFalse(self._key_wake_wkup(), "WKUP after CLEAR_FEATURE(DEVICE_REMOTE_WAKEUP)")
-
     def test_no_wkup_on_usb_resume_wake(self):
         kb = self.kb
         kb.control(SET_FEATURE_REMOTE_WAKEUP)
@@ -253,86 +220,11 @@ class TestUsbSleep(SleepCase):
         self.assertTrue(wake & POWER_WAKE_USB_RESUME, "wake cause 0x%02x" % wake)
         self.assertFalse(wake & POWER_WAKE_INT4, "wake cause 0x%02x" % wake)
 
-    def test_ien1_restored_after_wake(self):
-        kb = self.kb
-        # A board interrupt the sleep must give back (on the K530 bridge it is
-        # _EPWM2). Not _EPWM2 here: the Air60 runs the PWM2 bank with PWM2IF
-        # set, so the unused PWM2 handler would clear the bit at once. The
-        # model has no PWM3 source, so _EPWM3 stays as set.
-        kb.bit_sfr(IEN1, EPWM3, True)
-        before = kb.get_sfr(IEN1)
-        self.assertEqual(before, EUSB | EPWM3)
-        kb.usb_sleep_to_halt()
-        self.assertEqual(kb.get_sfr(IEN1), EUSB)
-        kb.int4_wake()
-        self.assertEqual(kb.get_sfr(IEN1), before)
-
     def test_int4_isr_is_one_shot(self):
         kb = self.kb
         kb.usb_sleep_to_halt()
         kb.int4_wake()
         self.assertFalse(kb.get_sfr(IEN0) & EX4, "EX4 still set when user_sleep_wake runs")
-
-    def test_hfon_option_usb(self):
-        kb = self.kb
-        kb.usb_sleep_to_halt()
-        self.assertFalse(kb.get_sfr(CLKCON) & HFON, "default: HFON off in USB sleep")
-        kb.int4_wake()
-        kb.loops(1)
-        kb.cmd("set mem xram 0x%x 0x01" % kb.static("power", "usb_sleep_hfon"))
-        kb.usb_sleep_to_halt()
-        self.assertTrue(kb.get_sfr(CLKCON) & HFON, "option on: HFON stays on in USB sleep")
-
-    def test_suspend_counter_saturates(self):
-        kb = self.kb
-        # Not configured, so no SUSPIF starts a sleep: count interrupts only.
-        kb.cmd("set mem xram 0x%x 0x00" % kb._a("usb_device_state"))
-        counter = kb.sym_("usb_suspend_irqs")
-        kb.cmd("set mem xram 0x%x 0x00" % counter)
-        kb.cmd("set mem xram 0x%x %s" % (SETUP_BUF, " ".join("0x%02x" % b for b in GET_STATUS_DEVICE)))
-        # One batch: a never-true condition at kb_update_switches raises
-        # SUSPIF + SETUPIF on every main loop; usb_task stops after 300 loops.
-        raise_irq = '"(sfr[0x%x]=0x%x)*0"' % (USBIF1, SUSPIF | SETUPIF)
-        out = kb.batch(["delete",
-                        "break 0x%x 1 if %s" % (kb._a("kb_update_switches"), raise_irq),
-                        "break 0x%x 300" % kb._a("usb_task"), "run"])[-1]
-        kb.cmd("delete")
-        self.assertEqual(kb.stopped_at(out), kb._a("usb_task"))
-        self.assertEqual(kb.get_xram(counter)[0], 255)
-
-    def _sleeps_within(self, loops=5):
-        kb = self.kb
-        a = kb._a("usb_task")
-        out = kb.batch(["delete", "break 0x%x" % kb.halt, "break 0x%x %d" % (a, loops), "run"])[-1]
-        kb.cmd("delete")
-        return kb.stopped_at(out) == kb.halt
-
-    def test_sleep_needs_a_run_of_suspends(self):
-        """Like stock: one SUSPIF is no sleep; the 202nd in a row is. A RESMIF or
-        SOF restarts the run, and the run after a wake starts from zero (a key wake
-        must stay awake while the host resumes the hubs above it)."""
-        kb = self.kb
-        kb.usb_irq(SUSPIF, prime=False)
-        self.assertFalse(self._sleeps_within(), "slept on the first SUSPIF")
-        self.assertEqual(kb.suspend_run(), 1)
-        kb.set_suspend_run(USB_SUSPEND_SLEEP_IRQS - 2)
-        kb.usb_irq(RESMIF)
-        kb.loops(1)
-        self.assertEqual(kb.suspend_run(), 0, "RESMIF did not restart the run")
-        kb.set_suspend_run(USB_SUSPEND_SLEEP_IRQS - 2)
-        kb.usb_irq(SOFIF)
-        kb.loops(1)
-        self.assertEqual(kb.suspend_run(), 0, "SOF did not restart the run")
-        kb.set_suspend_run(USB_SUSPEND_SLEEP_IRQS - 2)
-        kb.usb_irq(SUSPIF, prime=False)
-        self.assertFalse(self._sleeps_within(), "slept one SUSPIF early")
-        kb.usb_irq(SUSPIF, prime=False)
-        self.assertTrue(self._sleeps_within(), "no sleep at the end of the run")
-        self.assertEqual(kb.suspend_run(), 0)
-        kb.wake()
-        kb.run_to(kb.sym_("user_sleep_wake"))
-        kb.usb_irq(SUSPIF, prime=False)
-        self.assertFalse(self._sleeps_within(), "slept again on the first SUSPIF after a wake")
 
     def test_resume_during_entry_wakes_and_clears_gosusp(self):
         kb = self.kb
@@ -368,28 +260,8 @@ class TestUsbSleep(SleepCase):
         self.assertTrue(kb.get_sfr(USBCON) & WKUP, "key wake with remote wakeup allowed drives WKUP")
         self.assertFalse(kb.get_sfr(IEN0) & EX4)
 
-    def test_tick_not_resumed_if_it_was_off(self):
-        kb = self.kb
-        kb.bit_sfr(IEN0, ET2, False)
-        kb.usb_sleep_to_halt()
-        kb.int4_wake()
-        kb.loops(1)
-        self.assertFalse(kb.get_sfr(IEN0) & ET2, "tick resumed though it was off")
-        kb.bit_sfr(IEN0, ET2, True)
-        kb.usb_sleep_to_halt()
-        kb.int4_wake()
-        kb.loops(1)
-        self.assertTrue(kb.get_sfr(IEN0) & ET2, "tick not resumed though it was on")
-
-
 class TestRfSleep(SleepCase):
     usb = False
-
-    def test_hfon_option_rf(self):
-        kb = self.kb
-        kb.cmd("set mem xram 0x%x 0x01" % kb.static("power", "usb_sleep_hfon"))
-        kb.rf_sleep_to_halt()
-        self.assertFalse(kb.get_sfr(CLKCON) & HFON, "release sleep always clears HFON")
 
     def _rf_entry_to_clock_tree_stop(self):
         kb = self.kb

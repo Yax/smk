@@ -20,8 +20,5 @@ void power_enter_powerdown(powerdown_mode_t mode);
 // what woke the last power_enter_powerdown(); 0 when no known source did (a D+/D- glitch).
 uint8_t power_last_wake(void);
 
-// keep the 24 MHz RC (CLKCON.HFON) running through a USB-alive sleep, as the stock firmware does. Default off.
-void power_set_usb_sleep_hfon(bool keep);
-
 // drive D+/D- low through a USB-released sleep, as the stock firmware does. Default off.
 void power_set_release_usb_pins_low(bool low);

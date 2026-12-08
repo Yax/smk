@@ -34,12 +34,6 @@ void usb_irq_dispatch(void);
 
 extern __bit usb_suspended;
 
-// true while the host allows remote wakeup (SET_FEATURE(DEVICE_REMOTE_WAKEUP)).
-bool usb_remote_wakeup_enabled(void);
-
-// SUSPIF interrupts seen, configured or not; stops at 255. Only its reader clears it.
-extern volatile uint8_t usb_suspend_irqs;
-
 // POWER_WAKE_USB_* bus events seen by the USB interrupt; power.c clears it before a power-down.
 extern volatile uint8_t usb_wake_events;
 

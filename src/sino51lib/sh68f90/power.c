@@ -14,19 +14,12 @@
 
 static volatile uint8_t int4_woke;
 static uint8_t          last_wake;
-static uint8_t          ien1_saved;
 // uint8_t, not bool: SDCC puts a bool in bit space, which the simulator tests cannot address.
-static uint8_t usb_sleep_hfon;
 static uint8_t release_usb_pins_low;
 
 uint8_t power_last_wake(void)
 {
     return last_wake;
-}
-
-void power_set_usb_sleep_hfon(bool keep)
-{
-    usb_sleep_hfon = keep;
 }
 
 void power_set_release_usb_pins_low(bool low)
@@ -49,15 +42,12 @@ static void usb_park(powerdown_mode_t mode)
     }
 }
 
-static void clock_tree_stop(powerdown_mode_t mode)
+static void clock_tree_stop(void)
 {
     CLKCON &= ~_FS;
     PLLCON &= ~_PLLFS;
     PLLCON &= ~_PLLON;
-    // a released bus needs no clock; a live one may keep the RC up like stock
-    if (mode == POWERDOWN_RELEASE_USB || !usb_sleep_hfon) {
-        CLKCON &= ~_HFON;
-    }
+    CLKCON &= ~_HFON;
 }
 
 static void wake_sources_arm(powerdown_mode_t mode)
@@ -100,15 +90,15 @@ static void usb_resume(powerdown_mode_t mode)
 {
     USBIF1 &= ~_SUSPIF;
     USBCON &= ~_GOSUSP;
-    // Resume signalling is only ours to drive for a key wake on a live bus whose host allowed it
-    // (SET_FEATURE(DEVICE_REMOTE_WAKEUP)); a host-resumed bus needs none.
-    if (mode == POWERDOWN_KEEP_USB_ALIVE && int4_woke && usb_remote_wakeup_enabled()) {
+    // Resume signalling is only ours to drive for a key wake on a live bus.
+    if (mode == POWERDOWN_KEEP_USB_ALIVE && int4_woke) {
         USBCON |= _WKUP;
     }
     int4_woke = 0;
 
     if (mode == POWERDOWN_KEEP_USB_ALIVE) {
-        USBIE1        = USBIE1_RESUME_ARM;
+        USBIE1 = USBIE1_RESUME_ARM;
+        IEN1 |= _EUSB;
         usb_suspended = 0;
         return;
     }
@@ -124,11 +114,8 @@ static void usb_resume(powerdown_mode_t mode)
 
 void power_enter_powerdown(powerdown_mode_t mode)
 {
-    // wake_sources_arm() overwrites IEN1; the board's other interrupts (e.g. a PWM time base) must come back.
-    ien1_saved = IEN1;
-
     usb_park(mode);
-    clock_tree_stop(mode);
+    clock_tree_stop();
     wake_sources_arm(mode);
 
     watchdog_kick();
@@ -149,8 +136,6 @@ void power_enter_powerdown(powerdown_mode_t mode)
     clock_wake_restart();
     last_wake = (int4_woke ? POWER_WAKE_INT4 : 0) | usb_wake_events;
     usb_resume(mode);
-
-    IEN1 = ien1_saved | _EUSB;
 }
 
 void int4_interrupt_handler(void) __interrupt(_INT_INT4)

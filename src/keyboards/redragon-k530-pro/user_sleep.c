@@ -2,9 +2,9 @@
 
 #ifdef SLEEP_ENABLE
 
-#    if !defined(K530_SLEEP_USB) && !defined(K530_SLEEP_RF)
+#    if !defined(K530_SLEEP_RF)
 
-// No sleep in this image (default, minimal, ledwalk).
+// No sleep in this image (ledwalk, layertest).
 user_sleep_mode_t user_sleep_supported(void)
 {
     return USER_SLEEP_NONE;
@@ -31,24 +31,11 @@ void user_sleep_wake(void) {}
 #            include "k530_wireless.h"
 #        endif
 
-// USB sleep (bus suspended, cable in) and RF sleep (released USB, battery),
-// pins parked in the stock order (redragon re/NOTES.md "Sleep: full
-// sequence"). Every choice that is still open on the hardware is a field of
+// RF sleep (released USB, wireless transport), pins parked in the stock order
+// (redragon re/NOTES.md "Sleep: full sequence"). Every choice that is still open on the hardware is a field of
 // k530_sleep_cfg, so a test bench can change it without a new image.
 
-#        ifndef K530_SLEEP_ALLOW_DEFAULT
-#            ifdef K530_SLEEP_USB
-#                define K530_SLEEP_ALLOW_DEFAULT_USB K530_SLEEP_ALLOW_USB
-#            else
-#                define K530_SLEEP_ALLOW_DEFAULT_USB 0
-#            endif
-#            ifdef K530_SLEEP_RF
-#                define K530_SLEEP_ALLOW_DEFAULT_RF K530_SLEEP_ALLOW_RF
-#            else
-#                define K530_SLEEP_ALLOW_DEFAULT_RF 0
-#            endif
-#            define K530_SLEEP_ALLOW_DEFAULT (K530_SLEEP_ALLOW_DEFAULT_USB | K530_SLEEP_ALLOW_DEFAULT_RF)
-#        endif
+#        define K530_SLEEP_ALLOW_DEFAULT K530_SLEEP_ALLOW_RF
 
 #        define IENC_ROWS_P70 0xF3 // the five rows + P7.0 (stock)
 #        define IENC_ROWS     0xF2 // the five rows only
@@ -83,28 +70,7 @@ user_sleep_mode_t user_sleep_supported(void)
     if ((allow & K530_SLEEP_ALLOW_RF) && k530_wireless_active()) {
         mode = USER_SLEEP_RF;
     }
-#        else
-    // P7 read as a byte (the simulator models the P7.5 level for byte reads only).
-    // The K1 switch never decides: cable and host state only.
-    if (P7 & CABLE_DETECT_P7_5) {
-#        ifdef K530_SLEEP_USB
-        if ((allow & K530_SLEEP_ALLOW_USB) && usb_is_configured()) {
-            mode = USER_SLEEP_USB;
-        }
 #        endif
-    } else {
-#        ifdef K530_SLEEP_RF
-        if (allow & K530_SLEEP_ALLOW_RF) {
-            mode = USER_SLEEP_RF;
-        }
-#        endif
-    }
-#        ifdef K530_SLEEP_RF
-    if (allow & K530_SLEEP_FORCE_RF) {
-        mode = USER_SLEEP_RF;
-    }
-#        endif
-#        endif // K530_WIRELESS
 
     last_mode = mode;
     return (user_sleep_mode_t)mode;
@@ -114,7 +80,6 @@ void user_sleep_prepare(void)
 {
     const uint8_t rf = (last_mode == USER_SLEEP_RF);
 
-    power_set_usb_sleep_hfon(k530_sleep_cfg.usb_hfon);
     power_set_release_usb_pins_low(k530_sleep_cfg.rf_usb_pins_low);
 
 #        ifdef K530_WIRELESS
@@ -226,6 +191,6 @@ void user_sleep_wake(void)
     k530_sleep_state.count++; // last: a reader that sees the new count sees the rest
 }
 
-#    endif // K530_SLEEP_USB || K530_SLEEP_RF
+#    endif // K530_SLEEP_RF
 
 #endif // SLEEP_ENABLE

@@ -364,17 +364,7 @@ __bit        usb_suspended;
 // the last look" (the K530's wired/wireless decision, as stock uses SOF).
 static volatile __bit usb_sof_flag;
 
-volatile uint8_t usb_suspend_irqs;
 volatile uint8_t usb_wake_events;
-
-// Like stock: the bus counts as suspended only after a run of SUSPIFs (one every ~4 ms while the
-// bus is idle) with no SOF, resume or reset in between. After a key wake this keeps the board
-// awake while the host resumes the upstream hubs; on one SUSPIF it slept again before the
-// host's resume arrived, and the host reset the port.
-#ifndef USB_SUSPEND_SLEEP_IRQS
-#    define USB_SUSPEND_SLEEP_IRQS 202
-#endif
-static uint8_t usb_suspend_run;
 #ifdef ISP_ENABLE
 static __bit usb_isp_requested;
 static __bit ep0_isp_pending;
@@ -406,7 +396,6 @@ static void usb_reset_state(void)
     interface1_protocol  = 0;
     usb_remote_wakeup    = 0;
     usb_suspended        = 0;
-    usb_suspend_run      = 0;
     idle_time            = 0;
 #ifdef ISP_ENABLE
     ep0_isp_pending = 0;
@@ -516,11 +505,6 @@ uint8_t usb_device_state_get_protocol()
     return interface0_protocol;
 }
 
-bool usb_remote_wakeup_enabled(void)
-{
-    return usb_remote_wakeup;
-}
-
 bool usb_is_configured(void)
 {
     return usb_device_state == USB_DEVICE_STATE_CONFIGURED;
@@ -553,25 +537,19 @@ void usb_irq_dispatch(void)
         if (enum_quiet_ticks) {
             enum_quiet_ticks--;
         }
-        usb_suspended   = 0; // a SOF means the host is driving the bus again
-        usb_suspend_run = 0;
-        usb_sof_flag    = 1;
+        usb_suspended = 0; // a SOF means the host is driving the bus again
+        usb_sof_flag  = 1;
     }
 
     if (if1 & _RESMIF) {
         USBIF1 &= ~_RESMIF;
-        usb_suspend_run = 0;
         usb_wake_events |= POWER_WAKE_USB_RESUME;
     }
 
     if (if1 & _SUSPIF) {
         USBIF1 &= ~_SUSPIF;
-        if (usb_suspend_irqs != 255) {
-            usb_suspend_irqs++;
-        }
-        if (usb_device_state == USB_DEVICE_STATE_CONFIGURED && ++usb_suspend_run >= USB_SUSPEND_SLEEP_IRQS) {
-            usb_suspended   = 1;
-            usb_suspend_run = 0; // the run after a wake starts from zero
+        if (usb_device_state == USB_DEVICE_STATE_CONFIGURED) {
+            usb_suspended = 1;
         }
     }
 

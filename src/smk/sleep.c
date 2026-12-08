@@ -65,13 +65,6 @@ void sleep_note_activity(void)
     activity_seen = 1;
 }
 
-void sleep_request_now(void)
-{
-    // activity_seen first: a frame that sees it would clear sleep_requested again
-    activity_seen   = 0;
-    sleep_requested = 1;
-}
-
 static bool sleep_due(user_sleep_mode_t mode)
 {
     switch (mode) {
@@ -124,7 +117,6 @@ void sleep_task(void)
     }
 #    endif
 
-    const bool tick_was_running = tick_running();
     tick_pause();
     indicators_pwm_disable();
 
@@ -133,9 +125,7 @@ void sleep_task(void)
     user_sleep_wake();
 
     indicators_pwm_enable();
-    if (tick_was_running) {
-        tick_resume();
-    }
+    tick_resume();
 
 #    if defined(RF_ENABLED) && !defined(SLEEP_RF_BOARD_LINK)
     if (powerdown == POWERDOWN_RELEASE_USB) {

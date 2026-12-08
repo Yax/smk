@@ -4,7 +4,7 @@
 
 // K530 Pro sleep settings and wake record (user_sleep.c). Both live in XRAM at
 // fixed .map symbols so a test bench can set the options and read what
-// happened. Only built with K530_SLEEP_USB or K530_SLEEP_RF.
+// happened. Only built with K530_SLEEP_RF.
 
 #define K530_SLEEP_ALLOW_USB 0x01
 #define K530_SLEEP_ALLOW_RF  0x02
@@ -37,7 +37,7 @@ typedef struct {
     uint8_t pins;  // after wake: bit0 P7.5, bit1 P7.6, bit2 K1a P1.0, bit3 K1b P5.6
 } k530_sleep_state_t;
 
-#if defined(K530_SLEEP_USB) || defined(K530_SLEEP_RF)
+#ifdef K530_SLEEP_RF
 extern __xdata k530_sleep_cfg_t   k530_sleep_cfg;
 extern __xdata k530_sleep_state_t k530_sleep_state;
 #endif
