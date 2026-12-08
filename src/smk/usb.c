@@ -360,8 +360,8 @@ uint8_t            interface1_protocol;
 // Host-controlled remote-wakeup enable, per SET/CLEAR_FEATURE.
 static __bit usb_remote_wakeup;
 __bit        usb_suspended;
-// Set by every SOF, cleared by usb_take_sof(): "the host drove the bus since
-// the last look" (the K530's wired/wireless decision, as stock uses SOF).
+// Set by every SOF, cleared by usb_take_sof(): the host drove the bus since
+// the last look (e.g. a board's wired/wireless decision).
 static volatile __bit usb_sof_flag;
 
 volatile uint8_t usb_wake_events;

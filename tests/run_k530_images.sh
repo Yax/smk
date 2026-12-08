@@ -87,7 +87,7 @@ if [ "$no_stock" -eq 1 ]; then
 elif [ -z "${SMK_STOCK_BOOTLOADER:-}" ] || [ ! -f "$SMK_STOCK_BOOTLOADER" ]; then
     echo "$0: SMK_STOCK_BOOTLOADER is ${SMK_STOCK_BOOTLOADER:+not a file: }${SMK_STOCK_BOOTLOADER:-not set}." >&2
     echo "Set it to the stock bootloader dump, for example" >&2
-    echo "  SMK_STOCK_BOOTLOADER=/home/yacine/redragon/dumps/k530pro_bootloader.hex $0 $1" >&2
+    echo "  SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex $0 $1" >&2
     echo "or pass --no-stock-bootloader (the run is then INCOMPLETE, never PASS). Nothing was run." >&2
     exit 2
 fi

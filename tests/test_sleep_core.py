@@ -289,7 +289,7 @@ class TestRfSleep(SleepCase):
         print("\n  held key: clock_tree_stop -> user_sleep_wake in %s ticks" % ticks)
 
     def test_usb_pins_left_alone_by_default(self):
-        """Without POWER_RELEASE_USB_PINS_LOW (the K530 tests cover it) D+/D- are not driven."""
+        """Without the board option POWER_RELEASE_USB_PINS_LOW, D+/D- are not driven."""
         kb = self.kb
         kb.rf_sleep_to_halt()
         self.assertEqual(kb.get_sfr(P0CR) & 0x03, 0x00, "D+/D- outputs at the halt")

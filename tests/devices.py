@@ -636,7 +636,7 @@ class K530Sim(Air60Sim):
             self.matrix.p7_idle &= ~(1 << K530_CABLE_BIT)
         self.set_pin(P7, self.matrix.p7_idle)
 
-    # Stock bootloader ISP entry (redragon re/NOTES.md "ISP entry contract").
+    # ISP entry of the stock bootloader.
     # Not part of the smk image: a breakpoint there catches the jump.
     ISP_ENTRY = 0xFF00
 
