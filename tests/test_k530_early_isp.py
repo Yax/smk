@@ -43,7 +43,7 @@ TAB, ONE, BSLS, CAPS = (0, 1), (1, 0), (13, 1), (0, 2)  # share Esc's column / r
 ESCAPE_KEYS = (ESC, ENTER)
 
 # The stock bootloader hands the app CLKCON = 0x0C (24 MHz RC, PLL off) after a
-# cold boot (redragon re/NOTES.md "Cold boot").
+# cold boot.
 STOCK_ENTRY_SFRS = {CLKCON: HFON | FS}
 
 SAMPLES = 8                         # row samples per escape key

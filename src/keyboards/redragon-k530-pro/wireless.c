@@ -81,7 +81,7 @@
 #define HOST_LEDS_MASK 0x07 // bit 0 Num, bit 1 Caps, bit 2 Scroll
 #define HOST_LEDS_NONE 0xA5 // never a masked LED byte: forces the next send
 
-// Not static: the state dump and the simulator tests read them.
+// Not static: the state dump reads the first three, the tests all of them.
 uint8_t wl_transport = TRANSPORT_NONE;
 uint8_t wl_link      = LINK_NONE; // link sent with cmd 0x01 (LINK_NONE: none since USB/boot)
 uint8_t wl_k1_link   = LINK_NONE; // accepted K1 link
@@ -229,10 +229,9 @@ static void send_release(bool phantom)
     bk3632_tx_frame(CMD_KEYS, payload, KEY_PAYLOAD);
 }
 
-// cmd 0x05 [0, 0, 0, 0, 0, 1, consumer lo, hi, system lo, hi] (stock layout for
-// the consumer usage, verified on the dongle); all zero = release. The system
-// usage in bytes 8-9 follows smk's rf_send_consumer_system: UNTESTED on this
-// module.
+// cmd 0x05 [0, 0, 0, 0, 0, 1, consumer lo, hi, system lo, hi]; all zero =
+// release. The consumer usage works on the dongle; the system usage in bytes
+// 8-9 follows smk's rf_send_consumer_system and is untested on this module.
 static void send_extra(__xdata wl_extra_t *e)
 {
     payload_clear(CONSUMER_PAYLOAD);

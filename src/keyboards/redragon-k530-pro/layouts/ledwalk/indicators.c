@@ -16,7 +16,7 @@
 // Each subframe: stop the PWM, clear every sink, load the column duties, raise
 // exactly one sink, start the PWM again. So at most one sink is ever high.
 
-// Walk rows: 0 = the extra LED row X (stock LED row 0), 1-5 = smk LED rows 0-4.
+// Walk rows: 0 = the extra LED row X, 1-5 = smk LED rows 0-4.
 #define WALK_ROWS   6
 #define WALK_COLORS 3
 #define WALK_COLS   MATRIX_COLS

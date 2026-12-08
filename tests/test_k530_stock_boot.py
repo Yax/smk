@@ -7,8 +7,7 @@ together in one simulator session, laid out as on the chip: ROM 0x0000 holds
 application's own reset target (the marker the bootloader checks before it
 starts the application). These are the only two patches to the image; the
 bootloader's own bytes are never changed (the report-5 test also parks the CPU
-on a NOP sled in unused application ROM, as tests/sim.py does). Details:
-redragon re/NOTES.md "ISP entry contract".
+on a NOP sled in unused application ROM, as tests/sim.py does).
 
 The stock bootloader is copyrighted and is not part of this repository. Its
 path comes only from the environment; without it the module skips:
@@ -36,7 +35,7 @@ from devices import K530Sim
 FIRMWARE = find_board_firmware("redragon-k530-pro")
 STOCK_BOOTLOADER = os.environ.get("SMK_STOCK_BOOTLOADER")
 
-# Flash layout of the stock bootloader (redragon re/NOTES.md "ISP entry contract").
+# Flash layout of the stock bootloader.
 BOOT_BASE = 0xF000           # bootloader, 4 KiB; also its reset entry
 BOOT_SIZE = 0x1000
 APP_VECTOR = 0xEFFB          # `ljmp <app reset target>` marks a bootable app
@@ -193,7 +192,7 @@ class TestK530StockBoot(unittest.TestCase):
         and never jumps to the ISP entry."""
         main = self.kb.sym["main"]
         self.assertEqual(self.power_on(), [APP_VECTOR, main])
-        # The hand-over state the app starts from (re/NOTES.md "Cold boot"):
+        # The hand-over state the app starts from:
         # 24 MHz RC, regulator and PLL off, EA = 0, SP = 0x70.
         h = self.handover
         self.assertEqual(h[CLKCON], HFON | FS)

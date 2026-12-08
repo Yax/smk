@@ -10,8 +10,8 @@ keyboards += {
         'platform' : 'sh68f90',
         'isp_device' : 'redragon-k530-draconic-pro',  # sinowisp's spec for 258a:0049
         # startup.c calls startup_early_hook() (early_isp.c) before any data init.
-        # NVM_RECORD_VERSION 1 (src/nvm/flash/nvm.c): drops the settings saved by
-        # earlier images once (magic 5A A4), so the new LED defaults show.
+        # NVM_RECORD_VERSION 1 (src/nvm/flash/nvm.c): a settings record of
+        # version 0 is dropped once.
         # Sleep (sh68f90 power.c, extint.c): D+/D- driven low while USB is released,
         # and the key wake on both edges, so a key held into the sleep does not wake
         # it again; a press or a release does.
@@ -32,20 +32,21 @@ keyboards += {
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
                 'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/dump.c', 'wireless.c', 'battery.c'),
-                # BK3632 without the core's RF link (rf_init, status reads, ACK waits):
-                # transmit-only frames from wireless.c. USB with a live host, else
-                # wireless on the K1 link; the host LEDs go to the BK3632 in USB (CAP).
+                # This BK3632 never answers: transmit-only frames (wireless.c), not
+                # the core's RF link. USB with a live host, else wireless on the K1
+                # link; in USB the host LEDs go to the BK3632 (CAP).
                 'wireless' : 'bk3632-tx',
                 # Wireless transport and its idle sleep (user_sleep.c).
                 'cc_args' : ['-DK530_WIRELESS=1'],
             },
-            # LED walk test image (no RGB matrix, no LED keys, never writes the settings): one LED position at a time (Stage B wiring check).
+            # LED wiring check: one LED position at a time (no RGB matrix, never
+            # writes the settings).
             'ledwalk' : {
                 'dir' : kb_dir / 'layouts/ledwalk',
                 'src' : files('layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),
             },
-            # Layer stack test keymap, for the simulator only (tests/test_k530_layers.py), never flashed:
-            # no LEDs (no indicators.c), never writes the settings.
+            # Layer stack test keymap for the simulator tests (test_k530_layers.py),
+            # never flashed: no LEDs, never writes the settings.
             'layertest' : {
                 'dir' : kb_dir / 'layouts/layertest',
                 'src' : files('layouts/layertest/layout.c'),

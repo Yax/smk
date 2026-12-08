@@ -11,14 +11,12 @@
 #include "battery.h"
 #include <string.h>
 
-// RGB matrix, derived from nuphy-air60's: no underglow, no battery or RF
-// status. LED (row n, column c) is the LED under key (column c, row n): the
-// identity map (redragon/re/NOTES.md). LED row X (the extra stock LED row 0)
-// stays low and is never enabled.
+// RGB matrix, derived from nuphy-air60's: no underglow, no RF status. LED
+// (row n, column c) is the LED under key (column c, row n). LED row X (the
+// extra LED row of the reference design) stays low and is never enabled.
 
 // Colour plane -> sink pin of LED row n (kbdef.h RGB_R<n>R/G/B). Planes 0/1/2
-// are the framebuffer's R/G/B. Stage B: if the board shows a colour wrong, fix
-// the order here and nowhere else.
+// are the framebuffer's R/G/B.
 #define PLANE0_SINK(n) RGB_R##n##R
 #define PLANE1_SINK(n) RGB_R##n##G
 #define PLANE2_SINK(n) RGB_R##n##B
@@ -43,9 +41,8 @@
 // (idle level low) and DUTY1 = 0 (user_init.c). Per the SH68F90 datasheet
 // (8.2, notes 4 and 6) the pin then goes high at the start of each period and
 // low again after DUTY2 counts; DUTY2 = 0 = DUTY1 gives no edge, so the pin
-// stays low. The LED is lit while its column is high (stock does the same,
-// redragon re/NOTES.md "Duty encoding"), so fb = 0 is off and fb = 255 is
-// ~99.6 % on (period 0x0100, user_init.c).
+// stays low. The LED is lit while its column is high, so fb = 0 is off and
+// fb = 255 is ~99.6 % on (period 0x0100, user_init.c).
 #define LED_DUTY(v) (uint16_t)(v)
 
 #include LED_GEOMETRY_HEADER
@@ -104,8 +101,7 @@ static const uint8_t bat_keys_of_k[] = {1, 1, 1, 1, 1, 1, 2, 4, 6, 8};
 
 static volatile bool bat_active; // the bar or a dark reading owns the LEDs
 static volatile bool bat_bar;    // the bar shows after the lead-in; false: dark to the end (a reading only)
-// Subframes left; the LED tick counts it while bat_active. Not static: the
-// simulator tests shorten the wait.
+// Subframes left; the LED tick counts it while bat_active. Not static: a test hook.
 uint16_t bat_ticks;
 
 // Low-battery mode (battery.c): the LED effect is off and Esc pulses red (the
@@ -128,8 +124,7 @@ static uint8_t       low_red;   // Esc red of this paint
 
 static user_settings_t led_saved; // the settings as the flash record holds them (or the boot defaults)
 static volatile bool   led_save_wait, led_save_due;
-// Subframes left; the LED tick counts it while led_save_wait. Not static: the
-// simulator tests shorten the wait.
+// Subframes left; the LED tick counts it while led_save_wait. Not static: a test hook.
 uint16_t led_save_ticks;
 
 static void led_settings_changed(void)
@@ -523,7 +518,7 @@ static void led_regen_one()
     } while (0)
 
 // Raises the one sink of (led_row, led_color). Every sink must already be low.
-// Not static: the simulator tests stop at its return.
+// Not static: a test hook.
 void led_enable_sink(void)
 {
     switch (led_row) {

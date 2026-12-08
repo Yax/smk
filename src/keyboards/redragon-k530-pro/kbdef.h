@@ -5,41 +5,36 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// Redragon K530 RGB PRO. Pins from the stock firmware (redragon/re/NOTES.md);
-// smk row n = stock row n + 1. Same reference PCB as the NuPhy Air60 v1.
+// Redragon K530 RGB PRO: SH68F90A (marked BYK916) and a BK3632 radio, on the
+// reference PCB of the NuPhy Air60 v1. smk row n = stock firmware row n + 1.
 
 #define MATRIX_ROWS 5
 #define MATRIX_COLS 14
 
-// Power-on ISP escape (early_isp.c): hold Esc or Enter at power-on to enter the
-// stock ISP bootloader. Matrix positions from layouts/default/layout.c:
-// Esc = column 0, row 0; Enter = column 13, row 2.
+// Power-on ISP escape (early_isp.c): hold Esc (column 0, row 0) or Enter
+// (column 13, row 2) at power-on to enter the stock ISP bootloader.
 #define EARLY_ISP_KEY_COLS {0, 13}
 #define EARLY_ISP_KEY_ROWS {0, 2}
 
-// Key debounce (smk/matrix.c): a change must be stable for 5 ms before the
-// keymap sees it (QMK sym_defer_g); hardware showed 1 ms bounces on Z and
-// Right Ctrl. The debounce counts scans, so it needs the shortest scan period:
-// one 400 us LED subframe (sh68f90/systick.c, LED_SUBFRAMES_PER_SCAN = 1)
-// plus the key scan, 478 us in `ledwalk`/`default`
-// (matrix_scan_full at 24 MHz, counted with redragon re/scripts/cycles.py).
+// Scan period. Timer 2 runs one key scan and one 400 us LED subframe in turn.
+// The key scan takes 478 us (cycle count at 24 MHz), so a scan comes at least
+// every 870 us; measured on the board, a scan comes every ~0.94 ms (14.05 ms
+// per LED frame of 15 subframes; it changes a little with the LED effect).
+//
+// Key debounce (smk/matrix.c, QMK sym_defer_g): a change must be stable for
+// 5 ms; the keys bounce in 1 ms steps. It counts scans at the shortest period:
 // 6 scans of at least 870 us = at least 5.2 ms.
 #define MATRIX_DEBOUNCE_MS    5
 #define MATRIX_SCAN_PERIOD_US 870
 
-// Board time base: key scans since boot, one byte (user_matrix.c). Timer 2
-// runs one key scan and one LED subframe in turn, about 0.94 ms together
-// (14.05 ms per 15-subframe LED frame), so 255 scans span about 240 ms. Written
-// only by the scan interrupt: a main-loop read is atomic.
+// Board time base: key scans since boot, one byte (user_matrix.c), so 255
+// scans span about 240 ms. Written only by the scan interrupt: a main-loop
+// read is atomic.
 extern volatile uint8_t k530_scan_count;
 #define K530_SCANS_SINCE(mark) ((uint8_t)(k530_scan_count - (mark)))
 
-// Wireless idle sleep (user_sleep.c; `default` image, wireless transport only):
-// the MCU sleeps after K530_SLEEP_IDLE_S seconds without a key change (stock:
-// ~53 s). smk/sleep.c counts LED frames. One frame is 15 subframes (LED
-// subframe + key scan); measured on the board 2026-12-06 (LED effect not
-// recorded): 3992 frames took 56.1 s on 2.4G, so 14.05 ms per frame. The
-// period changes a little with the LED effect: measure again if it matters.
+// Wireless idle sleep (user_sleep.c): the MCU sleeps after K530_SLEEP_IDLE_S
+// seconds without a key change, as stock. smk/sleep.c counts LED frames.
 #define K530_SLEEP_IDLE_S 53
 #define K530_LED_FRAME_US 14050
 #define SLEEP_TIMEOUT     ((uint16_t)(((uint32_t)K530_SLEEP_IDLE_S * 1000000UL + K530_LED_FRAME_US / 2) / K530_LED_FRAME_US))
@@ -169,11 +164,11 @@ extern volatile uint8_t k530_scan_count;
 
 // Power pins
 #define CABLE_DETECT P7_5 // input, no pull-up: 1 = USB cable power present
-#define BOOST_EN     P7_6 // output: LED supply boost, on while there is no cable power (stock)
+#define BOOST_EN     P7_6 // output: LED supply boost, on while there is no cable power
 
 #define CABLE_DETECT_P7_5 _P7_5
 #define BOOST_EN_P7_6     _P7_6
-#define UNUSED_P7_7       _P7_7 // P7.7: stock Win-lock output (no LED on the board); unused, held high
+#define UNUSED_P7_7       _P7_7 // Win-lock LED output of the reference design (no LED here): held high
 
 // Macros, not static inline functions: SDCC emits a static inline function in
 // every file that includes this header. P7 is read as a byte: the same on the
@@ -181,23 +176,22 @@ extern volatile uint8_t k530_scan_count;
 #define K530_CABLE_POWER()  ((P7 & CABLE_DETECT_P7_5) != 0)
 #define K530_BOOST_UPDATE() (BOOST_EN = !(P7 & CABLE_DETECT_P7_5))
 
-// K1 mode switch, inputs with pull-up as stock. (A, B): 2.4G = (1, 1), BT1 = (1, 0),
-// BT2 = (0, 1), (0, 0) = between positions (stock decode, verified on the board).
+// K1 mode switch, inputs with pull-up. (A, B): 2.4G = (1, 1), BT1 = (1, 0),
+// BT2 = (0, 1), (0, 0) = between positions.
 #define MODE_SW_A_P1_0 _P1_0
 #define MODE_SW_B_P5_6 _P5_6
 
-// Unused stock outputs (columns 14-19 of the reference design): kept low.
+// Unused outputs (columns 14-19 of the reference design): kept low.
 #define UNUSED_OUT_P1_MASK (uint8_t)(_P1_1 | _P1_2 | _P1_3 | _P1_4 | _P1_5)
 #define UNUSED_OUT_P2_MASK (uint8_t)(_P2_0)
 
-// Sleep pins (user_sleep.c): P7.0 is an unused row of the reference design
-// that stock also keeps as a wake pin. P5.5 is the charge status input.
+// Sleep pins (user_sleep.c): P7.0 is an unused row of the reference design,
+// kept as a wake pin as stock does. P5.5 is the charge status input.
 #define UNUSED_ROW_P7_0    _P7_0
 #define CHARGE_STATUS_P5_5 _P5_5
 
-// BK3632 bit-banged SPI. The default image sends transmit-only frames (host
-// LEDs and the wireless transport, wireless.c) through
-// peripherals/bk3632/bk3632_tx.c; MISO and ACK are never read.
+// BK3632 bit-banged SPI, transmit-only (bk3632-tx, wireless.c): this module
+// never answers, so MISO and ACK are never read.
 
 #define RF_BB_SPI_CS   P7_4
 #define RF_BB_SPI_SCK  P4_7

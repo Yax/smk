@@ -18,7 +18,7 @@ static bool low;
 static bool read_due;
 static bool cable_seen = true; // true, so a start on battery reads at once
 
-// Separate function: the simulator tests break here to force LPDF.
+// Test hook: the tests patch it to force LPDF (the simulator has no detector).
 bool battery_lpd_below(void)
 {
     return (LPDCON & _LPDF) != 0;

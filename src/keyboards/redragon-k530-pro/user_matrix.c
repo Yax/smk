@@ -3,7 +3,7 @@
 #include "user_matrix.h"
 
 // Columns are only ever driven low: a selected column is an output with its
-// latch low, every other column is an input (hykker-re issue #2). Without
+// latch low, every other column is an input. Without
 // diodes, two pressed keys on one row would otherwise short a high column to a
 // low one. Selecting clears the latch again before switching the pin to output,
 // so the pin can never drive a stale high latch.
@@ -45,7 +45,7 @@ void user_matrix_scan_post(void)
     GPIO_INPUT(5, KB_C_P5_MASK);
 }
 
-void user_matrix_col_select(uint8_t col) // active-low: drive LOW
+void user_matrix_col_select(uint8_t col)
 {
     switch (col) {
         case 0:

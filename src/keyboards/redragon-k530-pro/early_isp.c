@@ -13,10 +13,10 @@
 // code memory: no static or __xdata variables, no initialised data. The
 // column select/deselect functions of user_matrix.c touch only SFRs too.
 //
-// Entry state from the stock bootloader (redragon re/NOTES.md "Cold boot"):
-// CLKCON = 0x0C (24 MHz RC), regulator and PLL off, EA = 0. The stock ISP
-// entry (0xFF00) needs the regulator on and the PLL running, and starts
-// neither, so a held key runs ldo_init() and clock_init() before isp_jump().
+// Entry state from the stock bootloader: CLKCON = 0x0C (24 MHz RC), regulator
+// and PLL off, EA = 0. The stock ISP entry (0xFF00) needs the regulator on and
+// the PLL running, and starts neither, so a held key runs ldo_init() and
+// clock_init() before isp_jump().
 //
 // Only Esc or Enter (EARLY_ISP_KEY_COLS / _ROWS in kbdef.h) enter ISP, alone
 // or with other keys; any other key, or none, starts the application.
@@ -38,8 +38,8 @@ static const __code uint8_t early_key_rows[] = EARLY_ISP_KEY_ROWS;
 _Static_assert(sizeof(early_key_cols) == sizeof(early_key_rows), "EARLY_ISP_KEY_COLS and EARLY_ISP_KEY_ROWS differ in length");
 
 #define EARLY_SAMPLES      8
-#define EARLY_SETTLE_FIRST 200 // loop passes after the column goes low
-#define EARLY_SETTLE       50  // loop passes between two samples
+#define EARLY_SETTLE_FIRST 200 // loop passes after the column goes low (~95 us at 24 MHz)
+#define EARLY_SETTLE       50  // loop passes between two samples (~26 us); whole check ~640 us
 
 #define EARLY_SETTLE_LOOP(n)                                \
     do {                                                    \
@@ -51,7 +51,7 @@ _Static_assert(sizeof(early_key_cols) == sizeof(early_key_rows), "EARLY_ISP_KEY_
 void    startup_early_hook(void);
 uint8_t early_isp_read_rows(void);
 
-// KB_READ_ROWS() in its own function: a test hook.
+// KB_READ_ROWS() in its own function: a test hook (the tests break on it).
 uint8_t early_isp_read_rows(void)
 {
     return KB_READ_ROWS();
