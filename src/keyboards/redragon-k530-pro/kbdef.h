@@ -27,6 +27,13 @@
 #define MATRIX_DEBOUNCE_MS    5
 #define MATRIX_SCAN_PERIOD_US 870
 
+// Board time base: key scans since boot, one byte (user_matrix.c). Timer 2
+// runs one key scan and one LED subframe in turn, about 0.94 ms together
+// (14.05 ms per 15-subframe LED frame), so 255 scans span about 240 ms. Written
+// only by the scan interrupt: a main-loop read is atomic.
+extern volatile uint8_t k530_scan_count;
+#define K530_SCANS_SINCE(mark) ((uint8_t)(k530_scan_count - (mark)))
+
 // Wireless idle sleep (user_sleep.c; `default` image, wireless transport only):
 // the MCU sleeps after K530_SLEEP_IDLE_S seconds without a key change (stock:
 // ~53 s). smk/sleep.c counts LED frames. One frame is 15 subframes (LED

@@ -178,11 +178,11 @@ extern void indicators_hue_up();
 extern void indicators_hue_down();
 extern void indicators_battery_show();
 
-// Fn2 tap = Menu (the time base is k530_scan_count). Fn2 is
-// MO(_FN2) and the core switches the layer as before. A release sends Menu
-// (press and release reports) if no key was pressed since the Fn2 press and
-// the hold was shorter than FN2_TAP_MS. Pressed under Fn1 the position is
-// KC_NO: no tap.
+// Fn2 tap = Menu. Fn2 is MO(_FN2) and the core switches the layer. A release
+// sends Menu (press and release reports) if no key was pressed since the Fn2
+// press and the hold was shorter than the tap term. Pressed under Fn1 the
+// position is KC_NO: no tap. The tap term is 229 scans: FN2_TAP_MS at the
+// 870 us lower bound of the scan period, ~215 ms at the typical ~0.94 ms.
 #define FN2_TAP_MS    200
 #define FN2_TAP_SCANS (FN2_TAP_MS * 1000UL / MATRIX_SCAN_PERIOD_US)
 _Static_assert(FN2_TAP_SCANS <= 240, "FN2_TAP_SCANS must stay well inside the 8-bit scan count");
@@ -195,7 +195,7 @@ static uint8_t fn2_mark; // k530_scan_count at the Fn2 press
 // FN2_TAP_SCANS.
 static void fn2_task(void)
 {
-    if (fn2_tap && (uint8_t)(k530_scan_count - fn2_mark) >= FN2_TAP_SCANS) {
+    if (fn2_tap && K530_SCANS_SINCE(fn2_mark) >= FN2_TAP_SCANS) {
         fn2_tap = false;
     }
 }

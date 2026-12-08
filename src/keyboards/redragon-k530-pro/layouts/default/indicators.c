@@ -94,9 +94,9 @@ void        led_enable_sink(void);
 #define BAT_FIRST_COL 1   // key 1 (LED row 0)
 #define BAT_COLOUR    128 // fixed, so the bar shows at any LED brightness and with the LEDs off
 
-// In LED subframes (about 1100 per second).
-#define BAT_SETTLE_TICKS 64   // about 58 ms dark: the measurement, then the boost settles (50 ms)
-#define BAT_SHOW_TICKS   3300 // about 3 s
+// In LED subframes (one per key scan, about 1070 per second).
+#define BAT_SETTLE_TICKS 64   // about 60 ms dark: the measurement, then the boost settles (50 ms)
+#define BAT_SHOW_TICKS   3300 // about 3.1 s
 
 // Keys lit for LPD level k (share of a discharge run's time left when the
 // reading first showed k).
@@ -124,7 +124,7 @@ static uint8_t       low_red;   // Esc red of this paint
 // only if they differ from the record in flash. So a run of hue or brightness
 // steps costs one flash write, and a change taken back costs none. A change
 // is lost if the power goes off during the wait.
-#define LED_SAVE_TICKS 5500 // LED subframes, about 5 s
+#define LED_SAVE_TICKS 5500 // LED subframes, about 5.2 s
 
 static user_settings_t led_saved; // the settings as the flash record holds them (or the boot defaults)
 static volatile bool   led_save_wait, led_save_due;

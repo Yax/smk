@@ -11,20 +11,18 @@
 
 // Wired / wireless transport of the `default` image. The BK3632 on this board
 // never answers (no status, no ACK), so everything here is one-way, as in the
-// stock firmware (redragon re/NOTES.md "Wireless connection management"):
+// stock firmware:
 //
-// - Every ~250 ms (WL_POLL_SLOTS) the transport is decided: USB while the
+// - Every WL_POLL_SLOTS frame slots the transport is decided: USB while the
 //   cable is in (P7.5) and the host sent a SOF since the last poll; else
 //   wireless on the K1 link, a new K1 value counting after two equal reads.
 //   A frame goes out only on a change: USB entry -> cmd 0x06 [1, 0] and the
-//   host LEDs (cmd 0x07, then on each LED change, as before); wireless entry
-//   or a new link -> cmd 0x01 [0, link]. The first poll (first kb_update())
-//   always sends, because the module keeps its link across MCU resets.
+//   host LEDs (cmd 0x07, then on each LED change); wireless entry or a new
+//   link -> cmd 0x01 [0, link]. The first poll (first kb_update()) always
+//   sends, because the module keeps its link across MCU resets.
 // - Wireless: key reports as cmd 0x02, consumer/system as cmd 0x05, at most one
-//   frame per slot (WL_SLOT_SCANS key scans, ~7.5 ms, WL_SLOT_SCANS_BT on
-//   Bluetooth; stock: one per 7.3 ms
-//   scan). Nothing over USB then, and no key frame in USB.
-// - Fn2 + Esc (RF_PAIR): 12 x cmd 0x01 [1, link], WL_POLL_SLOTS apart.
+//   frame per slot. Nothing over USB then, and no key frame in USB.
+// - Fn2 + Esc (RF_PAIR): WL_PAIR_FRAMES x cmd 0x01 [1, link], WL_POLL_SLOTS apart.
 //
 // All of it runs in the main loop (kb_update() and the kb_send_* calls of the
 // key path). Frames go out through bk3632_tx_send(), which keeps interrupts off
@@ -32,21 +30,27 @@
 
 // --- timing -----------------------------------------------------------------
 
-#define WL_SLOT_SCANS 8  // 8 scans = ~7.5 ms between two frame starts (2.4G, USB)
+// Frame slot, in key scans (K530_SCANS_SINCE, ~0.94 ms each): 8 scans = ~7.5 ms
+// between two frame starts on 2.4G and in USB (stock: ~7.3 ms).
+#define WL_SLOT_SCANS 8
 
 // Bluetooth: the BK3632 drops a frame that starts less than ~7 ms after the
-// end of the previous one (bench 2026-12-06, redragon re/NOTES.md "Lost key
-// presses": 8-18 % lost at a 2-6 ms pause, 0 of 960 at 7-14 ms). With 8 scans
-// the pause is ~5.5-6 ms and about one key press in fifteen was lost. 11 scans
-// = ~10.3 ms between two frame starts, a pause of ~8.5 ms.
+// end of the previous one (8-18 % lost at a 2-6 ms pause, none at 7-14 ms).
+// 11 scans = ~10.3 ms between two frame starts, a pause of ~8.5 ms.
 #define WL_SLOT_SCANS_BT 11
-#define WL_POLL_SLOTS 36 // 36 x ~7 ms = ~250 ms: switch poll, pairing repeat
 
-#define WL_PAIR_FRAMES 12 // 12 frames over ~3 s (one frame does not put BT on air)
+// Switch poll and pairing repeat, in slots: ~270 ms on 2.4G and in USB,
+// ~370 ms on Bluetooth.
+#define WL_POLL_SLOTS 36
+
+// One frame does not put BT on air: 12 frames, ~3.0 s on 2.4G, ~4.1 s on
+// Bluetooth.
+#define WL_PAIR_FRAMES 12
 
 // Release resend (stock): a key frame sets the count to 5; each free slot with
 // no key down counts down; at 2 the "phantom" frame (ErrorRollOver in k5), at 1
-// the empty frame. So ~21 ms and ~28 ms after the last release.
+// the empty frame. So 3 and 4 slots after the last key frame (~22 and ~30 ms
+// on 2.4G, ~31 and ~41 ms on Bluetooth).
 #define WL_RELEASE_COUNT   5
 #define WL_RELEASE_PHANTOM 2
 #define WL_RELEASE_EMPTY   1
@@ -459,7 +463,7 @@ void k530_wireless_task(void)
         slot_mark    = k530_scan_count;
         wl_poll_left = WL_POLL_SLOTS;
         sent         = poll();
-    } else if ((uint8_t)(k530_scan_count - slot_mark) >= ((wl_link == RF_MODE_BT1 || wl_link == RF_MODE_BT2) ? WL_SLOT_SCANS_BT : WL_SLOT_SCANS)) {
+    } else if (K530_SCANS_SINCE(slot_mark) >= ((wl_link == RF_MODE_BT1 || wl_link == RF_MODE_BT2) ? WL_SLOT_SCANS_BT : WL_SLOT_SCANS)) {
         slot_mark = k530_scan_count;
         if (--wl_poll_left == 0) {
             wl_poll_left = WL_POLL_SLOTS;

@@ -32,18 +32,11 @@ void user_matrix_scan_pre(void)
     GPIO_LOW(5, KB_C_P5_MASK);
 }
 
-#ifdef K530_WIRELESS
-// Scan count, the wireless time base (wireless.c): one key
-// scan per MATRIX_SCAN_PERIOD_US (~0.87 ms). Written here only (timer 2
-// interrupt); a byte, so the main loop reads it atomically.
 volatile uint8_t k530_scan_count;
-#endif
 
 void user_matrix_scan_post(void)
 {
-#ifdef K530_WIRELESS
     k530_scan_count++;
-#endif
     GPIO_PULLUP_OFF(2, KB_C_P2_MASK);
     GPIO_INPUT(2, KB_C_P2_MASK);
     GPIO_PULLUP_OFF(3, KB_C_P3_MASK);

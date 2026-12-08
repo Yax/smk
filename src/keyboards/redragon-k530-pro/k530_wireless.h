@@ -8,8 +8,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-extern volatile uint8_t k530_scan_count; // user_matrix.c
-
 bool k530_wireless_active(void);
 void k530_wireless_send_report(__xdata report_keyboard_t *report);
 void k530_wireless_send_nkro(__xdata report_nkro_t *report);

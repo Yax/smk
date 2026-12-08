@@ -184,7 +184,7 @@ void k530_dump_task(void)
         }
         return;
     }
-    if (state != ST_TYPE || (uint8_t)(k530_scan_count - mark) < DUMP_STEP_SCANS) {
+    if (state != ST_TYPE || K530_SCANS_SINCE(mark) < DUMP_STEP_SCANS) {
         return;
     }
     mark = k530_scan_count;
