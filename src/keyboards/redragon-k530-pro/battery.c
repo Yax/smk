@@ -6,11 +6,11 @@
 #define BAT_LPD_LEVELS    16
 #define BAT_LPD_SETTLE_US 100 // datasheet 8.6: 20 us after enable, 2 us after a level switch, 30-60 us debounce
 
-// 3.45-3.60 V. With all LEDs at full this level first showed when the BK3632
-// reported about 75 %, with about 65 % of the discharge time left. (Level 6,
-// 3.15-3.30 V, was about the last quarter of the time.) The voltage comes back
+// 3.15-3.30 V: about the last quarter of the discharge time with all LEDs at
+// full. (Level 8, 3.45-3.60 V, first showed when the BK3632 reported about
+// 75 %, with about 65 % of the time left: too early.) The voltage comes back
 // up when the LEDs go dark, so only cable power ends low-battery mode.
-#define BAT_LOW_K 8
+#define BAT_LOW_K 6
 
 uint8_t bat_last_k = 0xFF;
 
