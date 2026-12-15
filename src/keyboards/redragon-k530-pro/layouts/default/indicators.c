@@ -85,6 +85,7 @@ _Static_assert(RF_LINK_BT1 - RF_LINK_24 == RF_MODE_BT1 && RF_LINK_BT2 - RF_LINK_
                "RF_LINK_* must follow the order of RF_MODE_*");
 
 static void led_regen_one();
+static void led_white(uint8_t scale);
 static bool led_set_columns();
 void        led_enable_sink(void);
 
@@ -471,9 +472,12 @@ static void led_layer_rgb()
             if (*kc >= RF_LINK_24 && *kc <= RF_LINK_BT2) {
                 // RF_LINK_24/BT1/BT2 - RF_LINK_24 = RF_MODE_2_4G/BT1/BT2
                 const bool active = (uint8_t)(*kc - RF_LINK_24) == k530_wireless_link();
-                regen_rgb[0]      = active ? 0 : layer_scale;
-                regen_rgb[1]      = active ? 0 : layer_scale;
-                regen_rgb[2]      = layer_scale;
+                if (active) {
+                    regen_rgb[0] = regen_rgb[1] = 0;
+                    regen_rgb[2]                = layer_scale;
+                } else {
+                    led_white(layer_scale);
+                }
                 return;
             }
             for (uint8_t k = 0; k < key_led_count; k++) {
@@ -498,10 +502,25 @@ static void led_layer_rgb()
     regen_rgb[2] >>= 2;
 }
 
+// The one white of this image (Solid white, the link keys): R, G, B balanced
+// by eye, as full drive on all three looks blue (blue and green LEDs look
+// brighter than red at the same duty). Scaled by (scale + 1) >> 8, so 255
+// stays 255 at full scale.
+static const uint8_t __code white_rgb[3] = {255, 190, 140};
+
+static void led_white(uint8_t scale)
+{
+    for (uint8_t p = 0; p < 3; p++) {
+        regen_rgb[p] = (uint8_t)(((uint16_t)white_rgb[p] * (uint16_t)(scale + 1u)) >> 8);
+    }
+}
+
 static void led_regen_one()
 {
     if (bat_low || !led_effect_rgb((led_effect_t)user_settings.led_effect, regen_row, regen_col, led_phase, user_settings.led_brightness, user_settings.led_color, regen_rgb)) {
         regen_rgb[0] = regen_rgb[1] = regen_rgb[2] = 0; // LEDs off (FX_OFF, low battery): no stale colour stays in the frame
+    } else if (user_settings.led_effect == FX_SOLID && user_settings.led_color >= LED_SOLID_WHITE) {
+        led_white(user_settings.led_brightness); // in place of led_effect_rgb()'s full white
     }
     if (layers_shown) {
         led_layer_rgb();

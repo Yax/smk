@@ -435,6 +435,8 @@ LED_ROWS = WALK_ROWS - 1
 FROW = 1                                        # _FROW
 ORANGE, CYAN, GREEN = (255, 80, 0), (0, 200, 255), (0, 255, 0)   # _FROW, _FN1, _FNUM
 LAYER_LED_MIN_BRIGHTNESS = 64
+WHITE = (255, 190, 140)                         # indicators.c white_rgb (Solid white, link keys)
+BACKGROUND = tuple(c >> 2 for c in WHITE)       # Solid white at 255 under a layer: >> 2
 NUMBER_ROW = [(c, 0) for c in range(1, 13)]     # 1 ... =
 
 
@@ -664,11 +666,12 @@ class TestRgb(unittest.TestCase):
             self.assertEqual(regs.bank2_cons(), [0] * 6, f"stop {i}: bank 2 must stay off")
 
     def test_solid_full_duty_on_every_column(self):
-        # FX_SOLID at brightness 255: every column of every lit subframe at 255
+        # FX_SOLID white at brightness 255: every column of a plane at the white's duty
         self.set_settings(effect=FX_SOLID)
         repaint(self.kb)
         for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 15)):
-            self.assertEqual(set(regs.column_duties().values()), {255}, f"stop {i}")
+            (_, plane), = regs.sinks_high()
+            self.assertEqual(set(regs.column_duties().values()), {WHITE[plane]}, f"stop {i}")
 
     def test_led_map(self):
         """Framebuffer position (LED row r, plane p, column c) -> the DUTY2
@@ -792,7 +795,7 @@ class TestRgb(unittest.TestCase):
         self.assertEqual(self.solid_planes(8), {1: 129 * 255 >> 8, 2: 126 * 255 >> 8}, "hue 8: green + blue")
 
     def test_solid_white(self):
-        self.assertEqual(self.solid_planes(HUE_WHITE), {0: 255, 1: 255, 2: 255}, "hue 16: white")
+        self.assertEqual(self.solid_planes(HUE_WHITE), dict(enumerate(WHITE)), "hue 16: balanced white")
 
     def test_hue_keys_step_and_wrap(self):
         HUE_DN, HUE_UP = (10, 2), (11, 2)                 # ; and '
@@ -928,14 +931,14 @@ class TestRgb(unittest.TestCase):
         self.assertEqual(self.layer_state(), 1 << FROW)
         frame = self.frame()
         self.assert_keys(frame, NUMBER_ROW, scaled(ORANGE, 255), "_FROW: number row orange")
-        self.assert_keys(frame, [ESC, BSPC, KEY_A, SPACE], (63,) * 3, "transparent keys: background >> 2")
+        self.assert_keys(frame, [ESC, BSPC, KEY_A, SPACE], BACKGROUND, "transparent keys: background >> 2")
         # the duties the LEDs really get: LED row 0 (walk row 1), each plane
         for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 15)):
             on = regs.sinks_high()
             self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
             (walk_row, plane), = on
             if walk_row == 1:
-                want = {c: scaled(ORANGE, 255)[plane] if 1 <= c <= 12 else 63 for c in range(COLS)}
+                want = {c: scaled(ORANGE, 255)[plane] if 1 <= c <= 12 else BACKGROUND[plane] for c in range(COLS)}
                 self.assertEqual(regs.column_duties(), want, f"stop {i}: plane {plane}")
         self.toggle_frow()
         self.assertEqual(self.layer_state(), 0)
@@ -949,7 +952,7 @@ class TestRgb(unittest.TestCase):
         release(self.kb, FN1)
         self.assertEqual(frame[KEY_A], scaled(CYAN, 255), "Fn1: A (Left) cyan")
         self.assertEqual(frame[KEY_Q], (0, 0, 0), "Fn1: Q (KC_NO) off")
-        self.assertEqual(frame[LSHIFT], (63,) * 3, "Fn1: LShift (transparent) background")
+        self.assertEqual(frame[LSHIFT], BACKGROUND, "Fn1: LShift (transparent) background")
 
     def test_fn2_link_keys_colours(self):
         """Fn2 held: 1/2/3 (2.4G/BT1/BT2) lit, the active link blue, the others
@@ -967,7 +970,7 @@ class TestRgb(unittest.TestCase):
                 main_loops(kb, 2)
                 frame = self.frame()
                 release(kb, FN2)
-                want = {k: (0, 0, 255) if k == active else (255, 255, 255) for k in keys}
+                want = {k: (0, 0, 255) if k == active else WHITE for k in keys}
                 self.assertEqual({k: frame[k] for k in keys}, want, f"k1={k1_v} sel={sel_v}")
         finally:
             kb.cmd("set mem xram 0x%x 0x%02x" % (k1, saved[0]))
@@ -1144,7 +1147,9 @@ class TestRgb(unittest.TestCase):
         kb = self.kb
         self.set_settings(effect=FX_SOLID)
         repaint(kb)
-        solid = snapshots_after(kb, "led_enable_sink", 3)[0].column_duties()
+        # per colour plane: Solid white differs from plane to plane (WHITE)
+        planes = lambda snaps: {p: r.column_duties() for r in snaps for (_, p) in r.sinks_high()}
+        solid = planes(snapshots_after(kb, "led_enable_sink", 3))
         self.fn2_b()
         self.assertGreater(self.bat_ticks(), self.BAT_SHOW_TICKS, "still in the dark lead-in after the key")
         self.set_bat_ticks(self.BAT_SHOW_TICKS + 40)
@@ -1153,8 +1158,7 @@ class TestRgb(unittest.TestCase):
         self.assert_bar(self.shown_bar(), 10, (0, 0, self.BAT_COLOUR), "then the bar")
         self.end_bar()
         self.assertEqual(self.bat_ticks(), 0)
-        regs = snapshots_after(kb, "led_enable_sink", 3)[0]
-        self.assertEqual(regs.column_duties(), solid, "after the bar: the Solid frame again")
+        self.assertEqual(planes(snapshots_after(kb, "led_enable_sink", 3)), solid, "after the bar: the Solid frame again")
 
     # --- low-battery mode ----------------------------------------------------
     def low_battery_frames(self, k, n=40, low=True):
