@@ -220,7 +220,10 @@ enum custom_keycodes {
     BAT_LVL,              // show the battery level on the number row for about 3 s
     ST_DUMP,              // type the keyboard's state as text (layout `default`)
 
-    RF_PAIR, // wireless (layout `default`): BK3632 pairing for the active K1 link
+    RF_PAIR,     // wireless (layout `default`): BK3632 pairing for the active link
+    RF_LINK_24,  // wireless (layout `default`): use 2.4G until K1 moves
+    RF_LINK_BT1, // wireless (layout `default`): use BT1 until K1 moves
+    RF_LINK_BT2, // wireless (layout `default`): use BT2 until K1 moves
 
     KB_SAFE_RANGE,
 };

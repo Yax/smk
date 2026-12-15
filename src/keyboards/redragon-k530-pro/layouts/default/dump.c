@@ -17,13 +17,13 @@
 // - numbers are hex, two digits.
 //
 //   # smk k530 default
-//   # tr=2 link=02 k1=02 cable=0 boost=1
+//   # tr=2 link=02 k1=02 sel=ff cable=0 boost=1
 //   # bat=09 low=0
 //   # layers=01 fx=03 bri=80 spd=04 hue=00 saved=1
 //   # sleeps=12 wake=01
 //
-// tr: 1 USB, 2 wireless. link, k1: 00 2.4G, 01 BT1, 02 BT2, ff none (link: the
-// one sent to the BK3632; k1: the switch). bat: the last battery reading (LPD
+// tr: 1 USB, 2 wireless. link, k1, sel: 00 2.4G, 01 BT1, 02 BT2, ff none (link: the
+// one sent to the BK3632; k1: the switch; sel: the Fn2 + 1/2/3 choice). bat: the last battery reading (LPD
 // level, battery.c), ff = none since power-on. low: low-battery mode.
 // layers: layer_state. sleeps, wake: k530_sleep_state count and wake source.
 
@@ -96,6 +96,7 @@ static void snapshot(void)
     put_nibble(wl_transport);
     put_hex(" link=", wl_link);
     put_hex(" k1=", wl_k1_link);
+    put_hex(" sel=", wl_sel_link);
     put_bit(" cable=", K530_CABLE_POWER());
     put_bit(" boost=", (P7 & BOOST_EN_P7_6) != 0);
     put_str("\n#");

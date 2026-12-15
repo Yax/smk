@@ -3,6 +3,7 @@
 #include "user_layout.h"
 #include "report.h"
 #include "k530_wireless.h"
+#include "rf_controller.h" // RF_MODE_*
 #include "dump.h"
 #include "battery.h"
 #include <stdint.h>
@@ -98,7 +99,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
     /* Keymap _FN2: hold Fn2 (stock LED layer)
      * ,-----------------------------------------------------------.
-     * |Pai|   |   |   |   |   |   |   |FX-|FX+|Tog|Br-|Br+|       |
+     * |Pai|2.4|BT1|BT2|   |   |   |   |FX-|FX+|Tog|Br-|Br+|       |
      * |-----------------------------------------------------------|
      * |     |   |   |   |   |   |   |   |   |Ply|Sp-|Sp+|     |
      * |-----------------------------------------------------------|
@@ -111,14 +112,16 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * FRw = toggle _FROW (F-row swap).
      * Dmp = type the keyboard's state as text (dump.c).
      * Bat = battery level on the number row for about 3 s (indicators.c).
-     * Pai = wireless pairing for the K1 link (wireless only).
+     * Pai = wireless pairing for the active link (wireless only).
+     * 2.4/BT1/BT2 = use this wireless link until the K1 switch moves (RAM
+     * only: after a power loss K1 decides). Lit blue = active link, white = not.
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
      * Sp = animation speed, Hu = colour of the Solid effect (16 hues + white,
      * wrapping). Ply = play/pause, Mut = mute, Vo-/Vo+ = volume (consumer
      * usages, USB and wireless). Unmapped keys send nothing; the modifiers pass.
      */
     [_FN2] = LAYOUT_61_ANSI(
-        RF_PAIR, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   FX_PREV, FX_NEXT, LED_TOG, BRI_DN,  BRI_UP,  KC_NO,
+        RF_PAIR, RF_LINK_24, RF_LINK_BT1, RF_LINK_BT2, KC_NO,   KC_NO,   KC_NO,   KC_NO,   FX_PREV, FX_NEXT, LED_TOG, BRI_DN,  BRI_UP,  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_MPLY, SPD_DN,  SPD_UP,  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   ST_DUMP, TG(_FROW), KC_NO, KC_NO,   KC_NO,   KC_NO,   KC_NO,   HUE_DN,  HUE_UP,           KC_NO,
         _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   BAT_LVL, KC_NO,   KC_MUTE, KC_VOLD, KC_VOLU, KC_NO,                     _______,
@@ -238,6 +241,15 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
     switch (keycode) {
         case RF_PAIR:
             k530_wireless_pair();
+            return false;
+        case RF_LINK_24:
+            k530_wireless_select(RF_MODE_2_4G);
+            return false;
+        case RF_LINK_BT1:
+            k530_wireless_select(RF_MODE_BT1);
+            return false;
+        case RF_LINK_BT2:
+            k530_wireless_select(RF_MODE_BT2);
             return false;
         case ST_DUMP:
             k530_dump_start();

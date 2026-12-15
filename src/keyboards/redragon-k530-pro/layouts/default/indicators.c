@@ -9,6 +9,8 @@
 #include "layout.h"
 #include "keycodes.h"
 #include "battery.h"
+#include "k530_wireless.h"
+#include "rf_controller.h" // RF_MODE_*
 #include <string.h>
 
 // RGB matrix, derived from nuphy-air60's: no underglow, no RF status. LED
@@ -79,6 +81,8 @@ static uint8_t       layer_scale;             // brightness of the layer colours
 extern const uint16_t key_led_keycode[];
 extern const uint8_t  key_led_color[][3];
 extern const uint8_t  key_led_count;
+_Static_assert(RF_LINK_BT1 - RF_LINK_24 == RF_MODE_BT1 && RF_LINK_BT2 - RF_LINK_24 == RF_MODE_BT2 && RF_MODE_2_4G == 0,
+               "RF_LINK_* must follow the order of RF_MODE_*");
 
 static void led_regen_one();
 static bool led_set_columns();
@@ -452,7 +456,8 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
 
 // The colour of key (regen_row, regen_col) with layers shown: the highest
 // shown layer whose keycode there is not transparent decides. KC_NO = off
-// (the key does nothing now), a keycode in key_led_keycode = its own colour,
+// (the key does nothing now), a link key (Fn2 + 1/2/3) = blue if its link is
+// active, else white, a keycode in key_led_keycode = its own colour,
 // any other keycode = the layer colour. No layer decides: the effect colour in
 // regen_rgb, dimmed (>> 2).
 static void led_layer_rgb()
@@ -463,6 +468,14 @@ static void led_layer_rgb()
 
     while (i--) {
         if ((layers_shown & bit) && *kc != KC_TRANSPARENT) {
+            if (*kc >= RF_LINK_24 && *kc <= RF_LINK_BT2) {
+                // RF_LINK_24/BT1/BT2 - RF_LINK_24 = RF_MODE_2_4G/BT1/BT2
+                const bool active = (uint8_t)(*kc - RF_LINK_24) == k530_wireless_link();
+                regen_rgb[0]      = active ? 0 : layer_scale;
+                regen_rgb[1]      = active ? 0 : layer_scale;
+                regen_rgb[2]      = layer_scale;
+                return;
+            }
             for (uint8_t k = 0; k < key_led_count; k++) {
                 if (*kc == key_led_keycode[k]) {
                     for (uint8_t p = 0; p < 3; p++) {

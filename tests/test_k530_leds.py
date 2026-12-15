@@ -951,6 +951,28 @@ class TestRgb(unittest.TestCase):
         self.assertEqual(frame[KEY_Q], (0, 0, 0), "Fn1: Q (KC_NO) off")
         self.assertEqual(frame[LSHIFT], (63,) * 3, "Fn1: LShift (transparent) background")
 
+    def test_fn2_link_keys_colours(self):
+        """Fn2 held: 1/2/3 (2.4G/BT1/BT2) lit, the active link blue, the others
+        white; the K1 link unless Fn2 + 1/2/3 chose one."""
+        kb = self.kb
+        self.set_settings(effect=FX_SOLID)
+        k1, sel = kb._a("wl_k1_link"), kb._a("wl_sel_link")
+        saved = kb.get_xram(k1)[0], kb.get_xram(sel)[0]
+        keys = (KEY_1, KEY_2, KEY_3)
+        try:
+            for k1_v, sel_v, active in ((0, 0xFF, KEY_1), (1, 0xFF, KEY_2), (0, 2, KEY_3)):
+                kb.cmd("set mem xram 0x%x 0x%02x" % (k1, k1_v))
+                kb.cmd("set mem xram 0x%x 0x%02x" % (sel, sel_v))
+                press(kb, FN2)
+                main_loops(kb, 2)
+                frame = self.frame()
+                release(kb, FN2)
+                want = {k: (0, 0, 255) if k == active else (255, 255, 255) for k in keys}
+                self.assertEqual({k: frame[k] for k in keys}, want, f"k1={k1_v} sel={sel_v}")
+        finally:
+            kb.cmd("set mem xram 0x%x 0x%02x" % (k1, saved[0]))
+            kb.cmd("set mem xram 0x%x 0x%02x" % (sel, saved[1]))
+
     def test_frow_and_fn1_show_fnum(self):
         self.set_settings(effect=FX_SOLID)
         self.toggle_frow()
@@ -1191,7 +1213,7 @@ class TestRgb(unittest.TestCase):
     # --- state dump (Fn2 + D) ----------------------------------------------
     KEY_D = (3, 2)
     DUMP_RE = (r"# smk k530 default\n"
-               r"# tr=1 link=ff k1=[0-9a-f]{2} cable=1 boost=0\n"
+               r"# tr=1 link=ff k1=[0-9a-f]{2} sel=ff cable=1 boost=0\n"
                r"# bat=[0-9a-f]{2} low=0\n"
                r"# layers=00 fx=03 bri=ff spd=04 hue=10 saved=[01]\n"
                r"# sleeps=00 wake=[0-9a-f]{2}\n")

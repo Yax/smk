@@ -34,6 +34,7 @@ DPL, DPH, SP = 0x82, 0x83, 0x81
 
 # Matrix positions (layouts/default/layout.c): (column, smk row)
 ESC, FN2 = (0, 0), (12, 4)
+KEY_1, KEY_2, KEY_3 = (1, 0), (2, 0), (3, 0)   # Fn2: 2.4G, BT1, BT2
 Q, W, E, R, T, Y, U = (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1)
 KC = {Q: 0x14, W: 0x1A, E: 0x08, R: 0x15, T: 0x17, Y: 0x1C, U: 0x18}
 LSFT = (0, 3)
@@ -214,6 +215,13 @@ class Base(unittest.TestCase):
         for k in ks:
             KB.matrix.release(*k)
         return run_scans(KB, scans)
+
+    def select(self, key):
+        """Fn2 + key, both released again; the frames of the press."""
+        self.press(FN2, scans=12)
+        f = self.press(key, scans=2 * SLOT_SCANS_BT + 4)
+        f += self.release(key, FN2, scans=40)
+        return sent(f)
 
 
 class TestTransportUsb(Base):
@@ -485,6 +493,74 @@ class TestPairing(Base):
         f = run_scans(KB, 3 * SLOT_SCANS_BT)
         self.assertEqual(sent(f)[:2], [keys(slots=[KC_APP]), EMPTY])
         self.assertEqual((f[1][0] - f[0][0]) & 0xFF, SLOT_SCANS_BT)
+
+
+class TestLinkKeys(Base):
+    """Fn2 + 1/2/3 select 2.4G/BT1/BT2 (RAM only) until K1 moves."""
+    sof = False
+
+    def test_fn2_2_selects_bt1(self):
+        self.assertEqual(self.first_frames(), [link(0, 0)])
+        self.assertEqual(self.select(KEY_2), [link(0, 1)])
+        self.assertEqual(xram("wl_sel_link"), 1)
+        self.poll_now()
+        self.assertEqual(sent(run_scans(KB, SLOT_SCANS_BT + 1)), [], "K1 (2.4G, not moved) took over")
+
+    def test_active_link_key_sends_nothing(self):
+        self.first_frames()
+        self.assertEqual(self.select(KEY_1), [])
+        self.assertEqual(xram("wl_sel_link"), 0xFF)
+
+    def test_k1_move_takes_over(self):
+        self.first_frames()
+        self.assertEqual(self.select(KEY_3), [link(0, 2)])
+        KB.set_k1(0, 0)     # between positions: the choice stays
+        for _ in range(2):
+            self.poll_now()
+            self.assertEqual(sent(run_scans(KB, SLOT_SCANS_BT + 1)), [])
+        self.assertEqual(xram("wl_sel_link"), 2)
+        KB.set_k1(1, 0)     # BT1
+        for expect in ([], [link(0, 1)]):
+            self.poll_now()
+            self.assertEqual(sent(run_scans(KB, SLOT_SCANS_BT + 1)), expect)
+        self.assertEqual(xram("wl_sel_link"), 0xFF)
+
+    def test_k1_back_to_its_old_position_takes_over(self):
+        """K1 2.4G, choice BT2, K1 to BT1 and back to 2.4G: 2.4G."""
+        self.first_frames()
+        self.assertEqual(self.select(KEY_3), [link(0, 2)])
+        got = []
+        for pos in ((1, 0), (1, 0), (1, 1), (1, 1)):
+            KB.set_k1(*pos)
+            self.poll_now()
+            got += sent(run_scans(KB, SLOT_SCANS_BT + 1))
+        self.assertEqual(got, [link(0, 1), link(0, 0)])
+
+    def test_select_stops_pairing(self):
+        self.first_frames()
+        self.press(FN2, scans=12)
+        self.assertEqual(sent(self.press(ESC, scans=12)), [link(1, 0)])
+        self.release(ESC, scans=12)
+        f = self.press(KEY_2, scans=2 * SLOT_SCANS_BT + 4)
+        self.release(KEY_2, FN2, scans=12)
+        self.assertEqual(sent(f), [link(0, 1)])
+        self.assertEqual(xram("wl_pair_left"), 0)
+
+
+class TestLinkKeysUsb(Base):
+    sof = True
+
+    def test_select_in_usb_applies_on_unplug(self):
+        """In USB the choice is kept and nothing goes out; leaving USB sends it."""
+        self.assertEqual(self.first_frames(), [USB_MODE, LEDS_OFF])
+        KB.mark_usb_configured()
+        before = len(KB.ep1_reports())
+        self.assertEqual(self.select(KEY_3), [])
+        self.assertEqual([r for r in KB.ep1_reports()[before:] if any(r)], [], "a key went to USB")
+        self.assertEqual(xram("wl_sel_link"), 2)
+        KB.set_usb_sof(False)
+        self.poll_now()
+        self.assertEqual(sent(run_scans(KB, SLOT_SCANS + 1)), [link(0, 2)])
 
 
 class TestImageMap(unittest.TestCase):
