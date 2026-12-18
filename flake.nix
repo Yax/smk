@@ -112,6 +112,19 @@
             uhubctl
           ];
         };
+
+        # Build and simulator tests only (`nix develop .#k530`): no Rust
+        # toolchain, clang-tools or sinodude, a much smaller store.
+        devShells.k530 = pkgs.mkShell {
+          buildInputs = with pkgs; [
+            sdcc
+            meson
+            ninja
+            python3
+            ucsim-sh68f90
+            sinowisp.packages."${system}".default # meson.build requires it
+          ];
+        };
       }
     );
 }
