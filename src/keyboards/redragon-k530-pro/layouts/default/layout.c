@@ -107,7 +107,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |-----------------------------------------------------------|
      * |        |2.4|BT1|BT2|   |Bat|   |Mut|Vo-|Vo+|   |          |
      * |-----------------------------------------------------------|
-     * |    |    |    |                        |    |    |    |    |
+     * |    |    |    |          Ply           |    |    |    |    |
      * `-----------------------------------------------------------'
      * FRw = toggle _FROW (F-row swap).
      * Dmp = type the keyboard's state as text (dump.c).
@@ -125,7 +125,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_MPLY, SPD_DN,  SPD_UP,  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   ST_DUMP, TG(_FROW), KC_NO, KC_NO,   KC_NO,   KC_NO,   KC_NO,   HUE_DN,  HUE_UP,           KC_NO,
         _______, RF_LINK_24, RF_LINK_BT1, RF_LINK_BT2, KC_NO, BAT_LVL, KC_NO,   KC_MUTE, KC_VOLD, KC_VOLU, KC_NO,                     _______,
-        _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
+        _______, _______, _______,                            KC_MPLY,                   _______, _______,          _______, _______
     ),
 };
 
