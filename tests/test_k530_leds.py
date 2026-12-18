@@ -68,6 +68,7 @@ PWM_MODE_ENABLE, PWM_SS = 0x80, 0x08
 
 ESC, SPACE, BSPC, ENTER = (0, 0), (5, 4), (13, 0), (13, 2)
 KEY_1, KEY_2, KEY_3 = (1, 0), (2, 0), (3, 0)
+KEY_Z, KEY_X, KEY_C = (1, 3), (2, 3), (3, 3)  # Fn2: the link keys 2.4G, BT1, BT2
 
 # Registers dumped at each stop: every SFR, and the XDATA PWM block.
 SNAPSHOT = "dump sfr 0x80 0xff;dump xram 0xff80 0xffff"
@@ -435,7 +436,7 @@ LED_ROWS = WALK_ROWS - 1
 FROW = 1                                        # _FROW
 ORANGE, CYAN, GREEN = (255, 80, 0), (0, 200, 255), (0, 255, 0)   # _FROW, _FN1, _FNUM
 LAYER_LED_MIN_BRIGHTNESS = 64
-WHITE = (255, 190, 140)                         # indicators.c white_rgb (Solid white, link keys)
+WHITE = (255, 190, 140)                         # indicators.c white_rgb (Solid white)
 BACKGROUND = tuple(c >> 2 for c in WHITE)       # Solid white at 255 under a layer: >> 2
 NUMBER_ROW = [(c, 0) for c in range(1, 13)]     # 1 ... =
 
@@ -955,22 +956,22 @@ class TestRgb(unittest.TestCase):
         self.assertEqual(frame[LSHIFT], BACKGROUND, "Fn1: LShift (transparent) background")
 
     def test_fn2_link_keys_colours(self):
-        """Fn2 held: 1/2/3 (2.4G/BT1/BT2) lit, the active link blue, the others
-        white; the K1 link unless Fn2 + 1/2/3 chose one."""
+        """Fn2 held: Z/X/C (2.4G/BT1/BT2) lit, the active link blue, the others
+        green; the K1 link unless Fn2 + Z/X/C chose one."""
         kb = self.kb
         self.set_settings(effect=FX_SOLID)
         k1, sel = kb._a("wl_k1_link"), kb._a("wl_sel_link")
         saved = kb.get_xram(k1)[0], kb.get_xram(sel)[0]
-        keys = (KEY_1, KEY_2, KEY_3)
+        keys = (KEY_Z, KEY_X, KEY_C)
         try:
-            for k1_v, sel_v, active in ((0, 0xFF, KEY_1), (1, 0xFF, KEY_2), (0, 2, KEY_3)):
+            for k1_v, sel_v, active in ((0, 0xFF, KEY_Z), (1, 0xFF, KEY_X), (0, 2, KEY_C)):
                 kb.cmd("set mem xram 0x%x 0x%02x" % (k1, k1_v))
                 kb.cmd("set mem xram 0x%x 0x%02x" % (sel, sel_v))
                 press(kb, FN2)
                 main_loops(kb, 2)
                 frame = self.frame()
                 release(kb, FN2)
-                want = {k: (0, 0, 255) if k == active else WHITE for k in keys}
+                want = {k: (0, 0, 255) if k == active else (0, 255, 0) for k in keys}
                 self.assertEqual({k: frame[k] for k in keys}, want, f"k1={k1_v} sel={sel_v}")
         finally:
             kb.cmd("set mem xram 0x%x 0x%02x" % (k1, saved[0]))

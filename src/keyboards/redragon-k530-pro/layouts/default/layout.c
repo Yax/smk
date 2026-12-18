@@ -99,13 +99,13 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
     /* Keymap _FN2: hold Fn2 (stock LED layer)
      * ,-----------------------------------------------------------.
-     * |Pai|2.4|BT1|BT2|   |   |   |   |FX-|FX+|Tog|Br-|Br+|       |
+     * |Pai|   |   |   |   |   |   |   |FX-|FX+|Tog|Br-|Br+|       |
      * |-----------------------------------------------------------|
      * |     |   |   |   |   |   |   |   |   |Ply|Sp-|Sp+|     |
      * |-----------------------------------------------------------|
      * |      |   |   |Dmp|FRw|   |   |   |   |   |Hu-|Hu+|        |
      * |-----------------------------------------------------------|
-     * |        |   |   |   |   |Bat|   |Mut|Vo-|Vo+|   |          |
+     * |        |2.4|BT1|BT2|   |Bat|   |Mut|Vo-|Vo+|   |          |
      * |-----------------------------------------------------------|
      * |    |    |    |                        |    |    |    |    |
      * `-----------------------------------------------------------'
@@ -114,17 +114,17 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * Bat = battery level on the number row for about 3 s (indicators.c).
      * Pai = wireless pairing for the active link (wireless only).
      * 2.4/BT1/BT2 = use this wireless link until the K1 switch moves (RAM
-     * only: after a power loss K1 decides). Lit blue = active link, white = not.
+     * only: after a power loss K1 decides). Lit blue = active link, green = not.
      * FX+/FX- = next/previous effect, Tog = LEDs off/on, Br = brightness,
      * Sp = animation speed, Hu = colour of the Solid effect (16 hues + white,
      * wrapping). Ply = play/pause, Mut = mute, Vo-/Vo+ = volume (consumer
      * usages, USB and wireless). Unmapped keys send nothing; the modifiers pass.
      */
     [_FN2] = LAYOUT_61_ANSI(
-        RF_PAIR, RF_LINK_24, RF_LINK_BT1, RF_LINK_BT2, KC_NO,   KC_NO,   KC_NO,   KC_NO,   FX_PREV, FX_NEXT, LED_TOG, BRI_DN,  BRI_UP,  KC_NO,
+        RF_PAIR, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   FX_PREV, FX_NEXT, LED_TOG, BRI_DN,  BRI_UP,  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_MPLY, SPD_DN,  SPD_UP,  KC_NO,
         KC_NO,   KC_NO,   KC_NO,   ST_DUMP, TG(_FROW), KC_NO, KC_NO,   KC_NO,   KC_NO,   KC_NO,   HUE_DN,  HUE_UP,           KC_NO,
-        _______, KC_NO,   KC_NO,   KC_NO,   KC_NO,   BAT_LVL, KC_NO,   KC_MUTE, KC_VOLD, KC_VOLU, KC_NO,                     _______,
+        _______, RF_LINK_24, RF_LINK_BT1, RF_LINK_BT2, KC_NO, BAT_LVL, KC_NO,   KC_MUTE, KC_VOLD, KC_VOLU, KC_NO,                     _______,
         _______, _______, _______,                            KC_NO,                     _______, _______,          _______, _______
     ),
 };

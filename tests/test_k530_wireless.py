@@ -34,7 +34,7 @@ DPL, DPH, SP = 0x82, 0x83, 0x81
 
 # Matrix positions (layouts/default/layout.c): (column, smk row)
 ESC, FN2 = (0, 0), (12, 4)
-KEY_1, KEY_2, KEY_3 = (1, 0), (2, 0), (3, 0)   # Fn2: 2.4G, BT1, BT2
+KEY_1, KEY_2, KEY_3 = (1, 3), (2, 3), (3, 3)   # Z/X/C; Fn2: 2.4G, BT1, BT2
 Q, W, E, R, T, Y, U = (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1)
 KC = {Q: 0x14, W: 0x1A, E: 0x08, R: 0x15, T: 0x17, Y: 0x1C, U: 0x18}
 LSFT = (0, 3)
@@ -496,7 +496,7 @@ class TestPairing(Base):
 
 
 class TestLinkKeys(Base):
-    """Fn2 + 1/2/3 select 2.4G/BT1/BT2 (RAM only) until K1 moves."""
+    """Fn2 + Z/X/C select 2.4G/BT1/BT2 (RAM only) until K1 moves."""
     sof = False
 
     def test_fn2_2_selects_bt1(self):

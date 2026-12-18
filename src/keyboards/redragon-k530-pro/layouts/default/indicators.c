@@ -457,8 +457,8 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
 
 // The colour of key (regen_row, regen_col) with layers shown: the highest
 // shown layer whose keycode there is not transparent decides. KC_NO = off
-// (the key does nothing now), a link key (Fn2 + 1/2/3) = blue if its link is
-// active, else white, a keycode in key_led_keycode = its own colour,
+// (the key does nothing now), a link key (Fn2 + Z/X/C) = blue if its link is
+// active, else green, a keycode in key_led_keycode = its own colour,
 // any other keycode = the layer colour. No layer decides: the effect colour in
 // regen_rgb, dimmed (>> 2).
 static void led_layer_rgb()
@@ -472,12 +472,9 @@ static void led_layer_rgb()
             if (*kc >= RF_LINK_24 && *kc <= RF_LINK_BT2) {
                 // RF_LINK_24/BT1/BT2 - RF_LINK_24 = RF_MODE_2_4G/BT1/BT2
                 const bool active = (uint8_t)(*kc - RF_LINK_24) == k530_wireless_link();
-                if (active) {
-                    regen_rgb[0] = regen_rgb[1] = 0;
-                    regen_rgb[2]                = layer_scale;
-                } else {
-                    led_white(layer_scale);
-                }
+                regen_rgb[0] = 0;
+                regen_rgb[1] = active ? 0 : layer_scale;
+                regen_rgb[2] = active ? layer_scale : 0;
                 return;
             }
             for (uint8_t k = 0; k < key_led_count; k++) {
@@ -502,7 +499,7 @@ static void led_layer_rgb()
     regen_rgb[2] >>= 2;
 }
 
-// The one white of this image (Solid white, the link keys): R, G, B balanced
+// The one white of this image (Solid white): R, G, B balanced
 // by eye, as full drive on all three looks blue (blue and green LEDs look
 // brighter than red at the same duty). Scaled by (scale + 1) >> 8, so 255
 // stays 255 at full scale.

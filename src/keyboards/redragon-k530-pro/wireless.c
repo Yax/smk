@@ -16,7 +16,7 @@
 // - Every WL_POLL_SLOTS frame slots the transport is decided: USB while the
 //   cable is in (P7.5) and the host sent a SOF since the last poll; else
 //   wireless on the selected link, a new K1 value counting after two equal reads.
-//   Selected link: the Fn2 + 1/2/3 choice (RAM only) if there is one, else K1;
+//   Selected link: the Fn2 + Z/X/C choice (RAM only) if there is one, else K1;
 //   a new K1 value drops the choice.
 //   A frame goes out only on a change: USB entry -> cmd 0x06 [1, 0] and the
 //   host LEDs (cmd 0x07, then on each LED change); wireless entry or a new
@@ -25,7 +25,7 @@
 // - Wireless: key reports as cmd 0x02, consumer/system as cmd 0x05, at most one
 //   frame per slot. Nothing over USB then, and no key frame in USB.
 // - Fn2 + Esc (RF_PAIR): WL_PAIR_FRAMES x cmd 0x01 [1, link], WL_POLL_SLOTS apart.
-// - Fn2 + 1/2/3 (RF_LINK_*): select 2.4G, BT1, BT2 (k530_wireless_select()).
+// - Fn2 + Z/X/C (RF_LINK_*): select 2.4G, BT1, BT2 (k530_wireless_select()).
 //
 // All of it runs in the main loop (kb_update() and the kb_send_* calls of the
 // key path). Frames go out through bk3632_tx_send(), which keeps interrupts off
@@ -88,7 +88,7 @@
 uint8_t wl_transport = TRANSPORT_NONE;
 uint8_t wl_link      = LINK_NONE; // link sent with cmd 0x01 (LINK_NONE: none since USB/boot)
 uint8_t wl_k1_link   = LINK_NONE; // accepted K1 link
-uint8_t wl_sel_link  = LINK_NONE; // Fn2 + 1/2/3 choice (LINK_NONE: K1 decides)
+uint8_t wl_sel_link  = LINK_NONE; // Fn2 + Z/X/C choice (LINK_NONE: K1 decides)
 uint8_t wl_poll_left;             // slots to the next poll
 uint8_t wl_pair_left;             // pairing frames still to send
 uint8_t wl_pair_wait;             // slots to the next pairing frame
@@ -315,7 +315,7 @@ void k530_wireless_pair(void)
     wl_pair_wait = 0; // first frame in the next slot
 }
 
-// The link wireless uses: the Fn2 + 1/2/3 choice, else K1 (LINK_NONE: none yet).
+// The link wireless uses: the Fn2 + Z/X/C choice, else K1 (LINK_NONE: none yet).
 uint8_t k530_wireless_link(void)
 {
     return wl_sel_link != LINK_NONE ? wl_sel_link : wl_k1_link;

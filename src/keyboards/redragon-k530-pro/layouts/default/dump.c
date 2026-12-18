@@ -23,7 +23,7 @@
 //   # sleeps=12 wake=01
 //
 // tr: 1 USB, 2 wireless. link, k1, sel: 00 2.4G, 01 BT1, 02 BT2, ff none (link: the
-// one sent to the BK3632; k1: the switch; sel: the Fn2 + 1/2/3 choice). bat: the last battery reading (LPD
+// one sent to the BK3632; k1: the switch; sel: the Fn2 + Z/X/C choice). bat: the last battery reading (LPD
 // level, battery.c), ff = none since power-on. low: low-battery mode.
 // layers: layer_state. sleeps, wake: k530_sleep_state count and wake source.
 
