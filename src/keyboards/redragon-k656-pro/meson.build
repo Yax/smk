@@ -1,0 +1,33 @@
+kb_dir = meson.current_source_dir()
+
+# Redragon K656WGB-RGB-PRO (SH68F90A family, BK3632 radio). The stock Sinowealth
+# bootloader stays on the chip, so there is no 'boot_src' (SMK's bootloader is
+# not built) and no 'icp_part'. No 'isp_device' either: sinowisp has no entry for
+# this board, and it has the same USB ID as the K530.
+keyboards += {
+    'redragon-k656-pro' : {
+        'dir' : kb_dir,
+        'platform' : 'sh68f90',
+        # NVM_RECORD_VERSION 1 (src/nvm/flash/nvm.c): as the K530.
+        'cc_args' : ['-DNVM_RECORD_VERSION=1'],
+        'src' : files(
+            'user_matrix.c',
+            'user_init.c',
+            'user_sleep.c',
+            'kb.c',
+        ),
+        'layouts' : {
+            # Types over USB, all LEDs off, never writes the settings.
+            'minimal' : {
+                'dir' : kb_dir / 'layouts/minimal',
+                'src' : files('layouts/minimal/layout.c'),
+            },
+        },
+        'options' : {
+            'vendor_id' : '0x258a',
+            'product_id' : '0x0049',
+            'manufacturer' : 'SMK',
+            'product' : 'K656 Pro SMK',
+        },
+    },
+}

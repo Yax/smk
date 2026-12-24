@@ -28,7 +28,7 @@ from pathlib import Path
 # --- Air60 matrix wiring (src/keyboards/nuphy-air60/kbdef.h) ----------------
 # P-register SFR addresses (src/sino51lib/sh68f90/sh68f90.h).
 P1, P2, P3, P5, P7 = 0x90, 0x98, 0xa0, 0x88, 0xf8
-P0, P4 = 0x80, 0xb0
+P0, P4, P6 = 0x80, 0xb0, 0xc0
 
 # Columns are driven low one at a time; each pressed key shorts its column to
 # its row, so the row reads low while that column is driven.
@@ -39,12 +39,26 @@ COL_PIN = {0: (P5, 0), 1: (P5, 1), 2: (P5, 2),
 ROW_PIN = {0: (P7, 1), 1: (P7, 2), 2: (P7, 3), 3: (P5, 3), 4: (P5, 4)}
 
 # Direction registers (PxCR, 1 = output) of the column ports.
-PORT_CR = {P1: 0xe2, P2: 0xe3, P3: 0xe4, P5: 0xe6}
+PORT_CR = {P0: 0xe1, P1: 0xe2, P2: 0xe3, P3: 0xe4, P4: 0xe5, P5: 0xe6, P6: 0xe7, P7: 0xd1}
 
 # --- K530 Pro (src/keyboards/redragon-k530-pro/kbdef.h) ---------------------
 # Same pins as the Air60 for columns 0-13 and rows 0-4; no columns 14/15.
 K530_COL_PIN = {c: COL_PIN[c] for c in range(14)}
 K530_CABLE_BIT = 5   # P7.5: 1 = USB cable power present
+
+# --- K656 Pro (src/keyboards/redragon-k656-pro/kbdef.h) ---------------------
+K656_COL_PIN = {0: (P6, 0), 1: (P6, 1), 2: (P6, 2), 3: (P6, 3),
+                4: (P6, 4), 5: (P6, 5), 6: (P6, 6), 7: (P6, 7),
+                8: (P5, 0), 9: (P5, 1), 10: (P5, 2), 11: (P5, 7),
+                12: (P4, 0), 13: (P4, 2), 14: (P4, 3), 15: (P4, 5), 16: (P4, 6),
+                17: (P7, 4), 18: (P0, 5)}
+K656_ROW_PIN = {0: (P7, 0), 1: (P7, 1), 2: (P7, 2), 3: (P7, 3), 4: (P5, 3), 5: (P5, 4)}
+K656_CABLE_BIT = 4   # P4.4: 1 = USB cable power present
+
+# The 100 switches: every (col, row) but these empty matrix positions.
+K656_NO_SWITCH = {(14, 1), (14, 2), (12, 3), (14, 3), (18, 3), (11, 4), (12, 4),
+                  (3, 5), (4, 5), (6, 5), (7, 5), (11, 5), (12, 5), (18, 5)}
+K656_KEYS = [(c, r) for r in range(6) for c in range(19) if (c, r) not in K656_NO_SWITCH]
 
 
 class UcsimSession:
@@ -498,30 +512,32 @@ class KeyMatrix:
 
     strict=True counts a column as driven only when its pin is an output
     (PxCR bit 1) with its latch low -- a high latch or an input column drives
-    nothing. `col_pin` maps the board's columns to (port, bit); `p7_idle` is
-    the level of the P7 pins that are not rows (the K530 cable detect)."""
+    nothing. `col_pin` and `row_pin` map the board's columns and rows to
+    (port, bit), rows on P5 and P7 only; `p7_idle` is the level of the P7 pins
+    that are not rows (the K530 cable detect)."""
 
-    def __init__(self, strict=False, col_pin=COL_PIN):
+    def __init__(self, strict=False, col_pin=COL_PIN, row_pin=ROW_PIN):
         self.pressed = set()
         self.usb_mode = True
         self.strict = strict
         self.col_pin = col_pin
+        self.row_pin = row_pin
         self.p7_idle = 0xFF
         self.p5_idle = 0xFF   # P5 pins that are not rows (the K530 K1 switch, P5.6)
 
     def levels(self, col):
         """(P7, P5) external pin levels while column `col` is the one driven
         low: the rows of the pressed keys on that column pulled low."""
-        rows = {r for (c, r) in self.pressed if c == col}
-        p7 = self.p7_idle
-        for r in (0, 1, 2):
-            if r in rows:
-                p7 &= ~(1 << ROW_PIN[r][1])
-        p5 = self.p5_idle if self.usb_mode else self.p5_idle & ~0x20
-        for r in (3, 4):
-            if r in rows:
-                p5 &= ~(1 << ROW_PIN[r][1])
-        return p7, p5
+        return self._row_levels({r for (c, r) in self.pressed if c == col})
+
+    def _row_levels(self, low_rows):
+        """(P7, P5) pin levels with `low_rows` pulled low, every other pin idle."""
+        level = {P7: self.p7_idle,
+                 P5: self.p5_idle if self.usb_mode else self.p5_idle & ~0x20}   # CONN_MODE
+        for r in low_rows:
+            port, bit = self.row_pin[r]
+            level[port] &= ~(1 << bit)
+        return level[P7], level[P5]
 
     def press(self, col, row):
         self.pressed.add((col, row))
@@ -554,19 +570,8 @@ class KeyMatrix:
         for (c, r) in self.pressed:
             if self._col_driven_low(sess, c, port_cache):
                 low_rows.add(r)
-        # P7 pin level: rows R0-R2 = bits 1-3 (rest at p7_idle)
-        p7 = self.p7_idle
-        for r in (0, 1, 2):
-            if r in low_rows:
-                p7 &= ~(1 << ROW_PIN[r][1])
+        p7, p5 = self._row_levels(low_rows)
         sess.set_pin(P7, p7)
-        # P5 pin level: rows R3-R4 = bits 3-4; bit5 = CONN_MODE (1=USB, 0=RF)
-        p5 = self.p5_idle
-        if not self.usb_mode:
-            p5 &= ~0x20
-        for r in (3, 4):
-            if r in low_rows:
-                p5 &= ~(1 << ROW_PIN[r][1])
         sess.set_pin(P5, p5)
 
 
@@ -752,6 +757,42 @@ class K530Sim(Air60Sim):
         out = self.batch(["delete", "break 0x%x %d" % (a, n), "commands delete", "run"])[-1]
         if self.stopped_at(out) != a:
             raise AssertionError("main loop did not come round (stopped at %r)" % (self.stopped_at(out),))
+
+
+class K656Sim(K530Sim):
+    """K530Sim with the pins of the Redragon K656 Pro: 19 columns, 6 rows, the
+    cable detect on P4.4 and the mode switch on P5.5 / P5.6. `firmware`
+    defaults to the built redragon-k656-pro minimal layout."""
+
+    DEBOUNCE_SCANS = 5    # 5000 us / kbdef.h MATRIX_SCAN_PERIOD_US, rounded up
+    SETTLE_SCANS = DEBOUNCE_SCANS + 2
+    SCAN_READS = 19 * 2   # row reads per scan: two samples per column
+
+    def __init__(self, firmware=None, sim=None):
+        firmware = firmware or find_board_firmware("redragon-k656-pro", "minimal")
+        if firmware is None:
+            raise FileNotFoundError("no redragon-k656-pro firmware .hex (build it: "
+                                    "meson compile -C build redragon-k656-pro_minimal_smk.hex)")
+        super().__init__(firmware, sim)
+        self.matrix = self.new_matrix()
+
+    @staticmethod
+    def new_matrix():
+        """The K656 key matrix, all keys up."""
+        return KeyMatrix(strict=True, col_pin=K656_COL_PIN, row_pin=K656_ROW_PIN)
+
+    def set_k1(self, a, b):
+        raise NotImplementedError("the K656 has no K1 switch: use set_switch()")
+
+    def set_switch(self, p55, p56):
+        """Mode switch levels, now and on every later row read: (1, 1) USB,
+        (0, 1) 2.4G, (1, 0) Bluetooth."""
+        self.matrix.p5_idle = 0xFF & ~((not p55) << 5) & ~((not p56) << 6)
+        self.set_pin(P5, self.matrix.p5_idle)
+
+    def set_cable(self, present):
+        """Present (or remove) USB cable power on P4.4 (P4 has no row pins)."""
+        self.set_pin(P4, 0xFF if present else 0xFF & ~(1 << K656_CABLE_BIT))
 
 
 def power_on(pressed=(), release_after=None, firmware=None, sess=None, **kw):
