@@ -156,6 +156,20 @@ class TestK656EarlyIsp(unittest.TestCase):
         self.assertEqual(self.power_on([ESC], press_after=1, stop_at_return=True), "returned")
         self.assert_pins_released("after the hook, key pressed mid-check")
 
+    def test_columns_left_as_outputs_are_released_first(self):
+        """The app can be entered without a chip reset (a crash that runs into
+        the reset vector): the columns are then still outputs. The check must
+        release them before it pulls any latch low, or all 21 columns go low
+        at once: every key of Esc's or Enter's row reads as held, and with PWM
+        running every LED column is selected."""
+        outputs = {cr: mask for cr, _pcr, mask in COLS.values()}
+        outputs[P6] = 0xFF
+        for key in (F1, CAPS):   # Esc's row, Enter's row; not their columns
+            self.assertEqual(self.power_on([key], stage_sfr=outputs), "app", key)
+            self.assert_pins_released("after the check, columns were outputs")
+        for key in ESCAPE_KEYS:
+            self.assertEqual(self.power_on([key], stage_sfr=outputs), "isp", key)
+
     def test_columns_released_after_check(self):
         self.assertEqual(self.power_on(stop_at_return=True), "returned")
         self.assert_pins_released("after the hook")

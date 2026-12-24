@@ -95,7 +95,16 @@ void startup_early_hook(void)
     GPIO_PULLUP_ON(7, KB_ROWS_P7_MASK);
     GPIO_PULLUP_ON(5, KB_ROWS_P5_MASK);
 
-    // Column latches low first (the columns stay inputs), so a column never
+    // Columns to inputs: they are inputs after a reset, but not if the app
+    // is entered again without one (a crash into the reset vector). The
+    // latches below must never pull all 21 columns low at once.
+    GPIO_INPUT(0, KB_C_P0_MASK);
+    GPIO_INPUT(4, KB_C_P4_MASK);
+    GPIO_INPUT(5, KB_C_P5_MASK);
+    GPIO_INPUT(6, KB_C_P6_MASK);
+    GPIO_INPUT(7, KB_C_P7_MASK);
+
+    // Column latches low (the columns stay inputs), so a column never
     // drives high and every latch ends in the reset state, low.
     GPIO_LOW(0, KB_C_P0_MASK);
     GPIO_LOW(4, KB_C_P4_MASK);
