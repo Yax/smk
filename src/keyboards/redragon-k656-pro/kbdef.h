@@ -25,7 +25,8 @@
 // Scan period. Timer 2 runs one key scan and one 400 us LED subframe in turn.
 // matrix_scan_full() takes 710 us in the release image and 732 us in the debug
 // one (CPU cycles counted at 24 MHz, no key held; not measured on the board), so
-// a scan comes at least every 710 + 400 us, rounded down to 10 us.
+// a scan comes at least every 710 + 400 us, rounded down to 10 us. In `ledwalk`
+// it also switches the LEDs off and takes 718 / 741 us: the bound still holds.
 //
 // Key debounce (smk/matrix.c, QMK sym_defer_g): a change must be stable for
 // 5 ms. 5 scans of at least 1110 us = at least 5.5 ms.

@@ -51,6 +51,7 @@ BOARD_FIRMWARE_ENV = {
     ("redragon-k530-pro", "ledwalk"): "SMK_K530_LEDWALK_FIRMWARE",
     ("redragon-k530-pro", "layertest"): "SMK_K530_LAYERTEST_FIRMWARE",
     ("redragon-k656-pro", "minimal"): "SMK_K656_FIRMWARE",
+    ("redragon-k656-pro", "ledwalk"): "SMK_K656_LEDWALK_FIRMWARE",
 }
 
 

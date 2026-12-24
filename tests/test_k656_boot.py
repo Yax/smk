@@ -8,13 +8,17 @@ Run from the repo root (inside `nix develop`, after building firmware):
     meson compile -C build redragon-k656-pro_minimal_smk.hex
     python3 -m unittest discover -s tests -p test_k656_boot.py
 
-Override the firmware with SMK_K656_FIRMWARE. Keys are (col, row) matrix
+Override the firmware with SMK_K656_FIRMWARE. It may also be the `ledwalk` image
+(its safety tests before a flash): the same tests run, but the walk keys must
+not type there. Keys are (col, row) matrix
 indices, the same as in the stock firmware.
 """
 
 import unittest
 
-from sim import Sim, find_board_firmware, get_descriptor, DESC_DEVICE, DESC_STRING
+from pathlib import Path
+
+from sim import Sim, find_board_firmware, load_symbols, get_descriptor, DESC_DEVICE, DESC_STRING
 from devices import K656Sim, K656_COL_PIN, K656_KEYS, P0, P1, P2, P3, P7, PORT_CR
 
 FIRMWARE = find_board_firmware("redragon-k656-pro", "minimal")
@@ -32,6 +36,12 @@ ALL_COL_PIN = {**K656_COL_PIN, 19: (P0, 6), 20: (P0, 7)}
 
 FN = (9, 5)
 KEY_A = (1, 3)
+
+# `ledwalk` has the keymap of `minimal`, but takes these keys for itself: 1, 2, 3,
+# Space, Backspace. Enter too, which types the LED position.
+IS_LEDWALK = bool(FIRMWARE) and "walk_next" in load_symbols(Path(FIRMWARE).with_suffix(".map"))
+ENTER = (13, 3)
+SILENT_KEYS = {(1, 1), (2, 1), (3, 1), (5, 5), (13, 1)} if IS_LEDWALK else set()
 
 # The stock Windows base layer (re/k656/keymap.txt, layer 0) as HID usages,
 # written out here and not read from layout.c. None = no key at this position;
@@ -183,13 +193,18 @@ class TestK656Keys(K656Case):
         for key in K656_KEYS:
             if key == FN:
                 continue
+            want = [] if key in SILENT_KEYS else [{usage(key)}, set()]
             with self.subTest(key=key):
                 start = len(kb.ep1_reports())
                 kb.matrix.press(*key)
                 kb.drive()
                 kb.matrix.clear()
                 kb.drive()
-                self.assertEqual([usages(r) for r in kb.ep1_reports()[start:]], [{usage(key)}, set()])
+                got = [usages(r) for r in kb.ep1_reports()[start:]]
+                if IS_LEDWALK and key == ENTER:   # "c00r0R" and Enter: 7 keys, pressed and released
+                    self.assertEqual((len(got), got[-2:]), (14, [{usage(ENTER)}, set()]))
+                else:
+                    self.assertEqual(got, want)
 
     def test_fn_sends_nothing(self):
         self.assertEqual(self.tap(FN), ([], []))
@@ -200,7 +215,7 @@ class TestK656Keys(K656Case):
         for keys in ([(c, 2) for c in (1, 4, 8, 11, 16, 18)], [(1, r) for r in range(6)]):
             with self.subTest(keys=keys):
                 down, up = self.tap(*keys)
-                want = {usage(k) for k in keys}
+                want = {usage(k) for k in keys if k not in SILENT_KEYS}
                 self.assertTrue(down and up, "no report")
                 self.assertEqual(usages(down[-1]), want)
                 self.assertEqual(set().union(*map(usages, down)), want, "an extra key on the way")

@@ -24,6 +24,12 @@ keyboards += {
                 'dir' : kb_dir / 'layouts/minimal',
                 'src' : files('layouts/minimal/layout.c'),
             },
+            # LED wiring check: one LED position at a time, or all LEDs in one
+            # colour. The only image that starts the PWM (leds.c).
+            'ledwalk' : {
+                'dir' : kb_dir / 'layouts/ledwalk',
+                'src' : files('leds.c', 'layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),
+            },
         },
         'options' : {
             'vendor_id' : '0x258a',
