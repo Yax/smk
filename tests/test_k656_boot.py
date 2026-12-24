@@ -272,6 +272,35 @@ class TestK656RadioPins(K656Case):
         self.scans(3, self.assert_inputs)
 
 
+class TestK656RowPullups(K656Case):
+    """The simulator idles an input high whatever its pull-up register says,
+    so a wrong pull-up mask would pass every key test and float the rows on
+    the board."""
+
+    ROW_PULLUPS = ((0xD9, 0x0F), (0xEE, 0x18))   # P7PCR rows 0-3, P5PCR rows 4-5
+
+    def assert_row_pullups_on(self, where):
+        for pcr, mask in self.ROW_PULLUPS:
+            self.assertEqual(self.kb.get_sfr(pcr) & mask, mask, f"{where}: row pull-ups (0x{pcr:02x}) off")
+
+    def test_on_at_every_row_read(self):
+        kb = self.kb
+        early, after_user_init = kb.sym.get("early_isp_read_rows"), kb._a("matrix_init")
+        self.assertIsNotNone(early, "no early_isp_read_rows: power-on ISP escape missing")
+        kb.cmd("delete")
+        kb.cmd("reset")
+        kb.brk(early)
+        kb.brk(after_user_init)
+        early_reads = 0
+        while (pc := kb.stopped_at(kb.run())) == early:
+            early_reads += 1
+            self.assert_row_pullups_on(f"escape check, read {early_reads}")
+        self.assertEqual(early_reads, 16)
+        self.assertEqual(pc, after_user_init)
+        self.assert_row_pullups_on("after user_init()")
+        self.scans(3, lambda i: self.assert_row_pullups_on(f"scan, row read {i}"))
+
+
 class TestK656PwmPins(K656Case):
     """An LED lights when its PWM pin is high while its column is low, so none
     of the 18 PWM pins may ever be driven high."""
