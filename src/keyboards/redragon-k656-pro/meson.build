@@ -8,9 +8,11 @@ keyboards += {
     'redragon-k656-pro' : {
         'dir' : kb_dir,
         'platform' : 'sh68f90',
+        # startup.c calls startup_early_hook() (early_isp.c) before any data init.
         # NVM_RECORD_VERSION 1 (src/nvm/flash/nvm.c): as the K530.
-        'cc_args' : ['-DNVM_RECORD_VERSION=1'],
+        'cc_args' : ['-DSTARTUP_EARLY_HOOK=1', '-DNVM_RECORD_VERSION=1'],
         'src' : files(
+            'early_isp.c',
             'user_matrix.c',
             'user_init.c',
             'user_sleep.c',

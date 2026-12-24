@@ -60,9 +60,13 @@ ESC = (0, 0)
 
 
 def stock_bootloader_bytes(path):
-    """The bootloader as {absolute address: byte}, 0xF000-0xFFFF. A dump of the
-    bootloader region alone starts at 0x0000; move it up."""
-    mem = read_intel_hex(path)
+    """The bootloader as {absolute address: byte}, 0xF000-0xFFFF, from an Intel
+    HEX file or a raw .bin. A dump of the bootloader region alone starts at
+    0x0000; move it up."""
+    if Path(path).suffix.lower() == ".bin":
+        mem = dict(enumerate(Path(path).read_bytes()))
+    else:
+        mem = read_intel_hex(path)
     if mem and max(mem) < BOOT_SIZE:
         mem = {BOOT_BASE + a: b for a, b in mem.items()}
     if sorted(mem) != list(range(BOOT_BASE, BOOT_BASE + BOOT_SIZE)):

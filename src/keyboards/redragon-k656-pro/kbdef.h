@@ -16,6 +16,12 @@
 #define MATRIX_ROWS 6
 #define MATRIX_COLS 19
 
+// Power-on ISP escape (early_isp.c): hold Esc (column 0, row 0) or Enter
+// (column 13, row 3) at power-on to enter the stock ISP bootloader.
+// early_isp.c drives only these two columns.
+#define EARLY_ISP_KEY_COLS {0, 13}
+#define EARLY_ISP_KEY_ROWS {0, 3}
+
 // Scan period. Timer 2 runs one key scan and one 400 us LED subframe in turn.
 // matrix_scan_full() takes 710 us in the release image and 732 us in the debug
 // one (CPU cycles counted at 24 MHz, no key held; not measured on the board), so

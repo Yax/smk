@@ -15,7 +15,7 @@ indices, the same as in the stock firmware.
 import unittest
 
 from sim import Sim, find_board_firmware, get_descriptor, DESC_DEVICE, DESC_STRING
-from devices import K656Sim, K656_COL_PIN, K656_KEYS, P0, P7, PORT_CR
+from devices import K656Sim, K656_COL_PIN, K656_KEYS, P0, P1, P2, P3, P7, PORT_CR
 
 FIRMWARE = find_board_firmware("redragon-k656-pro", "minimal")
 SIM = Sim(firmware=FIRMWARE) if FIRMWARE else None
@@ -270,6 +270,63 @@ class TestK656RadioPins(K656Case):
         self.assert_inputs()
         self.boot()
         self.scans(3, self.assert_inputs)
+
+
+class TestK656PwmPins(K656Case):
+    """An LED lights when its PWM pin is high while its column is low, so none
+    of the 18 PWM pins may ever be driven high."""
+
+    # PWM00-05, 10-15, 20-25, 30-33 in XDATA; PWM40-42 in SFR space.
+    PWM_CON_XRAM, PWM_CON_SFR = (0xFF80, 22), (0xDA, 0xDB, 0xDC)
+    PWM_SS = 0x08   # the pin is a PWM output
+
+    def set_pwm_con(self, n, value):
+        """Write the first n of the 25 PWMxyCON registers."""
+        base, in_xram = self.PWM_CON_XRAM
+        for i in range(min(n, in_xram)):
+            self.kb.cmd("set mem xram 0x%x 0x%02x" % (base + i, value))
+        for addr in self.PWM_CON_SFR[:max(0, n - in_xram)]:
+            self.kb.set_sfr(addr, value)
+
+    def assert_pwm_pins_not_high(self, where):
+        kb = self.kb
+        for port in (P1, P2, P3):
+            high = kb.get_sfr(port) & kb.get_sfr(PORT_CR[port]) & 0x3F
+            self.assertEqual(high, 0, f"{where}: PWM pins 0x{high:02x} of port 0x{port:02x} driven high")
+        cons = kb.get_xram(*self.PWM_CON_XRAM) + [kb.get_sfr(a) for a in self.PWM_CON_SFR]
+        self.assertEqual(len(cons), 25)
+        self.assertEqual([c for c in cons if c & self.PWM_SS], [], f"{where}: PWM output on")
+
+    def test_never_driven_high(self):
+        """From reset: during the escape check, after user_init() and in the
+        key scans. P3's latch is set to 0xFF at main: crt0's data init writes
+        SFR 0xA0 (the classic 8051 P2), so it can hold anything there. The
+        PWM registers start at 0, the chip's reset value (the simulator's XDATA
+        is random); from main on, the 18 LED channels hold 0xFF, so
+        user_init() must clear them before it makes the pins outputs."""
+        kb = self.kb
+        early, main = kb.sym.get("early_isp_read_rows"), kb._a("main")
+        self.assertIsNotNone(early, "no early_isp_read_rows: power-on ISP escape missing")
+        after_user_init = kb._a("matrix_init")
+        kb.cmd("delete")
+        kb.cmd("reset")
+        self.set_pwm_con(25, 0x00)
+        for addr in (early, main, after_user_init):
+            kb.brk(addr)
+        early_reads = 0
+        while (pc := kb.stopped_at(kb.run())) == early:
+            early_reads += 1
+            self.assert_pwm_pins_not_high(f"escape check, read {early_reads}")
+        self.assertEqual(early_reads, 16)
+        self.assertEqual(pc, main)
+        self.assert_pwm_pins_not_high("at main")
+        kb.set_sfr(P3, 0xFF)
+        self.set_pwm_con(18, 0xFF)
+        self.assertEqual(kb.stopped_at(kb.run()), after_user_init)
+        self.assert_pwm_pins_not_high("after user_init()")
+        for port in (P1, P2, P3):
+            self.assertEqual(kb.get_sfr(PORT_CR[port]) & 0x3F, 0x3F, "the PWM pins must be outputs")
+        self.scans(3, lambda i: self.assert_pwm_pins_not_high(f"scan, row read {i}"))
 
 
 if __name__ == "__main__":
