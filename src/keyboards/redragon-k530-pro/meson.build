@@ -52,12 +52,6 @@ keyboards += {
                 'dir' : kb_dir / 'layouts/ledwalk',
                 'src' : files('layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),
             },
-            # Layer stack test keymap for the simulator tests (test_k530_layers.py),
-            # never flashed: no LEDs, never writes the settings.
-            'layertest' : {
-                'dir' : kb_dir / 'layouts/layertest',
-                'src' : files('layouts/layertest/layout.c'),
-            },
         },
         'options' : {
             'vendor_id' : '0x258a',
