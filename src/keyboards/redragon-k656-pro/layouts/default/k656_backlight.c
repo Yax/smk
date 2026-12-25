@@ -13,7 +13,7 @@
 // into the frame of k656_tick.c a few keys per main loop pass. The settings are
 // in user_settings: led_effect (FX_OFF = off), led_brightness 0-4, led_speed 0-4,
 // led_color 0-14 = hue, 15 = white. Defaults: solid, white, level 4, speed 2
-// (k656_settings.c).
+// (indicators.c).
 
 #define HUE_STEP 17 // wheel index = hue x 17: 0, 85 and 170 are pure red, blue, green
 _Static_assert(K656_HUE_WHITE * HUE_STEP == 255, "the hues must split the colour wheel evenly");

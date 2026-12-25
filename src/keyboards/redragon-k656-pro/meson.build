@@ -33,6 +33,7 @@ keyboards += {
                 'dir' : kb_dir / 'layouts/default',
                 'src' : files(
                     'layouts/default/layout.c',
+                    'layouts/default/indicators.c',
                     'k656_tick.c',
                     'layouts/default/k656_backlight.c',
                     'layouts/default/k656_status_leds.c',
