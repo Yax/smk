@@ -43,6 +43,9 @@
     } while (0)
 
 // Writes `con` to all 18 channels, to turn them off: LED_CON_OFF, or PWM_CON_OFF
-// (the reset value) at boot. The order does not matter for that. Never to turn
-// them on.
+// (the reset value) at boot. Never to turn them on.
+//
+// The caller puts all columns high first (user_matrix_cols_deselect_all() or
+// KB_COLS_HIGH()): then no LED can light, and the order of the channels does not
+// matter. Exception: user_init(), before the pins are outputs.
 void k656_pwm_all_off(uint8_t con);
