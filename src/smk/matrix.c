@@ -163,61 +163,61 @@ static void process_key_event(uint8_t row, uint8_t col, bool pressed)
 }
 
 // What the two scans below do with the rows they read (1 = key down): one
-// SCAN_STORE per column, then one SCAN_COMMIT after the last column. `changed` is
-// the scan's own flag: a column of this scan differs from matrix_raw[].
+// scan_store_column() per column, then one scan_commit() after the last column.
 //
-// Both run in the scan's (tick interrupt) context only: matrix_raw[] and the
-// countdown have no other user. With the debounce, matrix[] is written only in
-// SCAN_COMMIT, whole, and matrix_updated is set after it, so matrix_task() picks
-// up every accepted change (see its comment).
-//
-// Macros: SDCC makes other code for matrix_scan_full() from an inline function,
-// and the boards state the measured length of that scan (MATRIX_SCAN_PERIOD_US).
+// Both run in the scan's (tick interrupt) context only: matrix_raw[], the
+// countdown and scan_changed have no other user. With the debounce, matrix[] is
+// written only in scan_commit(), whole, and matrix_updated is set after it, so
+// matrix_task() picks up every accepted change (see its comment).
 #ifdef DEBOUNCE_SCANS
-#    define SCAN_STORE(col, rows, changed)      \
-        do {                                    \
-            const matrix_col_t sample = (rows); \
-            if (matrix_raw[col] != sample) {    \
-                matrix_raw[col] = sample;       \
-                changed         = true;         \
-            }                                   \
-        } while (0)
-#    define SCAN_COMMIT(changed)                                      \
-        do {                                                          \
-            if (changed) {                                            \
-                debounce_countdown = DEBOUNCE_SCANS;                  \
-            } else if (debounce_countdown && !--debounce_countdown) { \
-                for (uint8_t i = 0; i < MATRIX_COLS; i++) {           \
-                    matrix[i] = matrix_raw[i];                        \
-                }                                                     \
-                matrix_updated = true;                                \
-            }                                                         \
-        } while (0)
+
+static bool scan_changed; // a column of the running scan differs from the scan before
+
+static void scan_store_column(uint8_t col, matrix_col_t rows)
+{
+    if (matrix_raw[col] != rows) {
+        matrix_raw[col] = rows;
+        scan_changed    = true;
+    }
+}
+
+static void scan_commit(void)
+{
+    if (scan_changed) {
+        scan_changed       = false;
+        debounce_countdown = DEBOUNCE_SCANS;
+    } else if (debounce_countdown && !--debounce_countdown) {
+        for (uint8_t i = 0; i < MATRIX_COLS; i++) {
+            matrix[i] = matrix_raw[i];
+        }
+        matrix_updated = true;
+    }
+}
+
 #else
-#    define SCAN_STORE(col, rows, changed) \
-        do {                               \
-            matrix[col] = (rows);          \
-        } while (0)
-#    define SCAN_COMMIT(changed)   \
-        do {                       \
-            (void)(changed);       \
-            matrix_updated = true; \
-        } while (0)
-#endif
+
+static void scan_store_column(uint8_t col, matrix_col_t rows)
+{
+    matrix[col] = rows;
+}
+
+static void scan_commit(void)
+{
+    matrix_updated = true;
+}
+
+#endif // DEBOUNCE_SCANS
 
 #ifdef MATRIX_SCAN_FEED // kbdef.h: the board's interrupt hands in the rows (matrix.h)
 
-static bool frame_changed;
-
 void matrix_scan_feed(uint8_t col, uint8_t rows)
 {
-    SCAN_STORE(col, ~rows, frame_changed);
+    scan_store_column(col, ~rows);
 }
 
 void matrix_scan_commit(void)
 {
-    SCAN_COMMIT(frame_changed);
-    frame_changed = false;
+    scan_commit();
 }
 
 #else
@@ -231,8 +231,6 @@ void matrix_scan_full(void)
     user_matrix_scan_pre();
     user_matrix_cols_deselect_all();
 
-    bool raw_changed = false;
-
     for (uint8_t col = 0; col < MATRIX_COLS; col++) {
         user_matrix_col_select(col);
 
@@ -242,7 +240,7 @@ void matrix_scan_full(void)
         const uint8_t sample2 = user_matrix_read_rows();
 
         if (sample1 == sample2) {
-            SCAN_STORE(col, ~sample1, raw_changed);
+            scan_store_column(col, ~sample1);
         }
 
         user_matrix_col_deselect(col);
@@ -252,7 +250,7 @@ void matrix_scan_full(void)
 
     indicators_pwm_enable();
 
-    SCAN_COMMIT(raw_changed);
+    scan_commit();
 }
 
 #endif // MATRIX_SCAN_FEED
