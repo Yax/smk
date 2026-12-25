@@ -10,7 +10,7 @@
 #include "keycodes.h"
 #include "battery.h"
 #include "k530_wireless.h"
-#include "rf_controller.h" // RF_MODE_*
+#include "bk3632_frame.h" // BK3632_LINK_*
 #include <string.h>
 
 // RGB matrix, derived from nuphy-air60's: no underglow, no RF status. LED
@@ -81,8 +81,8 @@ static uint8_t       layer_scale;             // brightness of the layer colours
 extern const uint16_t key_led_keycode[];
 extern const uint8_t  key_led_color[][3];
 extern const uint8_t  key_led_count;
-_Static_assert(RF_LINK_BT1 - RF_LINK_24 == RF_MODE_BT1 && RF_LINK_BT2 - RF_LINK_24 == RF_MODE_BT2 && RF_MODE_2_4G == 0,
-               "RF_LINK_* must follow the order of RF_MODE_*");
+_Static_assert(RF_LINK_BT1 - RF_LINK_24 == BK3632_LINK_BT1 && RF_LINK_BT2 - RF_LINK_24 == BK3632_LINK_BT2 && BK3632_LINK_24G == 0,
+               "RF_LINK_* must follow the order of BK3632_LINK_*");
 
 static void led_regen_one();
 static void led_white(uint8_t scale);
@@ -420,7 +420,7 @@ static void led_layer_rgb()
     while (i--) {
         if ((layers_shown & bit) && *kc != KC_TRANSPARENT) {
             if (*kc >= RF_LINK_24 && *kc <= RF_LINK_BT2) {
-                // RF_LINK_24/BT1/BT2 - RF_LINK_24 = RF_MODE_2_4G/BT1/BT2
+                // RF_LINK_24/BT1/BT2 - RF_LINK_24 = BK3632_LINK_24G/BT1/BT2
                 const bool active = (uint8_t)(*kc - RF_LINK_24) == k530_wireless_link();
                 regen_rgb[0] = 0;
                 regen_rgb[1] = active ? 0 : layer_scale;

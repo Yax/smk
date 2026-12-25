@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // Frame format and command numbers of the BK3632 radio module, for boards with
-// their own pin code (bk3632_tx.c, k656_link.c):
+// their own pin code (k530_link.c, k656_link.c):
 //
 //   AA, n, body[n], sum      body = cmd, data...; sum = 0x55 - all bytes before it
 
@@ -21,6 +21,12 @@
 #define BK3632_CMD_KEYS     0x02 // 28 bytes: modifiers, 5 keys, 0, bitmap
 #define BK3632_CMD_CONSUMER 0x05 // 10 bytes, the usage in bytes 6 (low) and 7
 #define BK3632_CMD_USB_MODE 0x06 // [1, 0] USB mode; [0, 0] leaves it (of the two, only the K656)
+
+// The link in BK3632_CMD_LINK. The K530 has no BT3.
+#define BK3632_LINK_24G 0
+#define BK3632_LINK_BT1 1
+#define BK3632_LINK_BT2 2
+#define BK3632_LINK_BT3 3
 
 // Of the two, only the K530. The K656 stock firmware uses this number for the USB idle sleep.
 #define BK3632_CMD_HOST_LEDS 0x07 // [bit 0 Num, 1 Caps, 2 Scroll; 0]

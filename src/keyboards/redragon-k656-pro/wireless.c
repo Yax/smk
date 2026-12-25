@@ -42,9 +42,6 @@
 
 #define K656_MODE_NONE 0xFF // sel_mode: no link key choice
 
-// Link number of cmd 01 (and of status b3 bits 5-6); 1-3 are the Bluetooth slots.
-#define LINK_24G 0
-
 #define KEY_SLOTS 5 // key codes in the cmd 02 frame
 
 // Data bytes of the long frames; every other one has two (k656_link_short()).
@@ -103,9 +100,11 @@ static bool nudge(void)
     return k656_link_short(BK3632_CMD_NUDGE, 0, 0);
 }
 
+// Link number of cmd 01 (and of status b3 bits 5-6). The Bluetooth slots 1-3 are
+// BK3632_LINK_BT1 to BK3632_LINK_BT3.
 static uint8_t mode_link(uint8_t mode)
 {
-    return mode == K656_MODE_BT ? user_settings.rf_link : LINK_24G;
+    return mode == K656_MODE_BT ? user_settings.rf_link : BK3632_LINK_24G;
 }
 
 // Status read after a query (stock rf_status_read, 5a.3): a good reply sets

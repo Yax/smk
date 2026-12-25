@@ -3,7 +3,7 @@
 #include "user_layout.h"
 #include "report.h"
 #include "k530_wireless.h"
-#include "rf_controller.h" // RF_MODE_*
+#include "bk3632_frame.h" // BK3632_LINK_*
 #include "dump.h"
 #include "battery.h"
 #include <stdint.h>
@@ -243,13 +243,13 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
             k530_wireless_pair();
             return false;
         case RF_LINK_24:
-            k530_wireless_select(RF_MODE_2_4G);
+            k530_wireless_select(BK3632_LINK_24G);
             return false;
         case RF_LINK_BT1:
-            k530_wireless_select(RF_MODE_BT1);
+            k530_wireless_select(BK3632_LINK_BT1);
             return false;
         case RF_LINK_BT2:
-            k530_wireless_select(RF_MODE_BT2);
+            k530_wireless_select(BK3632_LINK_BT2);
             return false;
         case ST_DUMP:
             k530_dump_start();

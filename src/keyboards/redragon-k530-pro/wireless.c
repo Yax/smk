@@ -5,7 +5,6 @@
 #include "report.h"
 #include "usb.h"
 #include "k530_link.h"
-#include "rf_controller.h" // rf_mode_t: the link numbers of cmd 0x01
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -329,13 +328,13 @@ static uint8_t k1_read(void)
     const bool b = P5 & MODE_SW_B_P5_6;
 
     if (a && b) {
-        return RF_MODE_2_4G;
+        return BK3632_LINK_24G;
     }
     if (a) {
-        return RF_MODE_BT1;
+        return BK3632_LINK_BT1;
     }
     if (b) {
-        return RF_MODE_BT2;
+        return BK3632_LINK_BT2;
     }
     return LINK_NONE;
 }
@@ -472,7 +471,7 @@ void k530_wireless_task(void)
         slot_mark    = k530_scan_count;
         wl_poll_left = WL_POLL_SLOTS;
         sent         = poll();
-    } else if (K530_SCANS_SINCE(slot_mark) >= ((wl_link == RF_MODE_BT1 || wl_link == RF_MODE_BT2) ? WL_SLOT_SCANS_BT : WL_SLOT_SCANS)) {
+    } else if (K530_SCANS_SINCE(slot_mark) >= ((wl_link == BK3632_LINK_BT1 || wl_link == BK3632_LINK_BT2) ? WL_SLOT_SCANS_BT : WL_SLOT_SCANS)) {
         slot_mark = k530_scan_count;
         if (--wl_poll_left == 0) {
             wl_poll_left = WL_POLL_SLOTS;
