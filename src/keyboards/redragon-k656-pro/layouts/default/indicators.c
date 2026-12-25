@@ -2,7 +2,7 @@
 #include "k656_leds.h"
 #include "kbdef.h"
 #include "gpio.h"
-#include "pwm.h"
+#include "k656_pwm.h"
 #include "interrupts.h"
 #include "matrix.h"
 #include "tick.h"
@@ -49,23 +49,11 @@ _Static_assert(LED_VALUE_MAX * 10000UL <= 291UL * LED_SLOTS * LED_PERIOD, "LED o
 _Static_assert(LED_START + 17 + LED_VALUE_MAX + 300 < LED_PERIOD, "pulse too close to the period end");
 _Static_assert(LED_START + 17 <= 255, "DUTY1 high byte must be 0");
 
-// Rows and their channels: X(row, R, G, B). Each channel starts one count after
-// the one before, as stock.
-#define LED_ROWS(X)            \
-    X(0, PWM20, PWM21, PWM22)  \
-    X(1, PWM23, PWM24, PWM25)  \
-    X(2, PWM10, PWM11, PWM12)  \
-    X(3, PWM13, PWM14, PWM15)  \
-    X(4, PWM03, PWM04, PWM05)  \
-    X(5, PWM00, PWM01, PWM02)
-
-#define LED_START_OF(row, c) (LED_START + 3 * (row) + (c))
-
 #define LED_INIT(pwm, start) SET_PWM_DUTY(pwm, (start), (start));
-#define LED_ROW_INIT(r, pr, pg, pb)  \
-    LED_INIT(pr, LED_START_OF(r, 0)) \
-    LED_INIT(pg, LED_START_OF(r, 1)) \
-    LED_INIT(pb, LED_START_OF(r, 2))
+#define LED_ROW_INIT(r, pr, pg, pb)               \
+    LED_INIT(pr, K656_PWM_START(LED_START, r, 0)) \
+    LED_INIT(pg, K656_PWM_START(LED_START, r, 1)) \
+    LED_INIT(pb, K656_PWM_START(LED_START, r, 2))
 
 // High byte first (datasheet).
 #define LED_COPY(pwm)      \
@@ -75,12 +63,6 @@ _Static_assert(LED_START + 17 <= 255, "DUTY1 high byte must be 0");
     LED_COPY(pr)                    \
     LED_COPY(pg)                    \
     LED_COPY(pb)
-
-// As stock (0xC4E1 / 0xC6B5): MOD = 0 always when SS is set.
-#define LED_CON_GROUP (uint8_t)(PWM_MODE_ENABLE | PWM_SS | PWM_CLK_DIV_4)
-#define LED_CON_PWM00 (uint8_t)(LED_CON_GROUP | PWM_INT_ENABLE)
-#define LED_CON_ON    (uint8_t)(PWM_SS)
-#define LED_CON_OFF   (uint8_t)(PWM_MOD | PWM_CLK_DIV_4) // pin = GPIO, latch 0
 
 // Interrupt priorities, bits as in IEN1 (level = IPH, IPL): PWM0 3, USB 1.
 // Everything else, Timer 2 too, stays at 0. 0 = the reset value.
@@ -96,35 +78,11 @@ static __data uint8_t slot_col;  // the column that is low
 static __data uint8_t slot_next; // the one after it
 static __data uint8_t slot_div;  // slots since the last tick count
 
-static void pwm_off(void)
-{
-    PWM00CON = LED_CON_OFF;
-    PWM01CON = LED_CON_OFF;
-    PWM02CON = LED_CON_OFF;
-    PWM03CON = LED_CON_OFF;
-    PWM04CON = LED_CON_OFF;
-    PWM05CON = LED_CON_OFF;
-
-    PWM10CON = LED_CON_OFF;
-    PWM11CON = LED_CON_OFF;
-    PWM12CON = LED_CON_OFF;
-    PWM13CON = LED_CON_OFF;
-    PWM14CON = LED_CON_OFF;
-    PWM15CON = LED_CON_OFF;
-
-    PWM20CON = LED_CON_OFF;
-    PWM21CON = LED_CON_OFF;
-    PWM22CON = LED_CON_OFF;
-    PWM23CON = LED_CON_OFF;
-    PWM24CON = LED_CON_OFF;
-    PWM25CON = LED_CON_OFF;
-}
-
 // All columns high first, then the PWM off: the order of the stock firmware.
 static void leds_off(void)
 {
     user_matrix_cols_deselect_all();
-    pwm_off();
+    k656_pwm_all_off(LED_CON_OFF);
 }
 
 // The pins switch to the PWM while the counters stand (output low), then the
@@ -160,7 +118,7 @@ static inline void duties_write(uint8_t col)
 {
     const __xdata uint8_t *duty = &led_frame[col][0][0][0];
 
-    LED_ROWS(LED_ROW_COPY)
+    K656_PWM_ROWS(LED_ROW_COPY)
 }
 
 // Main loop only. The interrupt must not see half a duty (0x02FF -> 0x0300 could
@@ -169,7 +127,7 @@ static inline void duties_write(uint8_t col)
 void k656_led_write(uint8_t col, uint8_t row, const __xdata uint16_t *val)
 {
     __xdata uint8_t *duty  = &led_frame[col][row][0][0];
-    uint8_t          start = (uint8_t)LED_START_OF(row, 0);
+    uint8_t          start = (uint8_t)K656_PWM_START(LED_START, row, 0);
 
     for (uint8_t c = 0; c < 3; c++) {
         uint16_t v = *val++;
@@ -231,14 +189,8 @@ static void tick_start(void)
     {
         leds_off();
 
-        PWM0PERDH = (uint8_t)(LED_PERIOD >> 8);
-        PWM0PERDL = (uint8_t)LED_PERIOD;
-        PWM1PERDH = (uint8_t)(LED_PERIOD >> 8);
-        PWM1PERDL = (uint8_t)LED_PERIOD;
-        PWM2PERDH = (uint8_t)(LED_PERIOD >> 8);
-        PWM2PERDL = (uint8_t)LED_PERIOD;
-
-        LED_ROWS(LED_ROW_INIT)
+        K656_PWM_PERIOD_SET(LED_PERIOD);
+        K656_PWM_ROWS(LED_ROW_INIT)
 
         slot_col  = LED_SLOTS - 1;
         slot_next = 0;

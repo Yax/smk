@@ -15,6 +15,7 @@ keyboards += {
             'early_isp.c',
             'user_matrix.c',
             'user_init.c',
+            'k656_pwm.c',
             'user_sleep.c',
             'kb.c',
         ),

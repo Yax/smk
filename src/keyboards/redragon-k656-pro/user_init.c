@@ -1,6 +1,6 @@
 #include "kbdef.h"
 #include "user_init.h"
-#include "pwm.h"
+#include "k656_pwm.h"
 #include "gpio.h"
 
 // UART TXD/RXD are P5.5/P5.6 here: the mode switch.
@@ -8,12 +8,15 @@
 #    error "redragon-k656-pro: DEBUG_SINK_UART is unusable here - P5.5/P5.6 are board signals"
 #endif
 
-static void pwm_off(void);
 static void radio_pins_idle(void);
 
 void user_init()
 {
-    pwm_off(); // first: the PWM pins must be plain GPIO before they become outputs
+    // First: the PWM pins must be plain GPIO before they become outputs. 0 = the
+    // reset value: channel off, pin output (SS) off, MOD = 0. `minimal` never
+    // starts the PWM; `ledwalk` (leds.c) and `default`
+    // (layouts/default/indicators.c) start it later, with the tick.
+    k656_pwm_all_off(PWM_CON_OFF);
     user_gpio_init();
 }
 
@@ -101,29 +104,4 @@ static void radio_pins_idle(void)
     GPIO_HIGH(7, RF_BB_SPI_CS_P7_5);
     GPIO_INPUT(7, RF_BB_SPI_CS_P7_5);
     GPIO_PULLUP_OFF(7, RF_BB_SPI_CS_P7_5);
-}
-
-// 0 = the reset value: channel off, pin output (SS) off, MOD = 0, so the pin is
-// a GPIO. `minimal` never starts the PWM; `ledwalk` (leds.c) and `default`
-// (layouts/default/indicators.c) start it later, with the tick.
-static void pwm_off(void)
-{
-    PWM00CON = PWM_CON_OFF;
-    PWM01CON = PWM_CON_OFF;
-    PWM02CON = PWM_CON_OFF;
-    PWM03CON = PWM_CON_OFF;
-    PWM04CON = PWM_CON_OFF;
-    PWM05CON = PWM_CON_OFF;
-    PWM10CON = PWM_CON_OFF;
-    PWM11CON = PWM_CON_OFF;
-    PWM12CON = PWM_CON_OFF;
-    PWM13CON = PWM_CON_OFF;
-    PWM14CON = PWM_CON_OFF;
-    PWM15CON = PWM_CON_OFF;
-    PWM20CON = PWM_CON_OFF;
-    PWM21CON = PWM_CON_OFF;
-    PWM22CON = PWM_CON_OFF;
-    PWM23CON = PWM_CON_OFF;
-    PWM24CON = PWM_CON_OFF;
-    PWM25CON = PWM_CON_OFF;
 }
