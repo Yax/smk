@@ -23,23 +23,17 @@
 //   frame goes to the module: bonds stay; a new pairing replaces a slot's bond.
 // - No modifier blanking after key frames (5a.8).
 // - The 6-key part of the key frame only; its bitmap stays 0 (as on the bench).
-// Blocking waits as stock: d(n) = delay_ms(n), the key scan runs meanwhile.
+// Blocking waits as stock (its d(n) is delay_ms(n)): the key scan runs meanwhile.
 
 // Time base: k656_ticks, one count each 0.96 ms (kbdef.h).
 #define TICKS_SWITCH_POLL K656_TICKS(10)   // between two switch reads
 #define SWITCH_EQUAL      10               // equal reads for a switch change (stock)
-#define TICKS_BOOT        K656_TICKS(1200) // stock's 6 x d(200) on the board
+#define TICKS_BOOT        K656_TICKS(1200) // stock's 6 x 200 ms on the board
 #define TICKS_QUERY_RF    K656_TICKS(100)  // status query in 2.4G / Bluetooth
 #define TICKS_QUERY_USB   K656_TICKS(200)  // in USB
 #define TICKS_DOZE        K656_TICKS(5000) // Bluetooth: no key frame for this long, a nudge first
 #define TICKS_PAIR_HOLD   K656_TICKS(3000) // hold for pairing
 #define TICKS_RESET_HOLD  K656_TICKS(10000) // hold for the factory reset
-
-// conn_mode as stock: 0 USB, 1 2.4G, 2 Bluetooth.
-#define MODE_USB  K656_MODE_USB
-#define MODE_24G  K656_MODE_24G
-#define MODE_BT   K656_MODE_BT
-#define MODE_NONE 0xFF
 
 // Link numbers of cmd 01 (and of status b3 bits 5-6).
 #define LINK_24G 0
@@ -55,9 +49,22 @@
 
 #define KEY_SLOTS 5 // key codes in the cmd 02 frame
 
-static uint8_t  conn_mode = MODE_USB; // where reports go; USB until the start is done
-static uint8_t  sw_mode   = MODE_USB; // the debounced switch
-static uint8_t  sel_mode  = MODE_NONE; // link key choice, until the switch moves
+// Body lengths (n) of the long frames; every other one is cmd + 2 bytes (frame3()).
+#define KEYS_BODY     K656_LINK_BODY_MAX
+#define CONSUMER_BODY 0x0B
+
+// Status reply (5a.3, 5a.9): BB, sum, b2, b3.
+#define STATUS_HEAD           0xBB
+#define STATUS_SUM(st)        (uint8_t)(0x55 - (uint8_t)((st)[2] + (st)[3]))
+#define STATUS_READY(st)      ((st)[2] & 0x80)
+#define STATUS_LINK_STATE(st) (((st)[3] >> 3) & 0x03)
+#define STATUS_LINK_NUM(st)   (((st)[3] >> 5) & 0x03)
+#define STATUS_BATTERY(st)    (uint8_t)((((st)[2] & 0x07) << 1) | ((st)[3] >> 7)) // 0-15, stock 0x102A
+#define STATUS_HOST_LEDS(st)  ((st)[3] & 0x07)                                    // Num, Caps, Scroll, stock 0x105F
+
+static uint8_t  conn_mode = K656_MODE_USB;  // where reports go; USB until the start is done
+static uint8_t  sw_mode   = K656_MODE_USB;  // the debounced switch
+static uint8_t  sel_mode  = K656_MODE_NONE; // link key choice, until the switch moves
 static uint8_t  sw_raw, sw_equal;
 static uint16_t sw_mark, query_mark, send_mark;
 static bool     started;
@@ -106,8 +113,6 @@ static uint16_t now(void)
     return t;
 }
 
-#define d(ms) delay_ms(ms)
-
 // --- frames -------------------------------------------------------------------
 
 static bool frame3(uint8_t cmd, uint8_t d0, uint8_t d1)
@@ -131,7 +136,7 @@ static uint8_t bt_slot(void)
 
 static uint8_t mode_link(uint8_t mode)
 {
-    return mode == MODE_BT ? bt_slot() : LINK_24G;
+    return mode == K656_MODE_BT ? bt_slot() : LINK_24G;
 }
 
 // Status read after a query (stock rf_status_read, 5a.3): a good reply sets
@@ -141,17 +146,17 @@ static void status_read(void)
     k656_link_status(status);
     query_mark = now();
 
-    if (status[0] == 0xBB && status[1] == (uint8_t)(0x55 - (uint8_t)(status[2] + status[3]))) {
-        rf_ready   = status[2] & 0x80;
-        link_state = (status[3] >> 3) & 0x03;
-        link_num   = (status[3] >> 5) & 0x03;
-        if (link_state == 3) {
+    if (status[0] == STATUS_HEAD && status[1] == STATUS_SUM(status)) {
+        rf_ready   = STATUS_READY(status);
+        link_state = STATUS_LINK_STATE(status);
+        link_num   = STATUS_LINK_NUM(status);
+        if (link_state == K656_LINK_STATE_CONNECTED) {
             pairing = false;
         }
-        battery_level = (uint8_t)(((status[2] & 0x07) << 1) | (status[3] >> 7)); // 0x102A
-        rf_host_leds  = status[3] & 0x07;                                        // 0x105F
+        battery_level = STATUS_BATTERY(status);
+        rf_host_leds  = STATUS_HOST_LEDS(status);
 
-        if (conn_mode == MODE_USB) {
+        if (conn_mode == K656_MODE_USB) {
             if (link_state != 0) {
                 frame3(CMD_USB_MODE, 1, 0);
             }
@@ -165,7 +170,7 @@ static void status_read(void)
     }
 
     if (!rf_ready) {
-        d(10);
+        delay_ms(10);
         nudge();
     }
 }
@@ -181,12 +186,12 @@ static void wait_ready(void)
 {
     for (uint8_t i = 0; i < 10; i++) {
         nudge();
-        d(10);
+        delay_ms(10);
         status_exchange();
         if (rf_ready) {
             return;
         }
-        d(10);
+        delay_ms(10);
     }
 }
 
@@ -194,12 +199,12 @@ static void wait_ready(void)
 static void recover(void)
 {
     for (uint8_t i = 0; i < 10; i++) {
-        d(10);
+        delay_ms(10);
         status_exchange();
         if (rf_ready) {
             return;
         }
-        d(10);
+        delay_ms(10);
         nudge();
     }
 }
@@ -214,14 +219,14 @@ static void link_set(uint8_t pair, uint8_t link)
             return;
         }
         nudge();
-        d(10);
+        delay_ms(10);
         frame3(CMD_QUERY, 0, 0);
-        d(10);
+        delay_ms(10);
         status_read();
         if (rf_ready) {
             return;
         }
-        d(20);
+        delay_ms(20);
     }
 }
 
@@ -233,26 +238,26 @@ static bool send_keys(void)
     for (uint8_t i = 0; i < KEY_SLOTS; i++) {
         k656_link_body[2 + i] = keys_codes[i];
     }
-    for (uint8_t i = 2 + KEY_SLOTS; i < 0x1D; i++) {
+    for (uint8_t i = 2 + KEY_SLOTS; i < KEYS_BODY; i++) {
         k656_link_body[i] = 0; // byte 9 always 0, bitmap and tail 0
     }
-    return k656_link_frame(0x1D);
+    return k656_link_frame(KEYS_BODY);
 }
 
 // cmd 05: AA 0B 05 00 x6 lo hi 00 00 sum.
 static bool send_consumer(void)
 {
     k656_link_body[0] = CMD_CONSUMER;
-    for (uint8_t i = 1; i < 0x0B; i++) {
+    for (uint8_t i = 1; i < CONSUMER_BODY; i++) {
         k656_link_body[i] = 0;
     }
     k656_link_body[7] = (uint8_t)consumer_usage;
     k656_link_body[8] = (uint8_t)(consumer_usage >> 8);
-    return k656_link_frame(0x0B);
+    return k656_link_frame(CONSUMER_BODY);
 }
 
 // Release frames R (5a.6): an empty key frame and an empty consumer frame,
-// d(30) around each; without ACK one recover and one more try. The pending
+// 30 ms around each; without ACK one recover and one more try. The pending
 // state is dropped.
 static void release_frames(void)
 {
@@ -264,17 +269,17 @@ static void release_frames(void)
     }
     consumer_usage = 0;
 
-    d(30);
+    delay_ms(30);
     if (!send_keys()) {
         recover();
         send_keys();
     }
-    d(30);
+    delay_ms(30);
     if (!send_consumer()) {
         recover();
         send_consumer();
     }
-    d(30);
+    delay_ms(30);
 }
 
 // --- sleep (user_sleep.c) ------------------------------------------------------
@@ -318,12 +323,12 @@ static uint8_t switch_read(void)
 {
     const uint8_t p5 = P5;
     if (!(p5 & MODE_SW_A_P5_5)) {
-        return MODE_24G;
+        return K656_MODE_24G;
     }
     if (!(p5 & MODE_SW_B_P5_6)) {
-        return MODE_BT;
+        return K656_MODE_BT;
     }
-    return MODE_USB;
+    return K656_MODE_USB;
 }
 
 // Stock mode_switch_poll: 10 equal reads, 10 ms apart.
@@ -341,14 +346,14 @@ static void switch_poll(void)
     } else if (sw_equal < SWITCH_EQUAL) {
         if (++sw_equal == SWITCH_EQUAL && raw != sw_mode) {
             sw_mode  = raw;
-            sel_mode = MODE_NONE; // a switch move always decides
+            sel_mode = K656_MODE_NONE; // a switch move always decides
         }
     }
 }
 
 static uint8_t target_mode(void)
 {
-    return sel_mode != MODE_NONE ? sel_mode : sw_mode;
+    return sel_mode != K656_MODE_NONE ? sel_mode : sw_mode;
 }
 
 // Empty reports for the USB host, sent before reports go to the radio: a key
@@ -370,17 +375,17 @@ static void usb_release(void)
 // Stock mode change (5a.6), without turning USB off or on.
 static void mode_change(uint8_t to)
 {
-    if (to == MODE_USB) {
+    if (to == K656_MODE_USB) {
         release_frames(); // still in the wireless mode, as stock
-        conn_mode = MODE_USB;
+        conn_mode = K656_MODE_USB;
         pairing   = false;
         frame3(CMD_USB_MODE, 1, 0);
         return;
     }
-    if (conn_mode == MODE_USB) {
+    if (conn_mode == K656_MODE_USB) {
         usb_release();
         frame3(CMD_USB_MODE, 0, 0);
-        d(30);
+        delay_ms(30);
     }
     conn_mode = to;
     release_frames();
@@ -393,9 +398,9 @@ static void start(void)
 {
     started = true;
     wait_ready();
-    d(5);
-    d(30);
-    if (target_mode() == MODE_USB) {
+    delay_ms(5);
+    delay_ms(30);
+    if (target_mode() == K656_MODE_USB) {
         frame3(CMD_USB_MODE, 1, 0);
     } else {
         conn_mode  = target_mode();
@@ -410,7 +415,7 @@ static void start(void)
 static void select(uint8_t mode, uint8_t slot)
 {
     sel_mode = mode;
-    if (mode == MODE_BT && slot != bt_slot()) {
+    if (mode == K656_MODE_BT && slot != bt_slot()) {
         user_settings.rf_link = slot;
         k656_wireless_settings_changed();
     }
@@ -418,8 +423,8 @@ static void select(uint8_t mode, uint8_t slot)
 
 void k656_wireless_link_press(uint8_t mode, uint8_t slot)
 {
-    if (mode == MODE_USB) {
-        sel_mode      = MODE_USB;
+    if (mode == K656_MODE_USB) {
+        sel_mode      = K656_MODE_USB;
         reset_request = true;
         reset_mark    = now();
         return;
@@ -438,7 +443,7 @@ void k656_wireless_link_press(uint8_t mode, uint8_t slot)
 // Released before 3 s: a tap, use that mode.
 void k656_wireless_link_release(uint8_t mode, uint8_t slot)
 {
-    if (mode == MODE_USB) {
+    if (mode == K656_MODE_USB) {
         reset_request = false;
         return;
     }
@@ -478,7 +483,7 @@ static void pair_poll(void)
 
 bool k656_wireless_active(void)
 {
-    return conn_mode != MODE_USB;
+    return conn_mode != K656_MODE_USB;
 }
 
 bool k656_wireless_keys_pending(void)
@@ -567,9 +572,9 @@ static void send_pending(void)
     send_mark  = now();
     query_mark = send_mark; // a frame restarts the query count, as stock
 
-    if (dozing && conn_mode == MODE_BT) {
+    if (dozing && conn_mode == K656_MODE_BT) {
         nudge();
-        d(10); // stock's gap after a nudge; an ACK does not show that the module is awake
+        delay_ms(10); // stock's gap after a nudge; an ACK does not show that the module is awake
     }
     dozing     = false;
     frame_mark = now();
@@ -620,17 +625,17 @@ void k656_wireless_task(void)
     reset_poll();
 
     // Another slot picked while in Bluetooth.
-    if (conn_mode == MODE_BT && bt_applied != bt_slot()) {
+    if (conn_mode == K656_MODE_BT && bt_applied != bt_slot()) {
         release_frames();
         bt_applied = bt_slot();
         link_set(0, bt_applied);
     }
 
-    if (conn_mode != MODE_USB) {
+    if (conn_mode != K656_MODE_USB) {
         send_pending();
     }
 
-    if ((uint16_t)(now() - query_mark) >= (conn_mode == MODE_USB ? TICKS_QUERY_USB : TICKS_QUERY_RF)) {
+    if ((uint16_t)(now() - query_mark) >= (conn_mode == K656_MODE_USB ? TICKS_QUERY_USB : TICKS_QUERY_RF)) {
         status_exchange();
     }
 }

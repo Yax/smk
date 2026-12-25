@@ -512,7 +512,7 @@ static void pass(void)
                 // both while it looks for its host and while it pairs.
                 conn_bits = blink(k656_wireless_pairing() ? BLINK_PAIRING : BLINK_SEARCH) ? colour_bits : 0;
                 break;
-            case 3:
+            case K656_LINK_STATE_CONNECTED:
                 conn_bits = (cable && charging) ? R : colour_bits;
                 break;
             default:

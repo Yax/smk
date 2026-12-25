@@ -9,9 +9,10 @@
 #include <stdint.h>
 
 // Modes (stock conn_mode): where reports go.
-#define K656_MODE_USB 0
-#define K656_MODE_24G 1
-#define K656_MODE_BT  2
+#define K656_MODE_USB  0
+#define K656_MODE_24G  1
+#define K656_MODE_BT   2
+#define K656_MODE_NONE 0xFF // no link key choice (wireless.c only)
 
 // True while reports go to the radio instead of USB.
 bool k656_wireless_active(void);
@@ -36,10 +37,11 @@ void k656_wireless_settings_changed(void);
 void k656_wireless_factory_reset(void);
 
 // For the LEDs (main loop only): where reports go (K656_MODE_*), the link
-// state of the last good status reply (0-3, 3 = connected), the battery
-// level 0-15 (K656_BATTERY_UNKNOWN before the first good reply) and the host
-// lock LEDs of the radio link (bit 0 Num, bit 1 Caps).
-#define K656_BATTERY_UNKNOWN 0xFF
+// state of the last good status reply (0-3), the battery level 0-15
+// (K656_BATTERY_UNKNOWN before the first good reply) and the host lock LEDs of
+// the radio link (bit 0 Num, bit 1 Caps).
+#define K656_LINK_STATE_CONNECTED 3
+#define K656_BATTERY_UNKNOWN      0xFF
 uint8_t k656_wireless_mode(void);
 uint8_t k656_wireless_link_state(void);
 bool    k656_wireless_pairing(void); // pairing was started by key and no connection came since
