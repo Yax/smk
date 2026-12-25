@@ -6,8 +6,6 @@
 
 #define _nop_() __asm nop __endasm
 
-#define MAGIC_BYTE 0xaa
-
 // CS low -> first bit.
 #ifndef BK3632_TX_CS_SETUP_US
 #    define BK3632_TX_CS_SETUP_US 53
@@ -29,7 +27,7 @@
         }                 \
     } while (0)
 
-static uint8_t tx_buf[32];
+__xdata uint8_t bk3632_tx_buf[BK3632_FRAME_MAX];
 
 // One byte, MSB first: SCK low, MOSI = bit, SCK high (the BK3632 latches on
 // the rising edge). Not static, not inline: the simulator tests break here and
@@ -84,42 +82,28 @@ void bk3632_tx_send(uint8_t *data, uint8_t len)
     GPIO_INPUT(4, RF_BB_SPI_SCK_P4_7);
 }
 
-void bk3632_tx_frame(uint8_t cmd, const uint8_t *payload, uint8_t n)
+void bk3632_tx_frame(uint8_t cmd, uint8_t n)
 {
-    const uint8_t len = n + 4; // AA, len, cmd, payload, checksum
-    uint8_t       sum = 0;
-
-    tx_buf[0] = MAGIC_BYTE;
-    tx_buf[1] = n + 1;
-    tx_buf[2] = cmd;
-    for (uint8_t i = 0; i < n; i++) {
-        tx_buf[3 + i] = payload[i];
-    }
-    for (uint8_t i = 0; i < len - 1; i++) {
-        sum += tx_buf[i];
-    }
-    tx_buf[len - 1] = 0x55 - sum;
-
-    bk3632_tx_send(tx_buf, len);
+    bk3632_tx_buf[BK3632_FRAME_BODY] = cmd;
+    bk3632_frame_finish(bk3632_tx_buf, n + 1);
+    bk3632_tx_send(bk3632_tx_buf, n + 1 + BK3632_FRAME_EXTRA);
 }
 
 static void tx_short(uint8_t cmd, uint8_t p0, uint8_t p1)
 {
-    uint8_t payload[2];
-
-    payload[0] = p0;
-    payload[1] = p1;
-    bk3632_tx_frame(cmd, payload, 2);
+    bk3632_tx_data[0] = p0;
+    bk3632_tx_data[1] = p1;
+    bk3632_tx_frame(cmd, 2);
 }
 
 void bk3632_tx_usb_mode(void)
 {
-    tx_short(0x06, 0x01, 0x00);
+    tx_short(BK3632_CMD_USB_MODE, 0x01, 0x00);
 }
 
 void bk3632_tx_host_leds(uint8_t leds)
 {
-    tx_short(0x07, leds & 0x07, 0x00);
+    tx_short(BK3632_CMD_HOST_LEDS, leds & 0x07, 0x00);
 }
 
 void bk3632_tx_mot_hold_low(void)

@@ -60,18 +60,14 @@
 
 // --- BK3632 frames ------------------------------------------------------------
 
-#define CMD_LINK     0x01 // [pairing, link]
-#define CMD_KEYS     0x02 // 28 bytes
-#define CMD_CONSUMER 0x05 // 10 bytes
-
-#define KEY_PAYLOAD      28
-#define KEY_SLOTS        5    // payload bytes 1-5 (byte 6 is dropped by the module)
-#define KEY_MAP_OFFSET   7    // payload bytes 7-20: usages 0x00-0x6F
+#define KEY_DATA         28
+#define KEY_SLOTS        5    // data bytes 1-5 (byte 6 is dropped by the module)
+#define KEY_MAP_OFFSET   7    // data bytes 7-20: usages 0x00-0x6F
 #define KEY_MAP_BYTES    14
 #define KEY_MAP_USAGES   (KEY_MAP_BYTES * 8)
 #define KC_ERROR_ROLLOVER 0x01
 
-#define CONSUMER_PAYLOAD 10
+#define CONSUMER_DATA    10
 
 // --- state --------------------------------------------------------------------
 
@@ -130,21 +126,19 @@ static __xdata wl_extra_t extra_now;
 static __xdata wl_extra_t extra_queue[EXTRA_QUEUE];
 static uint8_t            extra_queued;
 
-static __xdata uint8_t payload[KEY_PAYLOAD];
-
 // --- frames -------------------------------------------------------------------
 
 static void send_link(uint8_t pairing, uint8_t link)
 {
-    payload[0] = pairing;
-    payload[1] = link;
-    bk3632_tx_frame(CMD_LINK, payload, 2);
+    bk3632_tx_data[0] = pairing;
+    bk3632_tx_data[1] = link;
+    bk3632_tx_frame(BK3632_CMD_LINK, 2);
 }
 
-static void payload_clear(uint8_t n)
+static void data_clear(uint8_t n)
 {
     for (uint8_t i = 0; i < n; i++) {
-        payload[i] = 0;
+        bk3632_tx_data[i] = 0;
     }
 }
 
@@ -167,7 +161,7 @@ static void send_keys(__xdata wl_keys_t *k)
         }
     }
 
-    payload_clear(KEY_PAYLOAD);
+    data_clear(KEY_DATA);
 
     for (uint8_t i = 0; i < sizeof(k->bits); i++) {
         const uint8_t b = k->bits[i];
@@ -193,7 +187,7 @@ static void send_keys(__xdata wl_keys_t *k)
                 continue;
             }
 
-            uint8_t *map = &payload[KEY_MAP_OFFSET];
+            uint8_t *map = &bk3632_tx_data[KEY_MAP_OFFSET];
             if (u < KEY_MAP_USAGES && BIT_SET(key_map, u)) {
                 BIT_ON(map, u); // was in the bitmap: stays there
             } else if (n < KEY_SLOTS) {
@@ -204,33 +198,33 @@ static void send_keys(__xdata wl_keys_t *k)
         }
     }
 
-    payload[0]    = k->mods;
-    kb_last_empty = (k->mods == 0);
+    bk3632_tx_data[0] = k->mods;
+    kb_last_empty     = (k->mods == 0);
     for (uint8_t s = 0; s < KEY_SLOTS; s++) {
-        payload[1 + s] = key_slots[s];
+        bk3632_tx_data[1 + s] = key_slots[s];
         if (key_slots[s]) {
             kb_last_empty = false;
         }
     }
     for (uint8_t i = 0; i < KEY_MAP_BYTES; i++) {
-        key_map[i] = payload[KEY_MAP_OFFSET + i];
+        key_map[i] = bk3632_tx_data[KEY_MAP_OFFSET + i];
         if (key_map[i]) {
             kb_last_empty = false;
         }
     }
 
-    bk3632_tx_frame(CMD_KEYS, payload, KEY_PAYLOAD);
+    bk3632_tx_frame(BK3632_CMD_KEYS, KEY_DATA);
 }
 
 // Phantom (ErrorRollOver in k5) or empty key frame; the placement state is
 // already empty (only sent after a frame with no key).
 static void send_release(bool phantom)
 {
-    payload_clear(KEY_PAYLOAD);
+    data_clear(KEY_DATA);
     if (phantom) {
-        payload[KEY_SLOTS] = KC_ERROR_ROLLOVER;
+        bk3632_tx_data[KEY_SLOTS] = KC_ERROR_ROLLOVER;
     }
-    bk3632_tx_frame(CMD_KEYS, payload, KEY_PAYLOAD);
+    bk3632_tx_frame(BK3632_CMD_KEYS, KEY_DATA);
 }
 
 // cmd 0x05 [0, 0, 0, 0, 0, 1, consumer lo, hi, system lo, hi]; all zero =
@@ -238,15 +232,15 @@ static void send_release(bool phantom)
 // 8-9 follows smk's rf_send_consumer_system and is untested on this module.
 static void send_extra(__xdata wl_extra_t *e)
 {
-    payload_clear(CONSUMER_PAYLOAD);
+    data_clear(CONSUMER_DATA);
     if (e->consumer || e->system) {
-        payload[5] = 1;
-        payload[6] = (uint8_t)e->consumer;
-        payload[7] = (uint8_t)(e->consumer >> 8);
-        payload[8] = (uint8_t)e->system;
-        payload[9] = (uint8_t)(e->system >> 8);
+        bk3632_tx_data[5] = 1;
+        bk3632_tx_data[6] = (uint8_t)e->consumer;
+        bk3632_tx_data[7] = (uint8_t)(e->consumer >> 8);
+        bk3632_tx_data[8] = (uint8_t)e->system;
+        bk3632_tx_data[9] = (uint8_t)(e->system >> 8);
     }
-    bk3632_tx_frame(CMD_CONSUMER, payload, CONSUMER_PAYLOAD);
+    bk3632_tx_frame(BK3632_CMD_CONSUMER, CONSUMER_DATA);
 }
 
 // --- report entry points (kb.c, wireless transport only) ------------------------
@@ -380,8 +374,8 @@ void k530_wireless_sleep_prepare(void)
     }
     // extra_now stays: it is the state of the keys, sent with the next change.
     if (extra_now.consumer || extra_now.system) {
-        payload_clear(CONSUMER_PAYLOAD);
-        bk3632_tx_frame(CMD_CONSUMER, payload, CONSUMER_PAYLOAD);
+        data_clear(CONSUMER_DATA);
+        bk3632_tx_frame(BK3632_CMD_CONSUMER, CONSUMER_DATA);
     }
     drop_rf_queues();
 }
