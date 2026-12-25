@@ -13,23 +13,23 @@
 // Fn + Esc = USB, until the switch moves. Fn + F1-F4 held 3 s: pairing on that
 // link. Fn + Esc held 10 s: factory reset of the saved settings.
 enum {
-    K656_LINK_BT  = QK_KB_0,
-    K656_LINK_24G = QK_KB_1,
-    K656_LINK_USB = QK_KB_2,
+    K656_LINK_BT1 = QK_KB_0, // BT1-BT3 in a row: link_key() counts the slot from BT1
+    K656_LINK_BT2,
+    K656_LINK_BT3,
+    K656_LINK_24G,
+    K656_LINK_USB,
     // Fn + numpad: LED keys (k656_leds.h).
-    LED_SOLID  = QK_KB_3,  // 1
-    LED_HORIZ  = QK_KB_4,  // 2
-    LED_VERT   = QK_KB_5,  // 3
-    LED_RADIAL = QK_KB_6,  // 4
-    LED_TOGGLE = QK_KB_7,  // 0: off / back on
-    LED_BRI_DN = QK_KB_8,  // -
-    LED_BRI_UP = QK_KB_9,  // +
-    LED_HUE_DN = QK_KB_10, // /
-    LED_HUE_UP = QK_KB_11, // *
-    LED_SPD_DN = QK_KB_12, // .
-    LED_SPD_UP = QK_KB_13, // Enter
-    K656_LINK_BT2 = QK_KB_14,
-    K656_LINK_BT3 = QK_KB_15,
+    LED_SOLID,  // 1
+    LED_HORIZ,  // 2
+    LED_VERT,   // 3
+    LED_RADIAL, // 4
+    LED_TOGGLE, // 0: off / back on
+    LED_BRI_DN, // -
+    LED_BRI_UP, // +
+    LED_HUE_DN, // /
+    LED_HUE_UP, // *
+    LED_SPD_DN, // .
+    LED_SPD_UP, // Enter
 };
 
 #define FN MO(1)
@@ -48,7 +48,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     // Fn: only these keys. Fn tapped alone = Menu (layout_process_record()).
     // While Fn is held each of them shows a colour (k656_fn_led()); KC_NO = dark.
     [1] = LAYOUT_100_ANSI(
-        K656_LINK_USB, K656_LINK_BT, K656_LINK_BT2, K656_LINK_BT3, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
+        K656_LINK_USB, K656_LINK_BT1, K656_LINK_BT2, K656_LINK_BT3, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, LED_HUE_DN, LED_HUE_UP, LED_BRI_DN,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_NO,   KC_NO,   KC_NO,   LED_BRI_UP,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          LED_RADIAL, KC_NO, KC_NO,
@@ -73,7 +73,7 @@ uint8_t k656_fn_led(uint8_t col, uint8_t row)
         case K656_LINK_USB:
         case KC_MPLY:
             return FN_LED_GREEN;
-        case K656_LINK_BT:
+        case K656_LINK_BT1:
         case KC_VOLU:
         case KC_VOLD:
             return FN_LED_BLUE;
@@ -108,6 +108,27 @@ uint8_t k656_fn_led(uint8_t col, uint8_t row)
             return FN_LED_HUE_UP;
         default:
             return FN_LED_NONE;
+    }
+}
+
+static void link_key(uint16_t keycode, bool key_pressed)
+{
+    uint8_t mode;
+    uint8_t slot = 0;
+
+    if (keycode == K656_LINK_USB) {
+        mode = K656_MODE_USB;
+    } else if (keycode == K656_LINK_24G) {
+        mode = K656_MODE_24G;
+    } else {
+        mode = K656_MODE_BT;
+        slot = (uint8_t)(keycode - K656_LINK_BT1 + 1);
+    }
+
+    if (key_pressed) {
+        k656_wireless_link_press(mode, slot);
+    } else {
+        k656_wireless_link_release(mode, slot);
     }
 }
 
@@ -162,39 +183,18 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
         fn_alone = false;
     }
 
-    switch (keycode) {
-        case K656_LINK_BT:
-        case K656_LINK_BT2:
-        case K656_LINK_BT3:
-        case K656_LINK_24G:
-        case K656_LINK_USB: {
-            const uint8_t slot = keycode == K656_LINK_BT ? 1 : keycode == K656_LINK_BT2 ? 2 : keycode == K656_LINK_BT3 ? 3 : 0;
-            const uint8_t mode = slot ? K656_MODE_BT : keycode == K656_LINK_24G ? K656_MODE_24G : K656_MODE_USB;
-            if (key_pressed) {
-                k656_wireless_link_press(mode, slot);
-            } else {
-                k656_wireless_link_release(mode, slot);
-            }
-            return false;
-        }
-        case LED_SOLID:
-        case LED_HORIZ:
-        case LED_VERT:
-        case LED_RADIAL:
-        case LED_TOGGLE:
-        case LED_BRI_DN:
-        case LED_BRI_UP:
-        case LED_HUE_DN:
-        case LED_HUE_UP:
-        case LED_SPD_DN:
-        case LED_SPD_UP:
-            if (key_pressed) {
-                led_key(keycode);
-            }
-            return false;
-        default:
-            return true;
+    // Ranges of the enum above.
+    if (keycode >= K656_LINK_BT1 && keycode <= K656_LINK_USB) {
+        link_key(keycode, key_pressed);
+        return false;
     }
+    if (keycode >= LED_SOLID && keycode <= LED_SPD_UP) {
+        if (key_pressed) {
+            led_key(keycode);
+        }
+        return false;
+    }
+    return true;
 }
 
 void layout_task(void)
