@@ -53,10 +53,8 @@
 // Wait after the last settings change before the flash write (smk/settings.h).
 #    define SETTINGS_SAVE_DELAY_MS 5000
 
-// Idle sleep (user_sleep.c): seconds without a key change, counted in the main
-// loop. smk/sleep.c counts "frames": here one per second.
-#    define SLEEP_STEP_TICKS TIMER_TICKS(1000)
-#    define SLEEP_TIMEOUT    180
+// Idle sleep (user_sleep.c): seconds without a key change (smk/sleep.c).
+#    define SLEEP_IDLE_S 180
 #endif
 
 // Row Pin Bits (input, pull-up, active low)

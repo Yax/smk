@@ -20,30 +20,17 @@ void user_sleep_wake(void) {}
 #        include "user_init.h"
 #        include "extint.h"
 #        include "gpio.h"
-#        include "sleep.h"
-#        include "timer.h"
 
 // Idle sleep of the `default` image: only while reports go to the radio and there
-// is no cable, after SLEEP_TIMEOUT seconds without a key change. Pins as stock
+// is no cable, after SLEEP_IDLE_S seconds without a key change. Pins as stock
 // (re/k656/NOTES.md 15: wireless_sleep 0x9571, sleep_pins 0xA54F); a press or a
 // release on the six rows wakes the MCU. Nothing else does: not the cable, not
 // the mode switch.
 
-static uint16_t idle_mark;
-
-// Once per main loop, after matrix_task(). The idle time is counted here and not
-// in the PWM0 interrupt, which has no time to spare. Only while a sleep is
-// possible: a timeout then always meets the sleep in the same pass, never later
-// with the cable in or after a key.
 user_sleep_mode_t user_sleep_supported(void)
 {
     if (!k656_wireless_active() || (P4 & CABLE_DETECT_P4_4)) {
         return USER_SLEEP_NONE; // sleep_task() restarts the idle time
-    }
-
-    if (timer_elapsed(idle_mark) >= SLEEP_STEP_TICKS) {
-        idle_mark = timer_read();
-        sleep_note_frame(true);
     }
     return USER_SLEEP_RF;
 }
