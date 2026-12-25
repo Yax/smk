@@ -26,12 +26,10 @@ import unittest
 from pathlib import Path
 
 from sim import Sim, find_board_firmware, load_symbols, read_intel_hex
-from devices import K530Sim, P5, P7, power_on
+from devices import K530Sim, K530_SAVE_TICKS, P5, P7, power_on
 
 LEDWALK = find_board_firmware("redragon-k530-pro", "ledwalk")
 DEFAULT = find_board_firmware("redragon-k530-pro")
-
-SAVE_TICKS = 5336   # TIMER_TICKS(SETTINGS_SAVE_DELAY_MS), kbdef.h
 
 SP = 0x81
 P0, P4, P6 = 0x80, 0xB0, 0xC0
@@ -580,7 +578,7 @@ class TestRgb(unittest.TestCase):
         kb = self.kb
         ticks = kb._a("timer_ticks")
         lo, hi = kb.get_xram(ticks, 2)
-        t = (lo | hi << 8) + SAVE_TICKS & 0xFFFF
+        t = (lo | hi << 8) + K530_SAVE_TICKS & 0xFFFF
         kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (ticks, t & 0xFF, t >> 8))
         return flash_ops(drive(kb, scans=kb.SETTLE_SCANS + 3, before=flash_log(kb)))
 

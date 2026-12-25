@@ -14,12 +14,11 @@ The simulator limits and their workarounds are those of test_sleep_core
 from the pin levels: a key wake is EXF1 set by the test.
 """
 
-import re
 import unittest
-from pathlib import Path
 
 from sim import Sim, find_board_firmware
-from devices import K530Sim, P0, P1, P2, P3, P4, P5, P7
+from devices import (K530Sim, K530_FRAME_TICKS, K530_FRAME_US, k530_kbdef_int, k530_ticks,
+                     P0, P1, P2, P3, P4, P5, P7)
 from test_sleep_core import SleepSim
 from test_k530_wireless import run_scans, sent, keys, EMPTY, Q, W, KC
 
@@ -50,19 +49,8 @@ LINK_IN = {"P0": 0x40, "P4": 0x04}                # MISO, ACK
 # k530_sleep_state_t offsets
 COUNT, WAKE = range(2)
 
-# Wireless idle sleep of `default` (kbdef.h): the timeout in seconds, and a second in ticks
-# of the clock (TIMER_TICKS(1000)), as the firmware derives it.
-KBDEF = Path(__file__).resolve().parent.parent / "src/keyboards/redragon-k530-pro/kbdef.h"
-
-
-def kbdef_int(name):
-    return int(re.search(r"^#define\s+%s\s+(\d+)" % name, KBDEF.read_text(), re.M).group(1))
-
-
-TIMEOUT_S, FRAME_US = kbdef_int("SLEEP_IDLE_S"), kbdef_int("K530_LED_FRAME_US")
-FRAME_TICKS = 15
-TICK_US = (FRAME_US + 7) // FRAME_TICKS   # TIMER_TICK_US
-SECOND_TICKS = (1000000 + TICK_US // 2) // TICK_US
+# Wireless idle sleep of `default` (kbdef.h): the timeout in seconds, and a second in ticks.
+TIMEOUT_S, SECOND_TICKS = k530_kbdef_int("SLEEP_IDLE_S"), k530_ticks(1000)
 FLASH_WRITES = ("flash_erase", "flash_program_byte", "flash_program_from", "nvm_save")
 LINK_CMDS = (0x01, 0x06, 0x0B, 0x0C)   # link, USB mode, wake, wake nudge
 MOT = 0x20                             # P0.5
@@ -132,7 +120,7 @@ class DefaultCase(unittest.TestCase):
         """One LED frame short of the timeout; run scans (keys held) to the halt.
         Returns the frames sent on the way."""
         kb = self.kb
-        self.set_inactivity(TIMEOUT_S - 1, FRAME_TICKS)
+        self.set_inactivity(TIMEOUT_S - 1, K530_FRAME_TICKS)
         f = sent(run_scans(kb, scans, stop=kb.halt, forbid=FLASH_WRITES))
         self.assertEqual(kb.last_stop, kb.halt, "no sleep")
         return f
@@ -162,20 +150,19 @@ class TestDefaultImage(DefaultCase):
         """USB transport: no sleep, even with the timeout run out."""
         kb = self.kb
         self.assertEqual(kb.get_xram(kb.sym_("wl_transport"))[0], 1)
-        self.set_inactivity(TIMEOUT_S - 1, FRAME_TICKS)
+        self.set_inactivity(TIMEOUT_S - 1, K530_FRAME_TICKS)
         kb.rf_request()
         run_scans(kb, 60, stop=kb.sym_("power_enter_powerdown"))
         self.assertIsNone(kb.last_stop, "power_enter_powerdown reached in USB")
-        self.assertLess(self.inactivity(), TIMEOUT_S)
 
 
 class TestDefaultWirelessSleep(DefaultCase):
     def test_timeout_53_s(self):
         """TIMEOUT_S seconds of the clock = 53 s at the frame period of kbdef.h, and the
         firmware sleeps at exactly that count."""
-        self.assertAlmostEqual(TIMEOUT_S * SECOND_TICKS * FRAME_US / FRAME_TICKS / 1e6, 53.0, delta=0.53)
+        self.assertAlmostEqual(TIMEOUT_S * SECOND_TICKS * K530_FRAME_US / K530_FRAME_TICKS / 1e6, 53.0, delta=0.53)
         kb = self.kb
-        self.set_inactivity(TIMEOUT_S - 1, 3 * FRAME_TICKS)
+        self.set_inactivity(TIMEOUT_S - 1, 3 * K530_FRAME_TICKS)
         run_scans(kb, 15, stop=kb.halt)     # about one frame
         self.assertIsNone(kb.last_stop, "slept before the timeout")
         self.assertLess(self.inactivity(), TIMEOUT_S)

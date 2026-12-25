@@ -45,6 +45,27 @@ PORT_CR = {P0: 0xe1, P1: 0xe2, P2: 0xe3, P3: 0xe4, P4: 0xe5, P5: 0xe6, P6: 0xe7,
 # Same pins as the Air60 for columns 0-13 and rows 0-4; no columns 14/15.
 K530_COL_PIN = {c: COL_PIN[c] for c in range(14)}
 K530_CABLE_BIT = 5   # P7.5: 1 = USB cable power present
+K530_KBDEF = Path(__file__).resolve().parent.parent / "src/keyboards/redragon-k530-pro/kbdef.h"
+
+
+def k530_kbdef_int(name):
+    """The value of `#define <name> <number>` in the K530's kbdef.h."""
+    return int(re.search(r"^#\s*define\s+%s\s+(\d+)" % name, K530_KBDEF.read_text(), re.M).group(1))
+
+
+# The clock (smk/timer.h, timer_ticks): one tick per LED subframe.
+K530_FRAME_US = k530_kbdef_int("K530_LED_FRAME_US")
+K530_FRAME_TICKS = 15
+K530_TICK_US = (K530_FRAME_US + 7) // K530_FRAME_TICKS   # TIMER_TICK_US
+
+
+def k530_ticks(ms):
+    """TIMER_TICKS(ms) of the K530."""
+    return (ms * 1000 + K530_TICK_US // 2) // K530_TICK_US
+
+
+K530_SAVE_TICKS = k530_ticks(k530_kbdef_int("SETTINGS_SAVE_DELAY_MS"))
+
 
 # --- K656 Pro (src/keyboards/redragon-k656-pro/kbdef.h) ---------------------
 K656_COL_PIN = {0: (P6, 0), 1: (P6, 1), 2: (P6, 2), 3: (P6, 3),
