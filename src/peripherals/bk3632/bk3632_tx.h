@@ -11,7 +11,8 @@
 // Sends len bytes with the full MOT/CS sequence.
 void bk3632_tx_send(uint8_t *data, uint8_t len);
 
-// The frame, and the data bytes in it (after cmd). Every send below uses it.
+// The frame, and the data bytes in it, without cmd (bk3632_tx_frame() writes
+// it). bk3632_tx_usb_mode() and bk3632_tx_host_leds() overwrite the data bytes.
 extern __xdata uint8_t bk3632_tx_buf[BK3632_FRAME_MAX];
 #define bk3632_tx_data (&bk3632_tx_buf[BK3632_FRAME_BODY + 1])
 

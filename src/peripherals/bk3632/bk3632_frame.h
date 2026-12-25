@@ -12,19 +12,23 @@
 #define BK3632_FRAME_BODY_MAX 0x1D // n of the longest frame (BK3632_CMD_KEYS)
 #define BK3632_FRAME_MAX      (BK3632_FRAME_BODY_MAX + BK3632_FRAME_EXTRA)
 
-// Both boards.
+// "K530" and "K656" below are the two Redragon boards. The Air60 driver
+// (rf_controller.c) has its own copy of the numbers and also sends 07, 0A, 0B
+// and 0C.
+
+// Both Redragon boards.
 #define BK3632_CMD_LINK     0x01 // [pairing, link]
 #define BK3632_CMD_KEYS     0x02 // 28 bytes: modifiers, 5 keys, 0, bitmap
 #define BK3632_CMD_CONSUMER 0x05 // 10 bytes, the usage in bytes 6 (low) and 7
-#define BK3632_CMD_USB_MODE 0x06 // [1, 0] USB mode; [0, 0] leaves it (K656 only)
+#define BK3632_CMD_USB_MODE 0x06 // [1, 0] USB mode; [0, 0] leaves it (of the two, only the K656)
 
-// K530 only. The K656 stock firmware uses this number for the USB idle sleep.
+// Of the two, only the K530. The K656 stock firmware uses this number for the USB idle sleep.
 #define BK3632_CMD_HOST_LEDS 0x07 // [bit 0 Num, 1 Caps, 2 Scroll; 0]
 
-// K656 only, all with [0, 0].
+// Of the two, only the K656; all with [0, 0].
 #define BK3632_CMD_QUERY 0x0A // the status read follows
 #define BK3632_CMD_SLEEP 0x0B
-#define BK3632_CMD_NUDGE 0x0C // wakes the module
+#define BK3632_CMD_NUDGE 0x0C // first frame after a sleep (any frame wakes the module)
 
 // Completes a frame in place: the n body bytes are already at
 // frame[BK3632_FRAME_BODY]; writes AA, n and the sum around them. The frame is

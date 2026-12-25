@@ -9,8 +9,8 @@
 #include <stdint.h>
 #include "bk3632_frame.h"
 
-// The frame, and the body in it: cmd, data. k656_link_frame() adds AA, n and
-// the sum.
+// The frame, and the body in it, cmd first, then the data. k656_link_frame()
+// adds AA, n and the sum.
 extern __xdata uint8_t k656_link_buf[BK3632_FRAME_MAX];
 #define k656_link_body (&k656_link_buf[BK3632_FRAME_BODY])
 
