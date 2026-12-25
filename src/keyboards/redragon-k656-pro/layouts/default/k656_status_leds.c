@@ -31,7 +31,8 @@ static bool     cable, charging;
 static uint8_t  cable_equal, charge_equal;
 static bool     battery_low;
 static uint8_t  low_count;
-static uint8_t  fill_n, fill_count;
+static uint8_t  fill_n = 1;
+static uint8_t  fill_count;
 static bool     fill_hold;
 static uint8_t  blink_count;
 static bool     blink_on;
@@ -210,17 +211,6 @@ void k656_status_leds_task(void)
 
 void k656_status_leds_init(void)
 {
-    pass_mark    = 0;
-    cable        = P4 & CABLE_DETECT_P4_4;
-    charging     = !(P7 & CHARGE_STATUS_P7_7);
-    cable_equal  = 0;
-    charge_equal = 0;
-    battery_low  = false;
-    low_count    = 0;
-    fill_n       = 1;
-    fill_count   = 0;
-    fill_hold    = false;
-    blink_count  = 0;
-    blink_on     = false;
-    conn_bits    = 0;
+    cable    = P4 & CABLE_DETECT_P4_4;
+    charging = !(P7 & CHARGE_STATUS_P7_7);
 }

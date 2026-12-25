@@ -12,7 +12,6 @@
 #define K656_SPEED_MAX 4
 #define K656_HUE_WHITE 15
 
-void k656_backlight_init(void); // from indicators_init()
 void k656_backlight_task(void); // main loop (indicators_render()): paints a few keys
 
 // Paints a new frame with the settings of now, in the next main loop passes.

@@ -37,12 +37,13 @@ static const uint8_t __code key_rows[LED_SLOTS] = LED_KEY_ROWS;
 
 static bool dark; // k656_backlight_force_off()
 
-static bool     repaint;              // a setting changed: paint a new frame
-static uint8_t  paint_col, paint_row; // next position; paint_col = LED_SLOTS: frame done
-static uint8_t  paint_fx;             // effect of this frame
-static bool     paint_animated;       // it is not solid and not off
-static uint16_t paint_scale;          // LEVEL_SCALE x level of this frame
-static uint16_t phase;                // high byte: added to the wheel index
+static bool     repaint;               // a setting changed: paint a new frame
+static uint8_t  paint_col = LED_SLOTS; // next position; LED_SLOTS: frame done
+static uint8_t  paint_row;
+static uint8_t  paint_fx = FX_OFF; // effect of this frame
+static bool     paint_animated;    // it is not solid and not off
+static uint16_t paint_scale;       // LEVEL_SCALE x level of this frame
+static uint16_t phase;             // high byte: added to the wheel index
 static uint16_t frame_mark;
 static uint8_t  effect_on = FX_SOLID; // the effect Fn + numpad 0 turns back on
 
@@ -248,16 +249,4 @@ void k656_backlight_force_off(bool off)
         dark    = off;
         repaint = true;
     }
-}
-
-void k656_backlight_init(void)
-{
-    dark           = false;
-    fn_held        = false;
-    repaint        = false;
-    paint_col      = LED_SLOTS;
-    paint_fx       = FX_OFF;
-    paint_animated = false;
-    phase          = 0;
-    frame_mark     = 0;
 }

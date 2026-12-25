@@ -19,7 +19,6 @@
 void indicators_init()
 {
     k656_leds_clear();
-    k656_backlight_init();
     k656_status_leds_init();
 }
 
