@@ -1,7 +1,7 @@
 #pragma once
 
-// Wireless of the `default` image (wireless.c, K656_FULL_IMAGE): the mode switch
-// picks USB (middle), 2.4G (left) or Bluetooth (right; the slot last picked).
+// Wireless of the `default` image (k656_wireless.c, K656_FULL_IMAGE): the mode
+// switch picks USB (middle), 2.4G (left) or Bluetooth (right; the slot last picked).
 // The sequences follow the stock firmware (re/k656/NOTES.md 5a.5-5a.9).
 
 #include "report.h"

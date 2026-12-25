@@ -184,7 +184,7 @@ void early_isp_col_deselect(uint8_t col);
 #define K656_BOOST_UPDATE() (BOOST_EN = !(P4 & CABLE_DETECT_P4_4))
 
 // Mode switch, inputs with pull-up. (P5.5, P5.6): USB = (1, 1), 2.4G = (0, x),
-// Bluetooth = (1, 0). Read by the `default` image (wireless.c).
+// Bluetooth = (1, 0). Read by the `default` image (k656_wireless.c).
 #define MODE_SW_A_P5_5 _P5_5
 #define MODE_SW_B_P5_6 _P5_6
 

@@ -1,7 +1,7 @@
 #include "indicators.h"
 #include "k656_backlight.h"
 #include "k656_status_leds.h"
-#include "k656_tick.h"
+#include "k656_led_frame.h"
 #include "kbdef.h"
 #include "led_effect.h"
 #include "settings.h"

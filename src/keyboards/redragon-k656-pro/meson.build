@@ -33,13 +33,13 @@ keyboards += {
                 'src' : files(
                     'layouts/default/layout.c',
                     'layouts/default/indicators.c',
-                    'k656_tick.c',
-                    'user_sleep.c',
+                    'layouts/default/k656_tick.c',
+                    'layouts/default/user_sleep.c',
                     'layouts/default/k656_backlight.c',
                     'layouts/default/k656_status_leds.c',
                     'layouts/default/k656_settings.c',
-                    'wireless.c',
-                    'k656_link.c',
+                    'layouts/default/k656_wireless.c',
+                    'layouts/default/k656_link.c',
                 ),
                 # Only the frame format; k656_link.c drives the pins.
                 'wireless' : 'bk3632-frame',

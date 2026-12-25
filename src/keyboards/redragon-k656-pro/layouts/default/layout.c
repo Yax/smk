@@ -1,6 +1,7 @@
 // The full image: the stock Windows base layer and a small Fn layer.
-// Wireless by the mode switch (wireless.c). Backlight effects (k656_backlight.c)
-// and status LEDs (k656_status_leds.c). Idle sleep on battery (user_sleep.c).
+// Wireless by the mode switch (k656_wireless.c). Backlight effects
+// (k656_backlight.c) and status LEDs (k656_status_leds.c). Idle sleep on battery
+// (user_sleep.c).
 #include "kbdef.h"
 #include "k656_keymap.h"
 #include "layout.h"
@@ -12,7 +13,7 @@
 #include "led_effect.h"
 #include "timer.h"
 
-// Link keys (wireless.c): Fn + F1-F3 = Bluetooth slot 1-3, Fn + F4 = 2.4G,
+// Link keys (k656_wireless.c): Fn + F1-F3 = Bluetooth slot 1-3, Fn + F4 = 2.4G,
 // Fn + Esc = USB, until the switch moves. Fn + F1-F4 held 3 s: pairing on that
 // link. Fn + Esc held 10 s: factory reset of the saved settings (layout_task()).
 enum {

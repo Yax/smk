@@ -8,7 +8,7 @@
 #endif
 
 // Reports go to USB; in the `default` image they go to the BK3632 instead
-// while the mode switch is in a wireless position (wireless.c).
+// while the wireless transport is on (k656_wireless.c).
 
 void kb_send_report(__xdata report_keyboard_t *report)
 {

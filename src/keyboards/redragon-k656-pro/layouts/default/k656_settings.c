@@ -12,7 +12,7 @@
 // The record: sector 0x76, below the app marker sector of the bootloader.
 _Static_assert(FLASH_CFG_ADDR == 0xEC00 && FLASH_CFG_SIZE == 0x200 && FLASH_MARKER_ADDR == 0xEE00, "settings sector moved");
 
-// Each LED key ends here, and a new Bluetooth slot (wireless.c).
+// Each LED key ends here, and a new Bluetooth slot (k656_wireless.c).
 void k656_settings_changed(void)
 {
     k656_backlight_repaint();

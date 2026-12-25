@@ -4,7 +4,7 @@ bytes of its frames.
 
 The module's lines MISO and ACK must never become outputs, in every switch
 position, from the start sequence on. (LED safety: test_k656_default_leds.) The radio is silent in the simulator
-(no ACK, status bytes FF), so every retry loop of wireless.c runs. TestK656Frames
+(no ACK, status bytes FF), so every retry loop of k656_wireless.c runs. TestK656Frames
 reads whole frames at the byte writer (k656_link_tx_byte); the rest of the
 wireless behaviour is checked on the board, not here.
 
@@ -30,8 +30,8 @@ PWM_SS = 0x08   # the pin is a PWM output
 
 DPL = 0x82
 REPORT_ID_CONSUMER = 2                    # smk/report.h
-TICKS_SWITCH_POLL, SWITCH_READS = 11, 14  # wireless.c: 10 equal reads, 10 ms apart (and some more)
-TICKS_BOOT = 1250   # wireless.c: the start waits this many ticks (1.2 s)
+TICKS_SWITCH_POLL, SWITCH_READS = 11, 14  # k656_wireless.c: 10 equal reads, 10 ms apart (and some more)
+TICKS_BOOT = 1250   # k656_wireless.c: the start waits this many ticks (1.2 s)
 FRAMES = 40         # radio frames and status reads watched per position
 
 SWITCH = {"2.4G": (0, 1), "Bluetooth": (1, 0), "USB": (1, 1)}
