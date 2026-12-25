@@ -208,8 +208,7 @@ extern volatile uint8_t k530_scan_count;
 #define UNUSED_P7_7       _P7_7 // Win-lock LED output of the reference design (no LED here): held high
 
 // Macros, not static inline functions: SDCC emits a static inline function in
-// every file that includes this header. P7 is read as a byte: the same on the
-// chip, and the simulator models the level of P7.5 only for byte reads.
+// every file that includes this header.
 #define K530_CABLE_POWER()  ((P7 & CABLE_DETECT_P7_5) != 0)
 #define K530_BOOST_UPDATE() (BOOST_EN = !(P7 & CABLE_DETECT_P7_5))
 

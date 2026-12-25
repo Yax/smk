@@ -18,12 +18,6 @@ static bool low;
 static bool read_due;
 static bool cable_seen = true; // true, so a start on battery reads at once
 
-// Test hook: the tests patch it to force LPDF (the simulator has no detector).
-bool battery_lpd_below(void)
-{
-    return (LPDCON & _LPDF) != 0;
-}
-
 // The lowest LPD level VUSB is below; BAT_LPD_LEVELS if above them all.
 static uint8_t battery_lpd_k(void)
 {
@@ -34,7 +28,7 @@ static uint8_t battery_lpd_k(void)
     for (k = 0; k < BAT_LPD_LEVELS; k++) {
         LPDSEL = k;
         delay_us(BAT_LPD_SETTLE_US);
-        if (battery_lpd_below()) {
+        if (LPDCON & _LPDF) {
             break;
         }
         LPDCON = _LPDEN;

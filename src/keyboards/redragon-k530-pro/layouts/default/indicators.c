@@ -87,7 +87,7 @@ _Static_assert(RF_LINK_BT1 - RF_LINK_24 == RF_MODE_BT1 && RF_LINK_BT2 - RF_LINK_
 static void led_regen_one();
 static void led_white(uint8_t scale);
 static bool led_set_columns();
-void        led_enable_sink(void);
+static void led_enable_sink(void);
 
 // Battery level (BAT_LVL key, Fn2 + B; battery.c). LEDs dark, one reading,
 // LEDs dark until the boost has settled, then a bar on keys 1 to 0. With cable
@@ -106,8 +106,8 @@ static const uint8_t bat_keys_of_k[] = {1, 1, 1, 1, 1, 1, 2, 4, 6, 8};
 
 static volatile bool bat_active; // the bar or a dark reading owns the LEDs
 static volatile bool bat_bar;    // the bar shows after the lead-in; false: dark to the end (a reading only)
-// Subframes left; the LED tick counts it while bat_active. Not static: a test hook.
-uint16_t bat_ticks;
+// Subframes left; the LED tick counts it while bat_active.
+static uint16_t bat_ticks;
 
 // Low-battery mode (battery.c): the LED effect is off and Esc pulses red (the
 // layer colours and the battery bar still show).
@@ -497,8 +497,7 @@ static void led_regen_one()
     } while (0)
 
 // Raises the one sink of (led_row, led_color). Every sink must already be low.
-// Not static: a test hook.
-void led_enable_sink(void)
+static void led_enable_sink(void)
 {
     switch (led_row) {
         case 0:

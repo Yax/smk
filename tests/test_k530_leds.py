@@ -211,7 +211,7 @@ def snapshots_after_stale_sinks(kb, n):
     high at the start of every LED subframe (indicators_update_step entry):
     a subframe that does not clear the old sinks first leaves them on."""
     force = ["break 0x%x" % kb._a("indicators_update_step"), "commands " + FORCE_ALL_SINKS + ";go"]
-    return snapshots_after(kb, "led_enable_sink", n, before=force)
+    return snapshots_after(kb, "indicators$led_enable_sink", n, before=force)
 
 
 def drive(kb, scans=None, before=()):
@@ -325,7 +325,7 @@ class TestLedWalk(unittest.TestCase):
     def test_single_sink_only(self):
         for pos, n in (((0, 0, 0), 20), ((3, 2, 9), 200)):
             self.set_walk(*pos)
-            for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", n)):
+            for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", n)):
                 self.assertEqual(regs.sinks_high(), {pos[:2]}, f"walk {pos}, stop {i}")
 
     def test_stale_sinks_cleared(self):
@@ -338,7 +338,7 @@ class TestLedWalk(unittest.TestCase):
     def test_only_selected_column_has_duty(self):
         for pos in ((0, 0, 0), (4, 1, 9), (5, 2, 13)):
             self.set_walk(*pos)
-            for regs in snapshots_after(self.kb, "led_enable_sink", 3):
+            for regs in snapshots_after(self.kb, "indicators$led_enable_sink", 3):
                 duties = regs.column_duties()
                 col = pos[2]
                 self.assertEqual({c for c, d in duties.items() if d}, {col}, f"walk {pos}: {duties}")
@@ -376,7 +376,7 @@ class TestLedWalk(unittest.TestCase):
         tap(self.kb, KEY_2)
         self.assertEqual(self.walk(self.kb)[1::2], (1, 1), "'2' turns all mode on in green")
         seen = set()
-        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 200)):
+        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 200)):
             on = regs.sinks_high()
             self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
             self.assertEqual({c for _, c in on}, {1}, f"stop {i}: only green sinks may be on, got {on}")
@@ -515,7 +515,7 @@ class TestRgb(unittest.TestCase):
     """The RGB matrix of the default image, on one booted simulator. setUp
     puts the LED settings back to the defaults and releases every key."""
 
-    REQUIRED = ("led_enable_sink", "indicators_update_step", "user_settings")
+    REQUIRED = ("indicators_update_step", "user_settings")
 
     @classmethod
     def setUpClass(cls):
@@ -570,7 +570,7 @@ class TestRgb(unittest.TestCase):
         """600 Regs at led_enable_sink return with the default effect, shared
         by the tests that only read them."""
         if TestRgb._effect_snaps is None:
-            TestRgb._effect_snaps = snapshots_after(self.kb, "led_enable_sink", 600)
+            TestRgb._effect_snaps = snapshots_after(self.kb, "indicators$led_enable_sink", 600)
         return TestRgb._effect_snaps
 
     def new_reports(self, before):
@@ -678,7 +678,7 @@ class TestRgb(unittest.TestCase):
         # FX_SOLID white at brightness 255: every column of a plane at the white's duty
         self.set_settings(effect=FX_SOLID)
         repaint(self.kb)
-        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 15)):
+        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 15)):
             (_, plane), = regs.sinks_high()
             self.assertEqual(set(regs.column_duties().values()), {WHITE[plane]}, f"stop {i}")
 
@@ -706,7 +706,7 @@ class TestRgb(unittest.TestCase):
                       + " ".join("0x%02x" % value(r, p, c) for c in range(COLS))
                       for r in range(WALK_ROWS - 1) for p in range(COLOURS)])
             seen = set()
-            for i, regs in enumerate(snapshots_after(kb, "led_enable_sink", 30)):
+            for i, regs in enumerate(snapshots_after(kb, "indicators$led_enable_sink", 30)):
                 on = regs.sinks_high()
                 self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
                 (walk_row, plane), = on
@@ -789,7 +789,7 @@ class TestRgb(unittest.TestCase):
         self.set_settings(effect=FX_SOLID, color=color)
         repaint(self.kb)
         planes = {}
-        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 15)):
+        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 15)):
             (row, plane), = regs.sinks_high()
             duties = set(regs.column_duties().values())
             self.assertEqual(len(duties), 1, f"stop {i}: Solid gives every column one duty: {duties}")
@@ -942,7 +942,7 @@ class TestRgb(unittest.TestCase):
         self.assert_keys(frame, NUMBER_ROW, scaled(ORANGE, 255), "_FROW: number row orange")
         self.assert_keys(frame, [ESC, BSPC, KEY_A, SPACE], BACKGROUND, "transparent keys: background >> 2")
         # the duties the LEDs really get: LED row 0 (walk row 1), each plane
-        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 15)):
+        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 15)):
             on = regs.sinks_high()
             self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
             (walk_row, plane), = on
@@ -1004,7 +1004,7 @@ class TestRgb(unittest.TestCase):
         others = [k for k in frame if k not in NUMBER_ROW]
         self.assert_keys(frame, others, (0, 0, 0), "LEDs off: every other key dark")
         lit = set()
-        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 20)):
+        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 20)):
             on = regs.sinks_high()
             self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
             lit |= on
@@ -1059,21 +1059,11 @@ class TestRgb(unittest.TestCase):
     LPDCON, LPDSEL = 0xB3, 0x89
     P7_6 = 0x40
 
-    def force_lpd(self, k):
-        """Patch battery_lpd_below() (the only LPDF read; the simulator has no
-        detector) to return LPDSEL >= k: VUSB is below level k and above
-        level k - 1. Returns the bytes to restore."""
-        kb, a = self.kb, self.kb._a("battery_lpd_below")
-        code = [0xE5, self.LPDSEL, 0x24, (256 - k) & 0xFF, 0xE4, 0x33, 0xF5, DPL, 0x22]
-        old = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (a, a + len(code) - 1)))
-        kb.cmd("set mem rom 0x%x %s" % (a, " ".join("0x%02x" % b for b in code)))
-        return [old[a + i] for i in range(len(code))]
-
     def set_bat_ticks(self, n):
-        self.kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (self.kb._a("bat_ticks"), n & 0xFF, n >> 8))
+        self.kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (self.kb._a("indicators$bat_ticks"), n & 0xFF, n >> 8))
 
     def bat_ticks(self):
-        lo, hi = self.kb.get_xram(self.kb._a("bat_ticks"), 2)
+        lo, hi = self.kb.get_xram(self.kb._a("indicators$bat_ticks"), 2)
         return hi << 8 | lo
 
     def fn2_b(self):
@@ -1086,7 +1076,7 @@ class TestRgb(unittest.TestCase):
         LED row 0. No other LED row may be driven."""
         self.set_bat_ticks(1000)
         duties = {}
-        for i, regs in enumerate(snapshots_after(self.kb, "led_enable_sink", 9)):
+        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 9)):
             on = regs.sinks_high()
             self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
             (walk_row, plane), = on
@@ -1101,7 +1091,7 @@ class TestRgb(unittest.TestCase):
     def battery_bar(self, k):
         """Fn2 + B on battery with VUSB at LPD level k: (bar, P7.6 after)."""
         kb = self.kb
-        old = self.force_lpd(k)
+        kb.force_lpd(k)
         kb.set_cable(False)
         try:
             self.fn2_b()
@@ -1111,7 +1101,7 @@ class TestRgb(unittest.TestCase):
             return self.shown_bar(), p76
         finally:
             kb.set_cable(True)
-            kb.cmd("set mem rom 0x%x %s" % (kb._a("battery_lpd_below"), " ".join("0x%02x" % b for b in old)))
+            kb.unforce_lpd()
             self.end_bar()
 
     def assert_bar(self, bar, n, rgb, msg):
@@ -1133,7 +1123,8 @@ class TestRgb(unittest.TestCase):
         kb = self.kb
         self.set_settings(effect=FX_OFF, brightness=0)
         before, was = len(kb.ep1_reports()), self.settings(kb)
-        hit = kb._a("battery_lpd_below")
+        hit = kb._a("battery_read")
+        first = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (hit, hit + 1)))
         kb.cmd("set mem rom 0x%x 0x80 0xfe" % hit)        # SJMP to itself: a read would hang the run
         try:
             log = []
@@ -1147,7 +1138,7 @@ class TestRgb(unittest.TestCase):
             new = self.new_reports(before)
             self.assertEqual([r for r in new if keycodes(r) or r[0]], [], f"no keycode (no B) may be sent: {new}")
         finally:
-            kb.cmd("set mem rom 0x%x 0xe5 0x%02x" % (hit, self.LPDCON))
+            kb.cmd("set mem rom 0x%x 0x%02x 0x%02x" % (hit, first[hit], first[hit + 1]))
             self.set_settings()     # the next test starts from a lit frame
             self.end_bar()
 
@@ -1158,7 +1149,7 @@ class TestRgb(unittest.TestCase):
         repaint(kb)
         # per colour plane: Solid white differs from plane to plane (WHITE)
         planes = lambda snaps: {p: r.column_duties() for r in snaps for (_, p) in r.sinks_high()}
-        solid = planes(snapshots_after(kb, "led_enable_sink", 3))
+        solid = planes(snapshots_after(kb, "indicators$led_enable_sink", 3))
         self.fn2_b()
         self.assertGreater(self.bat_ticks(), self.BAT_SHOW_TICKS, "still in the dark lead-in after the key")
         self.set_bat_ticks(self.BAT_SHOW_TICKS + 40)
@@ -1167,22 +1158,22 @@ class TestRgb(unittest.TestCase):
         self.assert_bar(self.shown_bar(), 10, (0, 0, self.BAT_COLOUR), "then the bar")
         self.end_bar()
         self.assertEqual(self.bat_ticks(), 0)
-        self.assertEqual(planes(snapshots_after(kb, "led_enable_sink", 3)), solid, "after the bar: the Solid frame again")
+        self.assertEqual(planes(snapshots_after(kb, "indicators$led_enable_sink", 3)), solid, "after the bar: the Solid frame again")
 
     # --- low-battery mode ----------------------------------------------------
     def low_battery_frames(self, k, n=40, low=True):
         """Fn2 + B on battery at LPD level k; after the bar, the sinks and the
         Esc red duties of n LED subframes with a sink on. Still on battery."""
         kb = self.kb
-        old = self.force_lpd(k)
+        kb.force_lpd(k)
         kb.set_cable(False)
         try:
             self.fn2_b()
         finally:
-            kb.cmd("set mem rom 0x%x %s" % (kb._a("battery_lpd_below"), " ".join("0x%02x" % b for b in old)))
+            kb.unforce_lpd()
         self.end_bar()
         sinks, reds = set(), []
-        for regs in snapshots_after(kb, "led_enable_sink", n):
+        for regs in snapshots_after(kb, "indicators$led_enable_sink", n):
             on = regs.sinks_high()
             sinks |= on
             if low and on == {(1, 0)}:
@@ -1202,7 +1193,7 @@ class TestRgb(unittest.TestCase):
             self.assertEqual(sinks, {(1, 0)}, "low battery: only LED row 0, red")
             for _ in range(6):                      # about 1.6 s more: the pulse moves
                 repaint(kb)
-                reds.append(snapshots_after(kb, "led_enable_sink", 1)[0].column_duties()[0])
+                reds.append(snapshots_after(kb, "indicators$led_enable_sink", 1)[0].column_duties()[0])
             self.assertGreater(len(set(reds)), 3, f"Esc red must pulse: {reds}")
             self.assertTrue(all(8 <= r <= 192 for r in reds), f"pulse range: {reds}")
             self.assertEqual(self.settings(kb), was, "the stored effect is not changed")
@@ -1210,7 +1201,7 @@ class TestRgb(unittest.TestCase):
             kb.set_cable(True)
         repaint(kb)
         lit = set()
-        for regs in snapshots_after(kb, "led_enable_sink", 30):
+        for regs in snapshots_after(kb, "indicators$led_enable_sink", 30):
             lit |= regs.sinks_high()
         self.assertEqual(lit, RGB_SINKS, "cable power: the effect is back on every row")
 

@@ -786,6 +786,19 @@ class K530Sim(RedragonSim):
             self.matrix.p7_idle &= ~(1 << K530_CABLE_BIT)
         self.set_pin(P7, self.matrix.p7_idle)
 
+    def force_lpd(self, k):
+        """The battery voltage (VUSB) is below LPD level k and above level
+        k - 1 (1 <= k <= 16). The simulator has no detector: battery.c calls
+        delay_us() between its level switch and its read of LPDF, so delay_us(),
+        a RET since boot(), sets LPDF when LPDSEL >= k. (Every other caller has
+        LPDSEL = 0.)"""
+        self.cmd("set mem rom 0x%x 0xe5 0x89 0x24 0x%02x 0x50 0x03 0x43 0xb3 0x40 0x22"
+                 % (self._a("delay_us"), 256 - k))   # MOV A,LPDSEL; ADD A,#-k; JNC +3; ORL LPDCON,#LPDF; RET
+
+    def unforce_lpd(self):
+        """delay_us() is a RET again, as after boot()."""
+        self.cmd("set mem rom 0x%x 0x22" % self._a("delay_us"))
+
 
 class K656Sim(RedragonSim):
     """The Redragon K656 Pro: 19 columns, 6 rows, the cable detect on P4.4 and

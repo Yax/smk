@@ -201,9 +201,7 @@ class TestDefaultWirelessSleep(DefaultCase):
         (indicators.c battery_task): the LPD level lands in bat_last_k, the
         boost is back on, and the key of the wake is still sent."""
         kb = self.kb
-        a = kb._a("battery_lpd_below")
-        # return LPDSEL >= 5 (the simulator has no detector): VUSB below level 5
-        kb.cmd("set mem rom 0x%x 0xe5 0x89 0x24 0xfb 0xe4 0x33 0xf5 0x82 0x22" % a)
+        kb.force_lpd(5)
         self.assertEqual(kb.get_xram(kb.sym_("bat_last_k"))[0], 16, "the reading of the start on battery (no LPDF: above every level)")
         self.to_sleep()
         kb.matrix.press(*W)

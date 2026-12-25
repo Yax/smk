@@ -80,15 +80,16 @@
 #define HOST_LEDS_MASK 0x07 // bit 0 Num, bit 1 Caps, bit 2 Scroll
 #define HOST_LEDS_NONE 0xA5 // never a masked LED byte: forces the next send
 
-// Not static: the state dump reads the first three, the tests all of them.
+// The state dump (dump.c) reads these four.
 uint8_t wl_transport = TRANSPORT_NONE;
 uint8_t wl_link      = LINK_NONE; // link sent with cmd 0x01 (LINK_NONE: none since USB/boot)
 uint8_t wl_k1_link   = LINK_NONE; // accepted K1 link
 uint8_t wl_sel_link  = LINK_NONE; // Fn2 + Z/X/C choice (LINK_NONE: K1 decides)
-uint8_t wl_poll_left;             // slots to the next poll
-uint8_t wl_pair_left;             // pairing frames still to send
-uint8_t wl_pair_wait;             // slots to the next pairing frame
-uint8_t wl_release_count;
+
+static uint8_t wl_poll_left; // slots to the next poll
+static uint8_t wl_pair_left; // pairing frames still to send
+static uint8_t wl_pair_wait; // slots to the next pairing frame
+static uint8_t wl_release_count;
 
 static uint8_t k1_raw_prev; // last raw K1 reading (two equal reads accept it)
 static uint8_t slot_mark;   // k530_scan_count at the last slot
