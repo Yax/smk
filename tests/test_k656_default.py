@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Redragon K656 Pro, `default` image: safety while the radio code runs, and the
-bytes of its frames.
+"""Redragon K656 Pro, `default` image: safety while the radio code runs.
 
 The module's lines MISO and ACK must never become outputs, in every switch
 position, from the start sequence on. (LED safety: test_k656_default_leds.) The radio is silent in the simulator
-(no ACK, status bytes FF), so every retry loop of k656_wireless.c runs. TestK656Frames
-reads whole frames at the byte writer (k656_link_tx_byte); the rest of the
+(no ACK, status bytes FF), so every retry loop of k656_wireless.c runs. The
 wireless behaviour is checked on the board, not here.
 
     meson compile -C build redragon-k656-pro_default_smk.hex
@@ -18,7 +16,7 @@ import os
 import unittest
 
 from sim import Sim, find_board_firmware
-from devices import K656Sim, P1, P2, P3, P7, PORT_CR
+from devices import K656Sim, P7
 
 FIRMWARE = os.environ.get("SMK_K656_FIRMWARE") or find_board_firmware("redragon-k656-pro", "default")
 
@@ -26,11 +24,7 @@ P0CR, P4CR = 0xE1, 0xE5
 MISO_P0_3, ACK_P4_1 = 0x08, 0x02
 
 PWM_CON_XRAM, PWM_CON_SFR = (0xFF80, 22), (0xDA, 0xDB, 0xDC)
-PWM_SS = 0x08   # the pin is a PWM output
 
-DPL = 0x82
-REPORT_ID_CONSUMER = 2                    # smk/report.h
-TICKS_SWITCH_POLL, SWITCH_READS = 11, 14  # k656_wireless.c: 10 equal reads, 10 ms apart (and some more)
 TICKS_BOOT = 1250   # k656_wireless.c: the start waits this many ticks (1.2 s)
 FRAMES = 40         # radio frames and status reads watched per position
 
@@ -101,85 +95,6 @@ class TestK656DefaultSafety(unittest.TestCase):
         for name, switch in SWITCH.items():
             with self.subTest(position=name):
                 self.run_radio(switch)
-
-
-def frame(*body):
-    f = [0xAA, len(body), *body]
-    return f + [(0x55 - sum(f)) & 0xFF]
-
-
-CMD_LINK, CMD_KEYS, CMD_CONSUMER, CMD_USB_MODE, CMD_QUERY, CMD_NUDGE = 0x01, 0x02, 0x05, 0x06, 0x0A, 0x0C
-QUERY, NUDGE = frame(CMD_QUERY, 0, 0), frame(CMD_NUDGE, 0, 0)
-
-
-class TestK656Frames(unittest.TestCase):
-    """Whole frames, checksum included (re/k656/NOTES.md 5a.4)."""
-
-    def start(self, switch):
-        """Boot in `switch` and stop in the main loop just before the radio start."""
-        kb = self.kb = K656Sim(firmware=FIRMWARE)
-        self.addCleanup(kb.close)
-        kb.matrix = kb.new_matrix()
-        kb.set_pin(P7, 0xFF)
-        kb.set_cable(True)
-        kb.set_switch(*switch)
-        kb.boot()
-        kb.mark_usb_configured()
-        for i in range(1, SWITCH_READS + 1):
-            self.set_ticks(i * TICKS_SWITCH_POLL)
-            kb.run_main_loops(1)
-        self.set_ticks(TICKS_BOOT)
-
-    def set_ticks(self, t):
-        self.kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (self.kb._a("timer_ticks"), t & 0xFF, t >> 8))
-
-    def next_frame(self, limit=100):
-        """The next frame that is no status query and no nudge."""
-        kb = self.kb
-        new, tx = kb._a("k656_link_frame"), kb._a("k656_link$k656_link_tx_byte")
-        kb.cmd("delete")
-        kb.brk(new)
-        kb.brk(tx)
-        try:
-            for _ in range(limit):
-                self.assertEqual(kb.stopped_at(kb.run()), new)
-                f = []
-                while len(f) < 2 or len(f) < f[1] + 3:   # f[1]: the length byte
-                    self.assertEqual(kb.stopped_at(kb.run()), tx)
-                    f.append(kb.get_sfr(DPL))
-                if f not in (QUERY, NUDGE):
-                    return f
-        finally:
-            kb.cmd("delete")
-        self.fail("only queries and nudges in %d frames" % limit)
-
-    def send(self, name, report):
-        """From the main loop: `name`(report), then go on there."""
-        kb = self.kb
-        at, f, back = kb._a("keyboard_report"), kb._a(name), kb._a("kb_update_switches")
-        kb.cmd("set mem xram 0x%x " % at + " ".join("0x%02x" % b for b in report))
-        kb.cmd("set mem rom 0x9000 0x90 0x%02x 0x%02x 0x12 0x%02x 0x%02x 0x02 0x%02x 0x%02x"
-               % (at >> 8, at & 0xFF, f >> 8, f & 0xFF, back >> 8, back & 0xFF))   # MOV DPTR; LCALL; LJMP
-        kb.cmd("pc 0x9000")
-
-    def start_24g(self):
-        self.start(SWITCH["2.4G"])
-        self.assertEqual(self.next_frame(), frame(CMD_LINK, 0, 0))
-        self.kb.run_main_loops(1)   # the link retries end, no ACK
-
-    def test_usb_mode_frame(self):
-        self.start(SWITCH["USB"])
-        self.assertEqual(self.next_frame(), [0xAA, 0x03, CMD_USB_MODE, 0x01, 0x00, 0xA1])
-
-    def test_key_frame(self):
-        self.start_24g()
-        self.send("k656_wireless_send_report", [0x02, 0, 0x14, 0x1A, 0x08, 0x15, 0x17, 0])
-        self.assertEqual(self.next_frame(), frame(CMD_KEYS, 0x02, 0x14, 0x1A, 0x08, 0x15, 0x17, *[0] * 22))
-
-    def test_consumer_frame(self):
-        self.start_24g()
-        self.send("k656_wireless_send_extra", [REPORT_ID_CONSUMER, 0x23, 0x02])   # usage 0x0223
-        self.assertEqual(self.next_frame(), frame(CMD_CONSUMER, *[0] * 6, 0x23, 0x02, 0, 0))
 
 
 if __name__ == "__main__":

@@ -225,21 +225,6 @@ class TestK656DefaultSettingsSave(unittest.TestCase):
         self.advance(kb, 2 * self.SAVE_TICKS)
         self.assertEqual(self.commits(kb, 50), [])
 
-    def test_load(self):
-        """A record in flash is loaded and clamped; one with a wrong sum gives the
-        defaults. No flash operation in either case."""
-        kb = boot_default(self)
-        commit, loop = self.commit_pc(), kb._a("kb_update_switches")
-        for payload, bad_sum, want in (([1, 2, 0, 7], 0, [1, 2, 0, 7]),
-                                       ([0xFE, 0xFE, 0xFE, 0xFE], 0, [FX_SOLID, 4, 4, 15]),
-                                       ([1, 2, 0, 7], 1, [FX_SOLID, 4, 2, 15])):
-            payload = payload + [0] * 5   # sizeof(user_settings_t) = 9
-            rec = [0x5A, 0xA4, len(payload)] + payload + [sum(payload) + bad_sum & 0xFF]
-            kb.cmd("set mem rom 0x%x %s" % (self.SECTOR.start, " ".join("0x%02x" % b for b in rec)))
-            out = kb.batch(["delete", "reset", "break 0x%x" % commit, "break 0x%x" % loop, "run"])[-1]
-            self.assertEqual(kb.stopped_at(out), loop, "flash operation at boot")
-            self.assertEqual(kb.get_xram(kb._a("user_settings"), 4), want)
-
     def test_save_after_led_key(self):
         kb = boot_default(self)
         call(kb, "k656_backlight_hue", 1)

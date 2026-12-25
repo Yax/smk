@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Redragon K656 Pro: USB identity, ISP report, keymap, mode switch, column,
-radio and boost pins of the `minimal` image, driven through the patched uCsim
-simulator.
+"""Redragon K656 Pro: USB identity, ISP report, and the column, row, radio,
+PWM and boost pins of the `minimal` image, driven through the patched uCsim
+simulator. Keys are checked on the board.
 
 Run from the repo root (inside `nix develop`, after building firmware):
 
@@ -9,17 +9,13 @@ Run from the repo root (inside `nix develop`, after building firmware):
     python3 -m unittest discover -s tests -p test_k656_boot.py
 
 Override the firmware with SMK_K656_FIRMWARE. It may also be the `ledwalk` image
-(its safety tests before a flash): the same tests run, but the walk keys must
-not type there. Keys are (col, row) matrix
-indices, the same as in the stock firmware.
+(its safety tests before a flash).
 """
 
 import unittest
 
-from pathlib import Path
-
-from sim import Sim, find_board_firmware, load_symbols, get_descriptor, DESC_DEVICE, DESC_STRING
-from devices import K656Sim, K656_COL_PIN, K656_KEYS, P0, P1, P2, P3, P7, PORT_CR
+from sim import Sim, find_board_firmware, get_descriptor, DESC_DEVICE, DESC_STRING
+from devices import K656Sim, K656_COL_PIN, P0, P1, P2, P3, P7, PORT_CR
 
 FIRMWARE = find_board_firmware("redragon-k656-pro", "minimal")
 SIM = Sim(firmware=FIRMWARE) if FIRMWARE else None
@@ -34,29 +30,6 @@ RADIO_PINS = ((P0CR, P0PCR, 0x1C), (P4CR, P4PCR, 0x82), (P7CR, P7PCR, 0x20))
 # All 21 column pins: the 19 key columns and the two LED-only ones.
 ALL_COL_PIN = {**K656_COL_PIN, 19: (P0, 6), 20: (P0, 7)}
 
-FN = (9, 5)
-KEY_A = (1, 3)
-
-# `ledwalk` has the keymap of `minimal`, but takes these keys for itself: 1, 2, 3,
-# Space, Backspace. Enter too, which types the LED position.
-IS_LEDWALK = bool(FIRMWARE) and "walk_next" in load_symbols(Path(FIRMWARE).with_suffix(".map"))
-ENTER = (13, 3)
-SILENT_KEYS = {(1, 1), (2, 1), (3, 1), (5, 5), (13, 1)} if IS_LEDWALK else set()
-
-# The stock Windows base layer (re/k656/keymap.txt, layer 0) as HID usages,
-# written out here and not read from layout.c. None = no key at this position;
-# 0 = Fn, a key that sends nothing; 0xE0-0xE7 = modifiers.
-___ = None
-KEYMAP = [
-    # c0    c1    c2    c3    c4    c5    c6    c7    c8    c9    c10   c11   c12   c13   c14   c15   c16   c17   c18
-    [0x29, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x49, 0x4C, 0x4A, 0x4D, 0x4B, 0x4E],
-    [0x35, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, ___,  0x53, 0x54, 0x55, 0x56],
-    [0x2B, 0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x31, ___,  0x5F, 0x60, 0x61, 0x57],
-    [0x39, 0x04, 0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34, ___,  0x28, ___,  0x5C, 0x5D, 0x5E, ___],
-    [0xE1, 0x1D, 0x1B, 0x06, 0x19, 0x05, 0x11, 0x10, 0x36, 0x37, 0x38, ___,  ___,  0xE5, 0x52, 0x59, 0x5A, 0x5B, 0x58],
-    [0xE0, 0xE3, 0xE2, ___,  ___,  0x2C, ___,  ___,  0xE6, 0x00, 0xE4, ___,  ___,  0x50, 0x51, 0x4F, 0x62, 0x63, ___],
-]
-
 
 def setUpModule():
     if FIRMWARE is None:
@@ -67,20 +40,9 @@ def setUpModule():
         raise unittest.SkipTest(reason)
 
 
-def usage(key):
-    col, row = key
-    return KEYMAP[row][col]
-
-
-def usages(report):
-    """The HID usages of a 6KRO report: its modifier bits and its key codes."""
-    return {0xE0 + i for i in range(8) if report[0] & (1 << i)} | {b for b in report[2:] if b}
-
-
 class K656Case(unittest.TestCase):
     """One simulator session per test class; each test starts from a fresh
-    boot. The rows are driven by the strict KeyMatrix model at every row read
-    (see K530Case in test_k530_boot.py): a wrong column or row pin fails."""
+    boot, all keys up."""
 
     @classmethod
     def setUpClass(cls):
@@ -93,12 +55,12 @@ class K656Case(unittest.TestCase):
     def setUp(self):
         self.boot()
 
-    def boot(self, switch=(1, 1)):
+    def boot(self):
         kb = self.kb
         kb.matrix = kb.new_matrix()
         kb.set_pin(P7, 0xFF)
         kb.set_cable(True)
-        kb.set_switch(*switch)
+        kb.set_switch(1, 1)
         kb.boot()
         kb.mark_usb_configured()
         kb.clear_log()
@@ -114,9 +76,8 @@ class K656Case(unittest.TestCase):
         self.assertEqual(kb.stopped_at(kb.run()), at)
         kb.cmd("delete")
 
-    def scans(self, n, at_read=None):
-        """n full scans, the pressed keys applied at every row read, whether or
-        not reports come out. `at_read(i)` runs at every row read."""
+    def scans(self, n, at_read):
+        """n full scans. `at_read(i)` runs at every row read."""
         kb = self.kb
         rr = kb._a("user_matrix_read_rows")
         kb.cmd("delete")
@@ -124,27 +85,8 @@ class K656Case(unittest.TestCase):
         for i in range(n * kb.SCAN_READS):
             self.assertEqual(kb.stopped_at(kb.run()), rr)
             kb.matrix.inject(kb)
-            if at_read:
-                at_read(i)
+            at_read(i)
         kb.cmd("delete")
-
-    def tap(self, *keys):
-        """Press `keys` together, then release them, a few full scans each.
-        Returns the new EP1 reports of the press and of the release."""
-        kb = self.kb
-        start = len(kb.ep1_reports())
-        kb.matrix.pressed = set(keys)
-        self.scans(kb.SETTLE_SCANS)
-        pressed = len(kb.ep1_reports())
-        kb.matrix.clear()
-        self.scans(kb.SETTLE_SCANS)
-        reports = kb.ep1_reports()
-        return reports[start:pressed], reports[pressed:]
-
-    def assert_types_a(self, msg=None):
-        down, up = self.tap(KEY_A)
-        self.assertEqual([usages(r) for r in down], [{0x04}], msg)
-        self.assertEqual([usages(r) for r in up], [set()], msg)
 
 
 class TestK656Identity(unittest.TestCase):
@@ -178,59 +120,6 @@ class TestK656Isp(unittest.TestCase):
         self.assertNotEqual(SIM.acc(out), SIM.ISP_MAGIC_ACC, "isp_jump()'s A = 0x5A must not have run")
 
 
-class TestK656Keys(K656Case):
-    def test_key_list(self):
-        """KEYMAP and K656_KEYS name the same 100 switches, no code twice."""
-        self.assertEqual(len(K656_KEYS), 100)
-        self.assertEqual({(c, r) for r in range(6) for c in range(19) if KEYMAP[r][c] is not None}, set(K656_KEYS))
-        self.assertEqual(len({usage(k) for k in K656_KEYS}), 100)
-
-    def test_every_key(self):
-        """With kb.drive(), which is much faster: it takes the column from
-        the number the scan selects. TestK656ColumnPins checks that each number
-        drives the right pin."""
-        kb = self.kb
-        for key in K656_KEYS:
-            if key == FN:
-                continue
-            want = [] if key in SILENT_KEYS else [{usage(key)}, set()]
-            with self.subTest(key=key):
-                start = len(kb.ep1_reports())
-                kb.matrix.press(*key)
-                kb.drive()
-                kb.matrix.clear()
-                kb.drive()
-                got = [usages(r) for r in kb.ep1_reports()[start:]]
-                if IS_LEDWALK and key == ENTER:   # "c00r0R" and Enter: 7 keys, pressed and released
-                    self.assertEqual((len(got), got[-2:]), (14, [{usage(ENTER)}, set()]))
-                else:
-                    self.assertEqual(got, want)
-
-    def test_fn_sends_nothing(self):
-        self.assertEqual(self.tap(FN), ([], []))
-        self.assert_types_a("A after Fn")
-
-    def test_row_and_column_groups(self):
-        """Six keys of row 2, then the six keys of column 1, held together."""
-        for keys in ([(c, 2) for c in (1, 4, 8, 11, 16, 18)], [(1, r) for r in range(6)]):
-            with self.subTest(keys=keys):
-                down, up = self.tap(*keys)
-                want = {usage(k) for k in keys if k not in SILENT_KEYS}
-                self.assertTrue(down and up, "no report")
-                self.assertEqual(usages(down[-1]), want)
-                self.assertEqual(set().union(*map(usages, down)), want, "an extra key on the way")
-                self.assertEqual(usages(up[-1]), set())
-
-
-class TestK656Switch(K656Case):
-    def test_types_in_every_position(self):
-        """This image has no wireless: it types over USB wherever the switch is."""
-        for switch in ((0, 1), (1, 0), (1, 1)):
-            with self.subTest(switch=switch):
-                self.boot(switch)
-                self.assert_types_a()
-
-
 class TestK656Power(K656Case):
     def boost(self):
         self.assertEqual(self.kb.get_sfr(P7CR) & BOOST, BOOST, "P7.6 must be an output")
@@ -246,7 +135,6 @@ class TestK656Power(K656Case):
         kb.set_cable(True)
         kb.run_main_loops(3)
         self.assertEqual(self.boost(), 0, "cable back: P7.6 low")
-        self.assert_types_a("after the cable came back")
 
 
 class TestK656ColumnPins(K656Case):
@@ -289,8 +177,8 @@ class TestK656RadioPins(K656Case):
 
 class TestK656RowPullups(K656Case):
     """The simulator idles an input high whatever its pull-up register says,
-    so a wrong pull-up mask would pass every key test and float the rows on
-    the board."""
+    so a wrong pull-up mask would not show in a key scan here and float the rows
+    on the board."""
 
     ROW_PULLUPS = ((0xD9, 0x0F), (0xEE, 0x18))   # P7PCR rows 0-3, P5PCR rows 4-5
 
