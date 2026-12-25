@@ -8,11 +8,13 @@
 #include "user_layout.h"
 #include "k656_wireless.h"
 #include "k656_backlight.h"
+#include "k656_settings.h"
 #include "led_effect.h"
+#include "timer.h"
 
 // Link keys (wireless.c): Fn + F1-F3 = Bluetooth slot 1-3, Fn + F4 = 2.4G,
 // Fn + Esc = USB, until the switch moves. Fn + F1-F4 held 3 s: pairing on that
-// link. Fn + Esc held 10 s: factory reset of the saved settings.
+// link. Fn + Esc held 10 s: factory reset of the saved settings (layout_task()).
 //
 // The order matters: layout_process_record() tests the link keys and the LED keys
 // as two ranges. A new key goes inside its range; at the end of one, move _LAST.
@@ -66,6 +68,12 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 // Fn tapped alone: Menu, pressed here and released by layout_task() once the
 // press has gone out (wireless: its key frame got an ACK or was dropped).
 static bool fn_alone, menu_down;
+
+// Fn + Esc held this long: the saved settings go back to the defaults.
+#define TICKS_RESET_HOLD TIMER_TICKS(10000)
+
+static bool     reset_hold; // Fn + Esc is down
+static uint16_t reset_mark;
 
 // Fn held: the colour that shows the Fn function of the key at this position.
 uint8_t k656_fn_key_color(uint8_t col, uint8_t row)
@@ -121,8 +129,14 @@ static void link_key(uint16_t keycode, bool key_pressed)
     uint8_t slot = 0;
 
     if (keycode == K656_LINK_USB) {
-        mode = K656_MODE_USB;
-    } else if (keycode == K656_LINK_24G) {
+        reset_hold = key_pressed;
+        if (key_pressed) {
+            reset_mark = timer_read();
+            k656_wireless_link_press(K656_MODE_USB, 0);
+        }
+        return;
+    }
+    if (keycode == K656_LINK_24G) {
         mode = K656_MODE_24G;
     } else {
         mode = K656_MODE_BT;
@@ -206,5 +220,9 @@ void layout_task(void)
         menu_down = false;
         del_key(KC_APP);
         send_keyboard_report();
+    }
+    if (reset_hold && timer_elapsed(reset_mark) >= TICKS_RESET_HOLD) {
+        reset_hold = false;
+        k656_settings_factory_reset();
     }
 }

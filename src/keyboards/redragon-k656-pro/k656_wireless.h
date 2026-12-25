@@ -24,8 +24,8 @@ bool k656_wireless_keys_pending(void);
 // Link keys: Fn + F1-F3 (K656_MODE_BT, slot 1-3), Fn + F4 (K656_MODE_24G),
 // Fn + Esc (K656_MODE_USB); slot = 0 when not Bluetooth. Tapped: use that mode
 // until the switch moves. Fn + F1-F4 held 3 s: that mode, and pairing on its
-// link. Fn + Esc held 10 s: k656_settings_factory_reset(). The mode is RAM only;
-// the slot is user_settings.rf_link.
+// link. The mode is RAM only; the slot is user_settings.rf_link. USB has no
+// pairing: it needs the press only.
 void k656_wireless_link_press(uint8_t mode, uint8_t slot);
 void k656_wireless_link_release(uint8_t mode, uint8_t slot);
 uint8_t k656_wireless_bt_slot(void); // 1-3

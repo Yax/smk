@@ -21,8 +21,8 @@
 //   rf_wait_ready loop.
 // - Link keys (Fn + Esc / F1-F4) override the switch until it moves; pairing
 //   (Fn + F1-F4 held 3 s) works in any position.
-// - Fn + Esc held 10 s: factory reset of the saved settings (LEDs, slot 1). No
-//   frame goes to the module: bonds stay; a new pairing replaces a slot's bond.
+// - The factory reset of the settings (layout.c) picks slot 1 but sends no frame
+//   that clears a bond: a new pairing replaces a slot's bond.
 // - No modifier blanking after key frames (5a.8).
 // - The 6-key part of the key frame only; its bitmap stays 0 (as on the bench).
 // Blocking waits as stock (its d(n) is delay_ms(n)): the key scan runs meanwhile.
@@ -35,7 +35,6 @@
 #define TICKS_QUERY_USB   TIMER_TICKS(200)  // in USB
 #define TICKS_DOZE        TIMER_TICKS(5000) // Bluetooth: no key frame for this long, a nudge first
 #define TICKS_PAIR_HOLD   TIMER_TICKS(3000) // hold for pairing
-#define TICKS_RESET_HOLD  TIMER_TICKS(10000) // hold for the factory reset
 
 // At the start, between rf_wait_ready and the first mode frame: stock's d(5) and
 // d(30) in one (5a.5 steps 5 and 6, without the name frames between them).
@@ -89,9 +88,7 @@ static bool wake_nudge; // back from the sleep: the module sleeps until the next
 static bool     dozing;
 static uint16_t frame_mark; // last key or consumer frame
 
-static uint8_t  bt_applied; // slot at the last link_apply()
-static bool     reset_request; // Fn + Esc is down
-static uint16_t reset_mark;
+static uint8_t bt_applied; // slot at the last link_apply()
 
 // Pending frames: the current state, sent at the next pass until an ACK.
 static bool             keys_pending, consumer_pending;
@@ -415,14 +412,8 @@ static void select(uint8_t mode, uint8_t slot)
 
 void k656_wireless_link_press(uint8_t mode, uint8_t slot)
 {
-    if (mode == K656_MODE_USB) {
-        sel_mode      = K656_MODE_USB;
-        reset_request = true;
-        reset_mark    = timer_read();
-        return;
-    }
-    if (!started) {
-        select(mode, slot); // no pairing before the start
+    if (mode == K656_MODE_USB || !started) {
+        select(mode, slot); // no pairing on USB or before the start
         return;
     }
     pair_request = true;
@@ -435,23 +426,10 @@ void k656_wireless_link_press(uint8_t mode, uint8_t slot)
 // Released before 3 s: a tap, use that mode.
 void k656_wireless_link_release(uint8_t mode, uint8_t slot)
 {
-    if (mode == K656_MODE_USB) {
-        reset_request = false;
-        return;
-    }
     if (pair_request && !pair_done && pair_mode == mode && pair_slot == slot) {
         select(mode, slot);
     }
     pair_request = false;
-}
-
-// Fn + Esc held 10 s: the saved settings go back to the defaults.
-static void reset_poll(void)
-{
-    if (reset_request && timer_elapsed(reset_mark) >= TICKS_RESET_HOLD) {
-        reset_request = false;
-        k656_settings_factory_reset();
-    }
 }
 
 // Held 3 s: that mode, then as stock: R, cmd 01 with the pairing flag.
@@ -613,7 +591,6 @@ void k656_wireless_task(void)
     }
 
     pair_poll();
-    reset_poll();
 
     // Another slot picked while in Bluetooth.
     if (conn_mode == K656_MODE_BT && bt_applied != bt_slot()) {
