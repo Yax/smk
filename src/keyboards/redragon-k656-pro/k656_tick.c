@@ -11,7 +11,8 @@
 #include <stdint.h>
 
 // Tick of the `default` image (TICK_BOARD, smk/tick.h): LED multiplex, key scan
-// and time base, one column per PWM period, all in the PWM0 period interrupt.
+// (MATRIX_SCAN_FEED, smk/matrix.h) and time base, one column per PWM period, all
+// in the PWM0 period interrupt.
 // The PWM groups run free. k656_led_write() sets what the LEDs show.
 //
 // An LED is on while its column is low AND its PWM pin is high. Nothing but

@@ -26,7 +26,8 @@ keyboards += {
             # (user_sleep.c).
             # K656_FULL_IMAGE: the board code with radio, LED tick and sleep.
             # ISP_LEDS_OFF: smk/usb.c turns the LEDs off before the ISP jump.
-            # TICK_BOARD: the tick is the PWM0 interrupt in k656_tick.c.
+            # TICK_BOARD: the tick is the PWM0 interrupt in k656_tick.c. It also
+            # reads the keys: MATRIX_SCAN_FEED in kbdef.h.
             # WATCHDOG_PERIOD 4: 64 ms (a hang leaves one column lit until then).
             # Sleep, as the K530: D+/D- low while USB is off (stock), key wake on
             # both edges (a key held into the sleep wakes it by its release).
