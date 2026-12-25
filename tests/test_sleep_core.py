@@ -42,7 +42,7 @@ EX4 = 0x02                     # IEN0 bit
 GOSUSP, WKUP = 0x01, 0x02      # USBCON bits
 USBRSTIF, SUSPIF, RESMIF, SETUPIF, PUPIF = 0x01, 0x02, 0x04, 0x10, 0x80
 
-POWER_WAKE_INT4, POWER_WAKE_USB_RESUME = 0x01, 0x02
+POWER_WAKE_INT4 = 0x01
 
 SETUP_BUF = 0x1100
 GET_STATUS_DEVICE = [0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00]
@@ -217,7 +217,6 @@ class TestUsbSleep(SleepCase):
         kb.run_to(kb.sym_("user_sleep_wake"))
         self.assertFalse(kb.get_sfr(USBCON) & WKUP, "no WKUP when the host resumed the bus")
         wake = kb.get_xram(kb.static("power", "last_wake"))[0]
-        self.assertTrue(wake & POWER_WAKE_USB_RESUME, "wake cause 0x%02x" % wake)
         self.assertFalse(wake & POWER_WAKE_INT4, "wake cause 0x%02x" % wake)
 
     def test_int4_isr_is_one_shot(self):

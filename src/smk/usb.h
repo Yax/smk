@@ -33,9 +33,6 @@ void usb_irq_dispatch(void);
 
 extern __bit usb_suspended;
 
-// POWER_WAKE_USB_* bus events seen by the USB interrupt; power.c clears it before a power-down.
-extern volatile uint8_t usb_wake_events;
-
 #if DEBUG == 1
 bool usb_console_ready(void);
 void usb_console_send(const __xdata uint8_t *data, uint8_t len);

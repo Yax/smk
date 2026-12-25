@@ -7,14 +7,11 @@ typedef enum {
     POWERDOWN_RELEASE_USB,
 } powerdown_mode_t;
 
-// power_last_wake() bits. usb.c reports the USB ones in usb_wake_events.
-#define POWER_WAKE_INT4       0x01
-#define POWER_WAKE_USB_RESUME 0x02
-#define POWER_WAKE_USB_RESET  0x04
-#define POWER_WAKE_USB_PLUG   0x08
+// power_last_wake() bit.
+#define POWER_WAKE_INT4 0x01
 
 // the caller must arm a wake source first or the core never comes back.
 void power_enter_powerdown(powerdown_mode_t mode);
 
-// what woke the last power_enter_powerdown(); 0 when no known source did (a D+/D- glitch).
+// what woke the last power_enter_powerdown(); 0 when it was not INT4.
 uint8_t power_last_wake(void);

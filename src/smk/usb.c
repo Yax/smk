@@ -12,7 +12,6 @@
 #include "console.h"
 #include "keyboard.h"
 #include "delay.h"
-#include "power.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -364,8 +363,6 @@ __bit        usb_suspended;
 // Set by every SOF, cleared by usb_take_sof(): the host drove the bus since
 // the last look (e.g. a board's wired/wireless decision).
 static volatile __bit usb_sof_flag;
-
-volatile uint8_t usb_wake_events;
 #ifdef ISP_ENABLE
 static __bit usb_isp_requested;
 static __bit ep0_isp_pending;
@@ -518,7 +515,6 @@ void usb_irq_dispatch(void)
 
     if (if1 & (_USBRSTIF | _PUPIF)) {
         USBIF1 &= ~(_USBRSTIF | _PUPIF);
-        usb_wake_events |= ((if1 & _USBRSTIF) ? POWER_WAKE_USB_RESET : 0) | ((if1 & _PUPIF) ? POWER_WAKE_USB_PLUG : 0);
 
         USBCON |= _SWRST;
         _nop_();
@@ -545,7 +541,6 @@ void usb_irq_dispatch(void)
 
     if (if1 & _RESMIF) {
         USBIF1 &= ~_RESMIF;
-        usb_wake_events |= POWER_WAKE_USB_RESUME;
     }
 
     if (if1 & _SUSPIF) {
