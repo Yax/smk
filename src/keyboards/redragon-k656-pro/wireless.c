@@ -554,8 +554,9 @@ static void send_pending(void)
     send_mark  = now();
     query_mark = send_mark; // a frame restarts the query count, as stock
 
-    if (dozing && conn_mode == MODE_BT && !nudge()) {
-        d(10); // no ACK: the module is waking up (stock's gap after a nudge)
+    if (dozing && conn_mode == MODE_BT) {
+        nudge();
+        d(10); // stock's gap after a nudge; an ACK does not show that the module is awake
     }
     dozing     = false;
     frame_mark = now();
