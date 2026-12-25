@@ -61,9 +61,7 @@ void early_isp_col_deselect(uint8_t col);
 // Scan period. Timer 2 runs one key scan and one 400 us LED subframe in turn.
 // matrix_scan_full() takes 712 us in the release image and 735 us in the debug
 // one (CPU cycles counted at 24 MHz, no key held; not measured on the board), so
-// a scan comes at least every 712 + 400 us, rounded down to 10 us. In `ledwalk`
-// it also switches the LEDs off, which takes about 10 us more: the lower bound
-// of 1110 us still holds.
+// a scan comes at least every 712 + 400 us, rounded down to 10 us.
 //
 // Key debounce (smk/matrix.c, QMK sym_defer_g): a change must be stable for
 // 5 ms. 5 scans of at least 1110 us = at least 5.5 ms.
@@ -136,7 +134,7 @@ void early_isp_col_deselect(uint8_t col);
 #define KB_C18_P0_5 _P0_5
 
 // Columns 19 and 20 of the stock scan: no keys and no LEDs (NOTES 11). Idle
-// while awake; only `ledwalk` selects them. Low in the sleep, as all columns.
+// while awake, low in the sleep, as all columns.
 #define SPARE_C19_P0_6 _P0_6
 #define SPARE_C20_P0_7 _P0_7
 

@@ -192,7 +192,7 @@ static void tick_start(void)
         tick_leds_off();
 
         K656_PWM_PERIOD_SET(LED_SLOT_PERIOD);
-        K656_PWM_EMPTY_PULSES(LED_SLOT_START);
+        k656_pwm_empty_pulses(LED_SLOT_START);
 
         slot_col  = LED_SLOTS - 1;
         slot_next = 0;

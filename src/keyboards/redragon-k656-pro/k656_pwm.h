@@ -3,12 +3,11 @@
 #include "pwm.h"
 #include <stdint.h>
 
-// The 18 LED PWM channels of the K656, for the two LED drivers (`default`,
-// `ledwalk`) and the pin setup at boot (user_init.c). Values as stock (0x7501,
-// 0xC4E1, 0xC6B5).
+// The 18 LED PWM channels of the K656, for the LED drive (k656_tick.c) and the pin
+// setup at boot (user_init.c). Values as stock (0x7501, 0xC4E1, 0xC6B5).
 //
-// The order in which the channels start is not here: the two drivers start them
-// in different orders, each with its reason.
+// The order in which the channels start is not here: the LED drive has it, with
+// the reason.
 
 // Rows and their channels: X(row, R, G, B). Pins: LED_PWM_PINS_MASK (kbdef.h).
 #define K656_PWM_ROWS(X)      \
@@ -21,22 +20,8 @@
 
 // DUTY1 (start of the pulse) of the channel of (row, colour 0-2). Each channel
 // starts one count after the one before, as stock, so they do not switch at the
-// same time. `first` = DUTY1 of row 0, red; each driver has its own.
+// same time. `first` = DUTY1 of row 0, red.
 #define K656_PWM_START(first, row, colour) ((first) + 3 * (row) + (colour))
-
-// Every channel gets an empty pulse (dark) at its start: DUTY2 = DUTY1. Never
-// DUTY2 = 0: the pin would be high up to DUTY1. `first` as in K656_PWM_START.
-#define K656_PWM_EMPTY_PULSE(pwm, row, colour) \
-    SET_PWM_DUTY(pwm, K656_PWM_START(pwm_first, row, colour), K656_PWM_START(pwm_first, row, colour));
-#define K656_PWM_EMPTY_ROW(row, pr, pg, pb) \
-    K656_PWM_EMPTY_PULSE(pr, row, 0)        \
-    K656_PWM_EMPTY_PULSE(pg, row, 1)        \
-    K656_PWM_EMPTY_PULSE(pb, row, 2)
-#define K656_PWM_EMPTY_PULSES(first)      \
-    do {                                  \
-        enum { pwm_first = (first) };     \
-        K656_PWM_ROWS(K656_PWM_EMPTY_ROW) \
-    } while (0)
 
 // Control bytes. Channel 0 of a group has the enable bit of the whole group.
 // MOD = 0 always when SS is set.
@@ -63,3 +48,7 @@
 // KB_COLS_HIGH()): then no LED can light, and the order of the channels does not
 // matter. Exception: user_init(), before the pins are outputs.
 void k656_pwm_all_off(uint8_t con);
+
+// Every channel gets an empty pulse (dark) at its start: DUTY2 = DUTY1. Never
+// DUTY2 = 0: the pin would be high up to DUTY1. `first` as in K656_PWM_START.
+void k656_pwm_empty_pulses(uint8_t first);
