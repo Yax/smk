@@ -10,7 +10,8 @@
 // TICK_BOARD (cc_args): the image supplies tick_init(), tick_pause() and
 // tick_resume(), and the PWM0 interrupt handler, instead of tick.c's Timer 2
 // pattern. It never enables Timer 2; tick_dispatch() is empty then. How its
-// interrupt scans the keys is a separate switch: MATRIX_SCAN_FEED (matrix.h).
+// interrupt scans the keys is a separate switch: MATRIX_SCAN_FEED (matrix.h),
+// which only an image with TICK_BOARD can use.
 
 void tick_init(void);
 

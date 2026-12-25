@@ -237,8 +237,8 @@ void user_isp_prepare(void)
     tick_pause();
 }
 
-// Its counterpart indicators_pwm_enable() stays the empty default (src/user/):
-// only tick_resume() starts the PWM.
+// indicators_pwm_disable() turns the LEDs off; indicators_pwm_enable() stays the
+// empty default (src/user/), because only tick_resume() starts the PWM.
 void indicators_pwm_disable()
 {
     tick_leds_off();

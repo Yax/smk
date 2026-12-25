@@ -19,6 +19,10 @@ void tick_dispatch(void) {}
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef MATRIX_SCAN_FEED
+#    error "MATRIX_SCAN_FEED needs TICK_BOARD: this Timer 2 tick calls matrix_scan_full(), which is not built (matrix.h)"
+#endif
+
 // subframes must outnumber the scans, or the refresh rate is the scan rate divided by the subframe count.
 #ifndef LED_SUBFRAMES_PER_SCAN
 #    define LED_SUBFRAMES_PER_SCAN 1

@@ -172,7 +172,7 @@ static void process_key_event(uint8_t row, uint8_t col, bool pressed)
 // up every accepted change (see its comment).
 //
 // Macros: SDCC makes other code for matrix_scan_full() from an inline function,
-// and that scan has a time budget (MATRIX_SCAN_PERIOD_US).
+// and the boards state the measured length of that scan (MATRIX_SCAN_PERIOD_US).
 #ifdef DEBOUNCE_SCANS
 #    define SCAN_STORE(col, rows, changed)      \
         do {                                    \
@@ -200,7 +200,7 @@ static void process_key_event(uint8_t row, uint8_t col, bool pressed)
         } while (0)
 #    define SCAN_COMMIT(changed)   \
         do {                       \
-            (void)changed;         \
+            (void)(changed);       \
             matrix_updated = true; \
         } while (0)
 #endif
