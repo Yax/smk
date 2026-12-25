@@ -15,7 +15,6 @@ keyboards += {
             'user_matrix.c',
             'user_init.c',
             'k656_pwm.c',
-            'user_sleep.c',
             'kb.c',
         ),
         'layouts' : {
@@ -35,6 +34,7 @@ keyboards += {
                     'layouts/default/layout.c',
                     'layouts/default/indicators.c',
                     'k656_tick.c',
+                    'user_sleep.c',
                     'layouts/default/k656_backlight.c',
                     'layouts/default/k656_status_leds.c',
                     'layouts/default/k656_settings.c',

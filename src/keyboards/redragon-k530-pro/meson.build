@@ -24,13 +24,12 @@ keyboards += {
         'src' : files(
             'user_matrix.c',
             'user_init.c',
-            'user_sleep.c',
             'kb.c',
         ),
         'layouts' : {
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
-                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/dump.c', 'wireless.c', 'battery.c'),
+                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/dump.c', 'wireless.c', 'battery.c', 'user_sleep.c'),
                 # This BK3632 never answers: transmit-only frames (wireless.c), not
                 # the core's RF link. USB with a live host, else wireless on the K1
                 # link; in USB the host LEDs go to the BK3632 (CAP).

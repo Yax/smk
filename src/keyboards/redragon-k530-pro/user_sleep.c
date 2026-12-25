@@ -2,28 +2,15 @@
 
 #ifdef SLEEP_ENABLE
 
-#    ifndef K530_WIRELESS
-
-// No sleep in this image (ledwalk, layertest).
-user_sleep_mode_t user_sleep_supported(void)
-{
-    return USER_SLEEP_NONE;
-}
-
-void user_sleep_prepare(void) {}
-void user_sleep_wake(void) {}
-
-#    else
-
-#        include "kbdef.h"
-#        include "k530_sleep.h"
-#        include "k530_wireless.h"
-#        include "battery.h"
-#        include "user_init.h"
-#        include "extint.h"
-#        include "power.h"
-#        include "gpio.h"
-#        include "bk3632_tx.h"
+#    include "kbdef.h"
+#    include "k530_sleep.h"
+#    include "k530_wireless.h"
+#    include "battery.h"
+#    include "user_init.h"
+#    include "extint.h"
+#    include "power.h"
+#    include "gpio.h"
+#    include "bk3632_tx.h"
 
 // Wireless idle sleep: USB released, pins parked in the stock order, a key
 // press or release on the rows wakes the MCU. The USB transport never sleeps.
@@ -105,7 +92,5 @@ void user_sleep_wake(void)
     k530_sleep_state.wake = power_last_wake();
     k530_sleep_state.count++; // last: a reader that sees the new count sees the rest
 }
-
-#    endif // K530_WIRELESS
 
 #endif // SLEEP_ENABLE

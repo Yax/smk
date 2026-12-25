@@ -32,4 +32,7 @@ src_user += files(
     'user_led_axis_y.c',
     'settings_save_pre.c',
     'settings_save_post.c',
+    'user_sleep_supported.c',
+    'user_sleep_prepare.c',
+    'user_sleep_wake.c',
 )

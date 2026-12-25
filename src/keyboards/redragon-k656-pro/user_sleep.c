@@ -2,24 +2,11 @@
 
 #ifdef SLEEP_ENABLE
 
-#    ifndef K656_FULL_IMAGE
-
-// No sleep in this image (minimal, ledwalk).
-user_sleep_mode_t user_sleep_supported(void)
-{
-    return USER_SLEEP_NONE;
-}
-
-void user_sleep_prepare(void) {}
-void user_sleep_wake(void) {}
-
-#    else
-
-#        include "kbdef.h"
-#        include "k656_wireless.h"
-#        include "user_init.h"
-#        include "extint.h"
-#        include "gpio.h"
+#    include "kbdef.h"
+#    include "k656_wireless.h"
+#    include "user_init.h"
+#    include "extint.h"
+#    include "gpio.h"
 
 // Idle sleep of the `default` image: only while reports go to the radio and there
 // is no cable, after SLEEP_IDLE_S seconds without a key change. Pins as stock
@@ -97,7 +84,5 @@ void user_sleep_wake(void)
     K656_BOOST_UPDATE();
     k656_wireless_wake();
 }
-
-#    endif // K656_FULL_IMAGE
 
 #endif // SLEEP_ENABLE
