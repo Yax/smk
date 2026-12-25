@@ -62,9 +62,7 @@
 #define ACK_POLLS   50
 #define ACK_POLL_US 9
 
-__xdata uint8_t k656_link_body[K656_LINK_BODY_MAX];
-
-static __xdata uint8_t frame[K656_LINK_BODY_MAX + 3];
+__xdata uint8_t k656_link_buf[BK3632_FRAME_MAX];
 
 // MSB first; SCK low and high each a delay_us(1) plus the code, MOSI set while
 // SCK is low, released at the end of each byte (stock 5a.2).
@@ -107,25 +105,18 @@ static uint8_t rx_byte(void)
 
 bool k656_link_frame(uint8_t n)
 {
-    uint8_t sum = 0xAA + n;
-    bool    acked = false;
+    bool acked = false;
 
-    frame[0] = 0xAA;
-    frame[1] = n;
-    for (uint8_t i = 0; i < n; i++) {
-        frame[2 + i] = k656_link_body[i];
-        sum += k656_link_body[i];
-    }
-    frame[2 + n] = 0x55 - sum;
+    bk3632_frame_finish(k656_link_buf, n);
 
     MOT_LOW();
     const uint8_t ref = RF_BB_SPI_ACK; // the ACK reference, just after MOT low
     delay_us(6 + 2 * (uint16_t)n);     // stock: 7.1 us (n = 1) to 46.8 us (n = 29)
     CS_LOW();
     delay_us(3); // stock: 2.1 us to the first SCK fall
-    for (uint8_t i = 0; i < n + 3; i++) {
+    for (uint8_t i = 0; i < n + BK3632_FRAME_EXTRA; i++) {
         watchdog_kick();
-        tx_byte(frame[i]);
+        tx_byte(k656_link_buf[i]);
     }
     // Stock order: SCK (released after the last bit), CS, MOT, MOSI.
     CS_RELEASE();

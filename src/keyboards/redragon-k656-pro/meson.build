@@ -40,6 +40,8 @@ keyboards += {
                     'wireless.c',
                     'k656_link.c',
                 ),
+                # Only the frame format; k656_link.c drives the pins.
+                'wireless' : 'bk3632-frame',
                 'cc_args' : [
                     '-DK656_FULL_IMAGE=1',
                     '-DTICK_BOARD=1',

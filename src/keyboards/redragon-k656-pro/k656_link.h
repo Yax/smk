@@ -7,11 +7,12 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "bk3632_frame.h"
 
-#define K656_LINK_BODY_MAX 0x1D // n of the longest frame (cmd 02)
-
-// The frame body: cmd, data. k656_link_frame() adds AA, n and the sum.
-extern __xdata uint8_t k656_link_body[K656_LINK_BODY_MAX];
+// The frame, and the body in it: cmd, data. k656_link_frame() adds AA, n and
+// the sum.
+extern __xdata uint8_t k656_link_buf[BK3632_FRAME_MAX];
+#define k656_link_body (&k656_link_buf[BK3632_FRAME_BODY])
 
 // Sends AA, n, body[n], sum. True if the module answered on ACK (a level
 // change of P4.1) within the window after the release.
