@@ -8,7 +8,7 @@ Status: the `default` image runs on the board, wired (USB) and wireless (2.4G do
 - USB ID of the stock firmware: `258a:0049` ("SINO WEALTH Gaming KB").
 - Layout: 61-key ANSI, 14 columns × 5 rows.
 - Backlight: per-key RGB LEDs, driven by the MCU (same scheme as the NuPhy Air60 v1).
-- Wireless: Beken BK3632 (BT + 2.4 GHz). On this board the module never answers the MCU (no status, no ACK), so SMK drives it one way only (module `bk3632-tx`).
+- Wireless: Beken BK3632 (BT + 2.4 GHz). On this board the module never answers the MCU (no status, no ACK), so SMK drives it one way only (`k530_link.c`).
 - Switches: K1 = 3-position slide switch (2.4G / BT1 / BT2), K2 = power (off cuts the MCU supply, also with the battery connected). There is no "wired" position: the keyboard goes wired when the cable is in and a host talks USB.
 - Board LEDs LD1 (mode), LD2 (charge) and CAP are driven by the BK3632, not by the MCU. In USB mode the MCU sends the host LED state to the BK3632, which lights CAP.
 
@@ -123,7 +123,7 @@ Other pins:
 | P7.5 | Input, no pull-up: cable power present |
 | P7.6 | Output, LED supply boost enable (`BOOST_EN`): high when no cable power is present, as stock; low for a battery reading |
 | P7.7 | Output, held high: Win-lock LED output of the reference design (no LED on the board) |
-| P7.4, P4.7, P0.7, P0.5 | BK3632 CS, SCK, MOSI, MOT: driven by `bk3632-tx` for each frame; inputs with pull-up in between |
+| P7.4, P4.7, P0.7, P0.5 | BK3632 CS, SCK, MOSI, MOT: driven by `k530_link.c` for each frame; inputs with pull-up in between |
 | P0.6, P4.2 | BK3632 MISO / ACK on the reference design: inputs, never read |
 | P1.0 + P5.6 | K1 switch, inputs with pull-up: 2.4G = 1 1, BT1 = 1 0, BT2 = 0 1 |
 | P5.5 | Charge status on the reference design: input, not read |

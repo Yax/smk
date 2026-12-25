@@ -10,7 +10,7 @@
 #    include "extint.h"
 #    include "power.h"
 #    include "gpio.h"
-#    include "bk3632_tx.h"
+#    include "k530_link.h"
 
 // Wireless idle sleep: USB released, pins parked in the stock order, a key
 // press or release on the rows wakes the MCU. The USB transport never sleeps.
@@ -85,7 +85,7 @@ void user_sleep_wake(void)
     // run level anyway; on cable power the supply it enables is not needed but harmless.
     K530_BOOST_UPDATE();
 
-    bk3632_tx_mot_hold_low(); // as stock: MOT low until the next frame
+    k530_link_mot_hold_low(); // as stock: MOT low until the next frame
     k530_wireless_wake();
     battery_read_request();
 

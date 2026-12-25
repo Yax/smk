@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro, default image: the host lock LEDs go to the BK3632
-(wireless.c, peripherals/bk3632/bk3632_tx.c). The CAP LED is
+(wireless.c, k530_link.c). The CAP LED is
 driven by the BK3632; stock tells it the host LEDs, transmit-only:
 cmd 0x06 [1, 0] on USB entry, then cmd 0x07 [leds, 0] on each change (the
 simulator boots with cable and SOF, so the first pass enters USB).
 
-The frames are read at the byte writer (bk3632_tx_byte, its uint8_t argument
+The frames are read at the byte writer (k530_link_tx_byte, its uint8_t argument
 in DPL) and, for one frame, bit by bit on the MOSI pin at each SCK rising edge.
 Frames checked on the board: AA 03 06 01 00 A1 and AA 03 07 02 00 9F (CAP on).
 
@@ -130,10 +130,10 @@ def tearDownModule():
 def capture(kb, loops=1):
     """Run `loops` main loop passes (from a stop at kb_update_switches to the
     loops-th next one). Returns the frames sent, one dict each:
-    bytes (bk3632_tx_byte arguments), delays (delay_us arguments between
-    bk3632_tx_send and the first byte), dirs (P0CR/P4CR/P7CR at the first byte),
+    bytes (k530_link_tx_byte arguments), delays (delay_us arguments between
+    k530_link_send and the first byte), dirs (P0CR/P4CR/P7CR at the first byte),
     latches (P0/P7 at the first byte). Fails on any FORBIDDEN function."""
-    send, tx, dly = kb._a("bk3632_tx_send"), kb._a("bk3632_tx$bk3632_tx_byte"), kb._a("delay_us")
+    send, tx, dly = kb._a("k530_link_send"), kb._a("k530_link$k530_link_tx_byte"), kb._a("delay_us")
     loop = kb._a("kb_update_switches")
     bad = {kb.sym[n]: n for n in FORBIDDEN if n in kb.sym}
     frames = []
@@ -154,7 +154,7 @@ def capture(kb, loops=1):
                     frames[-1]["delays"].append(lo | hi << 8)
             elif pc == tx:
                 if not frames:
-                    raise AssertionError("bk3632_tx_byte() outside bk3632_tx_send()")
+                    raise AssertionError("k530_link_tx_byte() outside k530_link_send()")
                 f = frames[-1]
                 f["bytes"].append(kb.get_sfr(DPL))
                 if f["dirs"] is None:
@@ -170,13 +170,13 @@ def capture(kb, loops=1):
 
 def mosi_bits(kb, loops=1):
     """MOSI (P0.7) at each SCK rising edge (the SETB P4.7 instructions in
-    bk3632_tx_byte) over `loops` main loop passes, as bytes."""
+    k530_link_tx_byte) over `loops` main loop passes, as bytes."""
     rom = read_intel_hex(FIRMWARE)
-    start = kb._a("bk3632_tx$bk3632_tx_byte")
-    end = kb._a("bk3632_tx_send")   # the next function (bk3632_tx.c order)
+    start = kb._a("k530_link$k530_link_tx_byte")
+    end = kb._a("k530_link_send")   # the next function (k530_link.c order)
     assert end > start
     setbs = [a for a in range(start, end) if rom.get(a) == SETB and rom.get(a + 1) == P4_7_BIT]
-    assert setbs, "no SETB P4.7 in bk3632_tx_byte"
+    assert setbs, "no SETB P4.7 in k530_link_tx_byte"
     loop = kb._a("kb_update_switches")
     bits = []
     out = kb.batch(["delete"] + ["break 0x%x" % a for a in setbs]
@@ -279,7 +279,7 @@ def calls_from_outside_driver(name):
     if name not in syms:
         return []  # not linked at all (the NuPhy link functions without RF_ENABLED)
     return [r for r in code_refs_to(FIRMWARE, name)
-            if module_at(int(r, 16)) not in ("bk3632_tx",)]
+            if module_at(int(r, 16)) not in ("k530_link",)]
 
 
 class TestK530HostLedsLink(unittest.TestCase):
@@ -298,13 +298,13 @@ class TestK530HostLedsLink(unittest.TestCase):
                 self.assertEqual(calls_from_outside_driver(name), [], "%s() is called" % name)
 
     def test_send_path_never_reads_miso_or_ack(self):
-        """bk3632_tx_send and bk3632_tx_byte read neither MISO (P0.6) nor ACK
+        """k530_link_send and k530_link_tx_byte read neither MISO (P0.6) nor ACK
         (P4.2): no bit instruction on those pins in their code."""
         rom = read_intel_hex(FIRMWARE)
         syms = code_symbols(Path(FIRMWARE).with_suffix(".map"))
         starts = sorted(a for a, _ in syms.values())
         miso, ack = 0x80 + 6, 0xB0 + 2
-        for name in ("bk3632_tx_send", "bk3632_tx$bk3632_tx_byte"):
+        for name in ("k530_link_send", "k530_link$k530_link_tx_byte"):
             a = KB._a(name)
             end = next(x for x in starts if x > a)
             # MOV C,bit / JB / JNB / JBC / ANL C,bit / ORL C,bit (+ the /bit forms)

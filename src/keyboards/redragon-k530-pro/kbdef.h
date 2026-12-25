@@ -226,7 +226,7 @@ extern volatile uint8_t k530_scan_count;
 #define UNUSED_ROW_P7_0    _P7_0
 #define CHARGE_STATUS_P5_5 _P5_5
 
-// BK3632 bit-banged SPI, transmit-only (bk3632-tx, wireless.c): this module
+// BK3632 bit-banged SPI, transmit-only (k530_link.c): this module
 // never answers, so MISO and ACK are never read.
 
 #define RF_BB_SPI_CS   P7_4

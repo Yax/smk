@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro, default image: wired / wireless transport
 (wireless.c). The BK3632 never answers, so every check reads
-the frames the firmware sends (bk3632_tx_byte arguments, as
+the frames the firmware sends (k530_link_tx_byte arguments, as
 test_k530_host_leds does):
 
 - transport decision: USB while the cable is in (P7.5) and the host sends
@@ -117,10 +117,10 @@ def run_scans(kb, scans, stop=None, forbid=()):
 def run_scans_once(kb, scans, stop=None, forbid=()):
     """Run `scans` (at most 255) key scans with the keys in kb.matrix.pressed held (the
     staging of K530Sim.drive) and return the frames sent, as
-    (scan count at bk3632_tx_send, bytes). Fails on any FORBIDDEN function or one
+    (scan count at k530_link_send, bytes). Fails on any FORBIDDEN function or one
     named in `forbid`. `stop`: an address that ends the run early
     (kb.last_stop is then set to it, else None)."""
-    send, tx = kb._a("bk3632_tx_send"), kb._a("bk3632_tx$bk3632_tx_byte")
+    send, tx = kb._a("k530_link_send"), kb._a("k530_link$k530_link_tx_byte")
     bad = {kb.sym[n]: n for n in FORBIDDEN + tuple(forbid) if n in kb.sym}
     kb.last_stop = None
     count = kb._a("k530_scan_count")
@@ -156,7 +156,7 @@ def run_scans_once(kb, scans, stop=None, forbid=()):
             if pc == send:
                 frames.append((kb.get_xram(count)[0], []))
             elif pc == tx:
-                assert frames, "bk3632_tx_byte() outside bk3632_tx_send()"
+                assert frames, "k530_link_tx_byte() outside k530_link_send()"
                 frames[-1][1].append(kb.get_sfr(DPL))
             else:
                 raise AssertionError("stopped at %r" % (pc,))

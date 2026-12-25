@@ -42,7 +42,7 @@ void user_gpio_init()
     DRVCON = DRVCON_LOCK;
 
     // P0: LED sinks out low. BK3632 MOT and MOSI: inputs with latch high and
-    // pull-up until bk3632-tx drives them. MISO input. P0.0/P0.1 are USB D-/D+:
+    // pull-up until k530_link.c drives them. MISO input. P0.0/P0.1 are USB D-/D+:
     // latch never touched.
     GPIO_LOW(0, LED_SINKS_P0);
     GPIO_HIGH(0, RF_BB_SPI_MOT_P0_5 | RF_BB_SPI_MOSI_P0_7);

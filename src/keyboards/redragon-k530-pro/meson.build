@@ -29,11 +29,12 @@ keyboards += {
         'layouts' : {
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
-                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/dump.c', 'wireless.c', 'battery.c', 'user_sleep.c'),
-                # This BK3632 never answers: transmit-only frames (wireless.c), not
-                # the core's RF link. USB with a live host, else wireless on the K1
-                # link; in USB the host LEDs go to the BK3632 (CAP).
-                'wireless' : 'bk3632-tx',
+                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/dump.c', 'wireless.c', 'k530_link.c', 'battery.c', 'user_sleep.c'),
+                # Only the frame format; k530_link.c drives the pins. This BK3632
+                # never answers: transmit-only frames (wireless.c). USB with a live
+                # host, else wireless on the K1 link; in USB the host LEDs
+                # go to the BK3632 (CAP).
+                'wireless' : 'bk3632-frame',
                 # Wireless transport and its idle sleep (user_sleep.c).
                 'cc_args' : ['-DK530_WIRELESS=1'],
             },

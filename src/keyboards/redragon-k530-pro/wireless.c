@@ -4,7 +4,7 @@
 #include "keyboard.h"
 #include "report.h"
 #include "usb.h"
-#include "bk3632_tx.h"
+#include "k530_link.h"
 #include "rf_controller.h" // rf_mode_t: the link numbers of cmd 0x01
 #include <stdbool.h>
 #include <stdint.h>
@@ -28,7 +28,7 @@
 // - Fn2 + Z/X/C (RF_LINK_*): select 2.4G, BT1, BT2 (k530_wireless_select()).
 //
 // All of it runs in the main loop (kb_update() and the kb_send_* calls of the
-// key path). Frames go out through bk3632_tx_send(), which keeps interrupts off
+// key path). Frames go out through k530_link_send(), which keeps interrupts off
 // for the bytes only (a 32-byte key frame: ~1.4 ms).
 
 // --- timing -----------------------------------------------------------------
@@ -131,15 +131,15 @@ static uint8_t            extra_queued;
 
 static void send_link(uint8_t pairing, uint8_t link)
 {
-    bk3632_tx_data[0] = pairing;
-    bk3632_tx_data[1] = link;
-    bk3632_tx_frame(BK3632_CMD_LINK, 2);
+    k530_link_data[0] = pairing;
+    k530_link_data[1] = link;
+    k530_link_frame(BK3632_CMD_LINK, 2);
 }
 
 static void data_clear(uint8_t n)
 {
     for (uint8_t i = 0; i < n; i++) {
-        bk3632_tx_data[i] = 0;
+        k530_link_data[i] = 0;
     }
 }
 
@@ -188,7 +188,7 @@ static void send_keys(__xdata wl_keys_t *k)
                 continue;
             }
 
-            uint8_t *map = &bk3632_tx_data[KEY_MAP_OFFSET];
+            uint8_t *map = &k530_link_data[KEY_MAP_OFFSET];
             if (u < KEY_MAP_USAGES && BIT_SET(key_map, u)) {
                 BIT_ON(map, u); // was in the bitmap: stays there
             } else if (n < KEY_SLOTS) {
@@ -199,22 +199,22 @@ static void send_keys(__xdata wl_keys_t *k)
         }
     }
 
-    bk3632_tx_data[0] = k->mods;
+    k530_link_data[0] = k->mods;
     kb_last_empty     = (k->mods == 0);
     for (uint8_t s = 0; s < KEY_SLOTS; s++) {
-        bk3632_tx_data[1 + s] = key_slots[s];
+        k530_link_data[1 + s] = key_slots[s];
         if (key_slots[s]) {
             kb_last_empty = false;
         }
     }
     for (uint8_t i = 0; i < KEY_MAP_BYTES; i++) {
-        key_map[i] = bk3632_tx_data[KEY_MAP_OFFSET + i];
+        key_map[i] = k530_link_data[KEY_MAP_OFFSET + i];
         if (key_map[i]) {
             kb_last_empty = false;
         }
     }
 
-    bk3632_tx_frame(BK3632_CMD_KEYS, KEY_DATA);
+    k530_link_frame(BK3632_CMD_KEYS, KEY_DATA);
 }
 
 // Phantom (ErrorRollOver in k5) or empty key frame; the placement state is
@@ -223,9 +223,9 @@ static void send_release(bool phantom)
 {
     data_clear(KEY_DATA);
     if (phantom) {
-        bk3632_tx_data[KEY_SLOTS] = KC_ERROR_ROLLOVER;
+        k530_link_data[KEY_SLOTS] = KC_ERROR_ROLLOVER;
     }
-    bk3632_tx_frame(BK3632_CMD_KEYS, KEY_DATA);
+    k530_link_frame(BK3632_CMD_KEYS, KEY_DATA);
 }
 
 // cmd 0x05 [0, 0, 0, 0, 0, 1, consumer lo, hi, system lo, hi]; all zero =
@@ -235,13 +235,13 @@ static void send_extra(__xdata wl_extra_t *e)
 {
     data_clear(CONSUMER_DATA);
     if (e->consumer || e->system) {
-        bk3632_tx_data[5] = 1;
-        bk3632_tx_data[6] = (uint8_t)e->consumer;
-        bk3632_tx_data[7] = (uint8_t)(e->consumer >> 8);
-        bk3632_tx_data[8] = (uint8_t)e->system;
-        bk3632_tx_data[9] = (uint8_t)(e->system >> 8);
+        k530_link_data[5] = 1;
+        k530_link_data[6] = (uint8_t)e->consumer;
+        k530_link_data[7] = (uint8_t)(e->consumer >> 8);
+        k530_link_data[8] = (uint8_t)e->system;
+        k530_link_data[9] = (uint8_t)(e->system >> 8);
     }
-    bk3632_tx_frame(BK3632_CMD_CONSUMER, CONSUMER_DATA);
+    k530_link_frame(BK3632_CMD_CONSUMER, CONSUMER_DATA);
 }
 
 // --- report entry points (kb.c, wireless transport only) ------------------------
@@ -376,7 +376,7 @@ void k530_wireless_sleep_prepare(void)
     // extra_now stays: it is the state of the keys, sent with the next change.
     if (extra_now.consumer || extra_now.system) {
         data_clear(CONSUMER_DATA);
-        bk3632_tx_frame(BK3632_CMD_CONSUMER, CONSUMER_DATA);
+        k530_link_frame(BK3632_CMD_CONSUMER, CONSUMER_DATA);
     }
     drop_rf_queues();
 }
@@ -407,7 +407,7 @@ static bool poll(void)
             wl_link      = LINK_NONE; // leaving USB always resends cmd 0x01
             sent_leds    = HOST_LEDS_NONE;
             drop_rf_queues();
-            bk3632_tx_usb_mode();
+            k530_link_usb_mode();
             return true;
         }
         return false;
@@ -496,7 +496,7 @@ void k530_wireless_task(void)
         const uint8_t leds = keyboard_state.led_state & HOST_LEDS_MASK;
         if (leds != sent_leds) {
             sent_leds = leds;
-            bk3632_tx_host_leds(leds);
+            k530_link_host_leds(leds);
         }
     }
 }
