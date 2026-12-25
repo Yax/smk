@@ -33,10 +33,15 @@
 extern volatile uint8_t k530_scan_count;
 #define K530_SCANS_SINCE(mark) ((uint8_t)(k530_scan_count - (mark)))
 
+// Clock (smk/timer.h): one count per LED subframe (smk/tick.c). An LED frame is
+// 15 subframes (5 rows x 3 colours) and takes 14.05 ms (measured, see above), so
+// a count is 14050 / 15 = 936.67 us, rounded to 937.
+#define K530_LED_FRAME_US 14050
+#define TIMER_TICK_US     ((K530_LED_FRAME_US + 7) / 15)
+
 // Wireless idle sleep (user_sleep.c): the MCU sleeps after K530_SLEEP_IDLE_S
 // seconds without a key change, as stock. smk/sleep.c counts LED frames.
 #define K530_SLEEP_IDLE_S 53
-#define K530_LED_FRAME_US 14050
 #define SLEEP_TIMEOUT     ((uint16_t)(((uint32_t)K530_SLEEP_IDLE_S * 1000000UL + K530_LED_FRAME_US / 2) / K530_LED_FRAME_US))
 
 // Row Pin Bits

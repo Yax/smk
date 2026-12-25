@@ -11,6 +11,7 @@ typedef int tick_board_placeholder_t;
 #include "indicators.h"
 #include "keyboard.h"
 #include "sleep.h"
+#include "timer.h"
 #include "kbdef.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -45,6 +46,7 @@ static void run_led_subframe(void)
     const bool frame_wrapped = indicators_update_step(&keyboard_state, 0);
     indicators_post_update();
 
+    timer_tick();
     sleep_note_frame(frame_wrapped);
 }
 
