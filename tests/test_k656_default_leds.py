@@ -96,7 +96,7 @@ class TestK656DefaultLedCap(unittest.TestCase):
                                      ("solid, level 255", FX_SOLID, 255)):
             if fx is not None:
                 kb.cmd("set mem xram 0x%x 0x%02x" % (level, brightness))
-                call(kb, "k656_led_effect", fx)
+                call(kb, "k656_backlight_effect", fx)
                 kb.run_main_loops(PAINT_LOOPS)
             kb.batch(["delete", "break 0x%x" % isr])
             cols, longest = [], 0
@@ -242,7 +242,7 @@ class TestK656DefaultSettingsSave(unittest.TestCase):
 
     def test_save_after_led_key(self):
         kb = boot_default(self)
-        call(kb, "k656_led_hue", 1)
+        call(kb, "k656_backlight_hue", 1)
         self.assertEqual(self.commits(kb, 20), [], "flash operation before the wait is over")
         self.advance(kb, self.SAVE_TICKS)
         ops = self.commits(kb, 20)
@@ -255,7 +255,7 @@ class TestK656DefaultSettingsSave(unittest.TestCase):
         self.advance(kb, self.SAVE_TICKS)
         self.assertEqual(self.commits(kb, 20), [])
         for up in (1, 0):
-            call(kb, "k656_led_hue", up)
+            call(kb, "k656_backlight_hue", up)
             kb.run_main_loops(2)
         self.advance(kb, self.SAVE_TICKS)
         self.assertEqual(self.commits(kb, 20), [], "a change taken back")

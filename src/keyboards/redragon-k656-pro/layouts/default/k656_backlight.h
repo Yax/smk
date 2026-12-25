@@ -25,15 +25,15 @@ void k656_backlight_paint_now(void);
 void k656_backlight_force_off(bool off);
 
 // LED keys (Fn + numpad, layout.c). Each one is saved to flash after 5 s.
-void k656_led_effect(uint8_t fx); // led_effect_t; also turns the backlight on
-void k656_led_toggle(void);       // off / back to the last effect
-void k656_led_level(bool up);     // brightness 0-4
-void k656_led_hue(bool up);       // solid colour: 15 hues and white, wrapping
-void k656_led_speed(bool up);     // animation speed 0-4
+void k656_backlight_effect(uint8_t fx); // led_effect_t; also turns the backlight on
+void k656_backlight_toggle(void);       // off / back to the last effect
+void k656_backlight_level(bool up);     // brightness 0-4
+void k656_backlight_hue(bool up);       // solid colour: 15 hues and white, wrapping
+void k656_backlight_speed(bool up);     // animation speed 0-4
 
 // Fn held (layout.c): the keys with an Fn function show a fixed colour, the
 // other keys go on with the effect. Not saved.
-void k656_led_fn(bool held);
+void k656_backlight_fn(bool held);
 
 // Colour of one position while Fn is held (layout.c, from the Fn layer).
 enum {

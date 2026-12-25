@@ -173,19 +173,19 @@ void k656_backlight_task(void)
     }
 }
 
-void k656_led_fn(bool held)
+void k656_backlight_fn(bool held)
 {
     fn_held = held;
     repaint = true;
 }
 
-void k656_led_effect(uint8_t fx)
+void k656_backlight_effect(uint8_t fx)
 {
     user_settings.led_effect = fx;
     k656_settings_changed();
 }
 
-void k656_led_toggle(void)
+void k656_backlight_toggle(void)
 {
     if (user_settings.led_effect < FX_OFF) {
         effect_on                = user_settings.led_effect;
@@ -196,7 +196,7 @@ void k656_led_toggle(void)
     k656_settings_changed();
 }
 
-void k656_led_level(bool up)
+void k656_backlight_level(bool up)
 {
     if (up) {
         if (user_settings.led_brightness < K656_LEVEL_MAX) {
@@ -208,7 +208,7 @@ void k656_led_level(bool up)
     k656_settings_changed();
 }
 
-void k656_led_hue(bool up)
+void k656_backlight_hue(bool up)
 {
     if (up) {
         user_settings.led_color = user_settings.led_color >= K656_HUE_WHITE ? 0 : user_settings.led_color + 1;
@@ -218,7 +218,7 @@ void k656_led_hue(bool up)
     k656_settings_changed();
 }
 
-void k656_led_speed(bool up)
+void k656_backlight_speed(bool up)
 {
     if (up) {
         if (user_settings.led_speed < K656_SPEED_MAX) {

@@ -144,31 +144,31 @@ static void led_key(uint16_t keycode)
 {
     switch (keycode) {
         case LED_SOLID:
-            k656_led_effect(FX_SOLID);
+            k656_backlight_effect(FX_SOLID);
             break;
         case LED_HORIZ:
-            k656_led_effect(FX_HORIZONTAL);
+            k656_backlight_effect(FX_HORIZONTAL);
             break;
         case LED_VERT:
-            k656_led_effect(FX_VERTICAL);
+            k656_backlight_effect(FX_VERTICAL);
             break;
         case LED_RADIAL:
-            k656_led_effect(FX_RADIAL);
+            k656_backlight_effect(FX_RADIAL);
             break;
         case LED_TOGGLE:
-            k656_led_toggle();
+            k656_backlight_toggle();
             break;
         case LED_BRI_DN:
         case LED_BRI_UP:
-            k656_led_level(keycode == LED_BRI_UP);
+            k656_backlight_level(keycode == LED_BRI_UP);
             break;
         case LED_HUE_DN:
         case LED_HUE_UP:
-            k656_led_hue(keycode == LED_HUE_UP);
+            k656_backlight_hue(keycode == LED_HUE_UP);
             break;
         case LED_SPD_DN:
         case LED_SPD_UP:
-            k656_led_speed(keycode == LED_SPD_UP);
+            k656_backlight_speed(keycode == LED_SPD_UP);
             break;
     }
 }
@@ -176,7 +176,7 @@ static void led_key(uint16_t keycode)
 bool layout_process_record(uint16_t keycode, bool key_pressed)
 {
     if (keycode == FN) {
-        k656_led_fn(key_pressed);
+        k656_backlight_fn(key_pressed);
         if (key_pressed) {
             fn_alone = true;
         } else if (fn_alone) {
