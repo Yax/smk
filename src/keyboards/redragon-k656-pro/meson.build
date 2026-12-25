@@ -23,7 +23,8 @@ keyboards += {
             # wireless by the mode switch. LEDs off as in `minimal`, no sleep.
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
-                'src' : files('layouts/default/layout.c'),
+                'src' : files('layouts/default/layout.c', 'wireless.c', 'k656_link.c'),
+                'cc_args' : ['-DK656_WIRELESS=1'],
             },
             # Types over USB, all LEDs off, never writes the settings.
             'minimal' : {

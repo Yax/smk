@@ -1,0 +1,438 @@
+#include "k656_wireless.h"
+#include "k656_link.h"
+#include "kbdef.h"
+#include "delay.h"
+#include "user_matrix.h"
+
+// Wireless of the `default` image. Stock sequences (re/k656/NOTES.md, 5a.3 to
+// 5a.9) with these simplifications:
+// - USB stays on in every switch position (stock turns it off in 2.4G and
+//   Bluetooth): the image is flashed over USB, and report 5 must always work.
+// - No Bluetooth names (cmd 08 / 04): the module keeps its names (NOTES 12).
+// - One Bluetooth slot (BT1). No cmd 03, no sleep (cmd 07 / 0B are never sent).
+// - No modifier blanking after key frames (5a.8).
+// - The 6-key part of the key frame only; its bitmap stays 0 (as on the bench).
+// Blocking waits as stock: d(n) = delay_ms(n), the key scan runs meanwhile.
+
+// Time base: key scans (user_matrix_scan_post), at least 1.11 ms apart
+// (kbdef.h MATRIX_SCAN_PERIOD_US). Stock counts 1 ms ticks; these counts are
+// stock's times in scans, so the real times are a little longer.
+#define SCANS_SWITCH_POLL 9    // ~10 ms between two switch reads
+#define SWITCH_EQUAL      10   // equal reads for a switch change (stock)
+#define SCANS_BOOT        1080 // ~1.2 s, stock's 6 x d(200) on the board
+#define SCANS_QUERY_RF    90   // ~100 ms status query in 2.4G / Bluetooth
+#define SCANS_QUERY_USB   180  // ~200 ms in USB
+#define SCANS_PAIR_HOLD   2700 // ~3 s hold for pairing
+
+// conn_mode as stock: 0 USB, 1 2.4G, 2 Bluetooth.
+#define MODE_USB 0
+#define MODE_24G 1
+#define MODE_BT  2
+
+#define CMD_LINK     0x01
+#define CMD_KEYS     0x02
+#define CMD_CONSUMER 0x05
+#define CMD_USB_MODE 0x06
+#define CMD_QUERY    0x0A
+#define CMD_NUDGE    0x0C
+
+#define KEY_SLOTS 5 // key codes in the cmd 02 frame
+
+// Not static: the simulator tests move it past the start delay.
+volatile uint16_t k656_scans;
+
+static uint8_t  conn_mode = MODE_USB; // where reports go; USB until the start is done
+static uint8_t  sw_mode   = MODE_USB; // the debounced switch
+static uint8_t  sw_raw, sw_equal;
+static uint16_t sw_mark, query_mark, send_mark;
+static bool     started;
+
+// Status reply fields (5a.9).
+static bool    rf_ready;
+static uint8_t link_state, link_num;
+
+// Pairing hold (Fn + 1 / Fn + 4).
+static bool     pair_request;
+static uint8_t  pair_link;
+static uint16_t pair_mark;
+
+// Pending frames: the current state, sent at the next pass until an ACK.
+static bool             keys_pending, consumer_pending;
+static __xdata uint8_t  keys_mods;
+static __xdata uint8_t  keys_codes[KEY_SLOTS];
+static __xdata uint16_t consumer_usage;
+
+static __xdata uint8_t status[4];
+
+// --- time ---------------------------------------------------------------------
+
+void user_matrix_scan_post(void)
+{
+    k656_scans++;
+}
+
+static uint16_t now(void)
+{
+    uint16_t t;
+    __critical
+    {
+        t = k656_scans;
+    }
+    return t;
+}
+
+#define d(ms) delay_ms(ms)
+
+// --- frames -------------------------------------------------------------------
+
+static bool frame3(uint8_t cmd, uint8_t d0, uint8_t d1)
+{
+    k656_link_body[0] = cmd;
+    k656_link_body[1] = d0;
+    k656_link_body[2] = d1;
+    return k656_link_frame(3);
+}
+
+static void nudge(void)
+{
+    frame3(CMD_NUDGE, 0, 0);
+}
+
+static uint8_t mode_link(uint8_t mode)
+{
+    return mode == MODE_BT ? K656_LINK_BT1 : K656_LINK_24G;
+}
+
+// Status read after a query (stock rf_status_read, 5a.3): a good reply sets
+// the fields and may send one corrective frame; then a nudge while not ready.
+static void status_read(void)
+{
+    k656_link_status(status);
+    query_mark = now();
+
+    if (status[0] == 0xBB && status[1] == (uint8_t)(0x55 - (uint8_t)(status[2] + status[3]))) {
+        rf_ready   = status[2] & 0x80;
+        link_state = (status[3] >> 3) & 0x03;
+        link_num   = (status[3] >> 5) & 0x03;
+
+        if (conn_mode == MODE_USB) {
+            if (link_state != 0) {
+                frame3(CMD_USB_MODE, 1, 0);
+            }
+        } else if (!pair_request) {
+            const uint8_t want = mode_link(conn_mode);
+            if (link_num != want || link_state == 0) {
+                frame3(CMD_LINK, 0, want);
+            }
+        }
+    }
+
+    if (!rf_ready) {
+        d(10);
+        nudge();
+    }
+}
+
+static void status_exchange(void)
+{
+    frame3(CMD_QUERY, 0, 0); // with or without ACK, the read follows
+    status_read();
+}
+
+// Stock rf_wait_ready (5a.7): up to 10 rounds.
+static void wait_ready(void)
+{
+    for (uint8_t i = 0; i < 10; i++) {
+        nudge();
+        d(10);
+        status_exchange();
+        if (rf_ready) {
+            return;
+        }
+        d(10);
+    }
+}
+
+// Stock rf_recover (5a.7), after a key or consumer frame without ACK.
+static void recover(void)
+{
+    for (uint8_t i = 0; i < 10; i++) {
+        d(10);
+        status_exchange();
+        if (rf_ready) {
+            return;
+        }
+        d(10);
+        nudge();
+    }
+}
+
+// Stock rf_link_set (5a.5): up to 20 rounds; cmd 01 again only without ACK
+// and while not ready.
+static void link_set(uint8_t pairing, uint8_t link)
+{
+    for (uint8_t i = 0; i < 20; i++) {
+        if (frame3(CMD_LINK, pairing, link)) {
+            return;
+        }
+        nudge();
+        d(10);
+        frame3(CMD_QUERY, 0, 0);
+        d(10);
+        status_read();
+        if (rf_ready) {
+            return;
+        }
+        d(20);
+    }
+}
+
+// cmd 02: AA 1D 02 mods k1..k5 00 bitmap[16] 00 x5 sum.
+static bool send_keys(void)
+{
+    k656_link_body[0] = CMD_KEYS;
+    k656_link_body[1] = keys_mods;
+    for (uint8_t i = 0; i < KEY_SLOTS; i++) {
+        k656_link_body[2 + i] = keys_codes[i];
+    }
+    for (uint8_t i = 2 + KEY_SLOTS; i < 0x1D; i++) {
+        k656_link_body[i] = 0; // byte 9 always 0, bitmap and tail 0
+    }
+    return k656_link_frame(0x1D);
+}
+
+// cmd 05: AA 0B 05 00 x6 lo hi 00 00 sum.
+static bool send_consumer(void)
+{
+    k656_link_body[0] = CMD_CONSUMER;
+    for (uint8_t i = 1; i < 0x0B; i++) {
+        k656_link_body[i] = 0;
+    }
+    k656_link_body[7] = (uint8_t)consumer_usage;
+    k656_link_body[8] = (uint8_t)(consumer_usage >> 8);
+    return k656_link_frame(0x0B);
+}
+
+// Release frames R (5a.6): an empty key frame and an empty consumer frame,
+// d(30) around each; without ACK one recover and one more try. The pending
+// state is dropped.
+static void release_frames(void)
+{
+    keys_pending     = false;
+    consumer_pending = false;
+    keys_mods        = 0;
+    for (uint8_t i = 0; i < KEY_SLOTS; i++) {
+        keys_codes[i] = 0;
+    }
+    consumer_usage = 0;
+
+    d(30);
+    if (!send_keys()) {
+        recover();
+        send_keys();
+    }
+    d(30);
+    if (!send_consumer()) {
+        recover();
+        send_consumer();
+    }
+    d(30);
+}
+
+// --- switch and mode changes --------------------------------------------------
+
+// (P5.5, P5.6): (0, x) 2.4G, (1, 0) Bluetooth, (1, 1) USB.
+static uint8_t switch_read(void)
+{
+    const uint8_t p5 = P5;
+    if (!(p5 & MODE_SW_A_P5_5)) {
+        return MODE_24G;
+    }
+    if (!(p5 & MODE_SW_B_P5_6)) {
+        return MODE_BT;
+    }
+    return MODE_USB;
+}
+
+// Stock mode_switch_poll: 10 equal reads, 10 ms apart.
+static void switch_poll(void)
+{
+    if ((uint16_t)(now() - sw_mark) < SCANS_SWITCH_POLL) {
+        return;
+    }
+    sw_mark = now();
+
+    const uint8_t raw = switch_read();
+    if (raw != sw_raw) {
+        sw_raw   = raw;
+        sw_equal = 0;
+    } else if (sw_equal < SWITCH_EQUAL) {
+        if (++sw_equal == SWITCH_EQUAL) {
+            sw_mode = raw;
+        }
+    }
+}
+
+// Stock mode change (5a.6), without turning USB off or on.
+static void mode_change(uint8_t to)
+{
+    pair_request = false;
+
+    if (to == MODE_USB) {
+        release_frames(); // still in the wireless mode, as stock
+        conn_mode = MODE_USB;
+        frame3(CMD_USB_MODE, 1, 0);
+        return;
+    }
+    if (conn_mode == MODE_USB) {
+        frame3(CMD_USB_MODE, 0, 0);
+        d(30);
+    }
+    conn_mode = to;
+    release_frames();
+    link_set(0, mode_link(to));
+}
+
+// Stock start (5a.5) from rf_wait_ready on, without the names.
+static void start(void)
+{
+    started = true;
+    wait_ready();
+    d(5);
+    d(30);
+    if (sw_mode == MODE_USB) {
+        frame3(CMD_USB_MODE, 1, 0);
+    } else {
+        conn_mode = sw_mode;
+        link_set(0, mode_link(conn_mode));
+    }
+    query_mark = now();
+}
+
+// --- pairing ------------------------------------------------------------------
+
+void k656_wireless_pair_press(uint8_t link)
+{
+    if (!started || conn_mode == MODE_USB || mode_link(conn_mode) != link) {
+        return;
+    }
+    pair_request = true;
+    pair_link    = link;
+    pair_mark    = now();
+}
+
+// Released before 3 s: nothing is sent (one slot only, it is selected already).
+void k656_wireless_pair_release(void)
+{
+    pair_request = false;
+}
+
+static void pair_poll(void)
+{
+    if (!pair_request || (uint16_t)(now() - pair_mark) < SCANS_PAIR_HOLD) {
+        return;
+    }
+    // Stock: R, then cmd 01 with the pairing flag; the release sends nothing.
+    release_frames();
+    link_set(1, pair_link);
+    pair_request = false;
+}
+
+// --- reports ------------------------------------------------------------------
+
+bool k656_wireless_active(void)
+{
+    return conn_mode != MODE_USB;
+}
+
+void k656_wireless_send_report(__xdata report_keyboard_t *report)
+{
+    keys_mods = report->mods;
+    for (uint8_t i = 0; i < KEY_SLOTS; i++) {
+        keys_codes[i] = report->keys[i];
+    }
+    keys_pending = true;
+}
+
+// The first five keys of the bitmap go to the 6-key part.
+void k656_wireless_send_nkro(__xdata report_nkro_t *report)
+{
+    uint8_t n = 0;
+
+    keys_mods = report->mods;
+    for (uint8_t i = 0; i < KEY_SLOTS; i++) {
+        keys_codes[i] = 0;
+    }
+    for (uint8_t i = 0; i < NKRO_REPORT_BITS && n < KEY_SLOTS; i++) {
+        const uint8_t bits = report->bits[i];
+        for (uint8_t b = 0; b < 8 && n < KEY_SLOTS; b++) {
+            if (bits & (1 << b)) {
+                keys_codes[n++] = (uint8_t)(i * 8 + b);
+            }
+        }
+    }
+    keys_pending = true;
+}
+
+// Consumer usages only; stock sends no system usage.
+void k656_wireless_send_extra(__xdata report_extra_t *report)
+{
+    if (report->report_id == REPORT_ID_CONSUMER) {
+        consumer_usage   = report->usage;
+        consumer_pending = true;
+    }
+}
+
+// One frame per pass, at most one per scan (stock: one per ms). Without ACK:
+// recover, and the current state goes out again at a later pass.
+static void send_pending(void)
+{
+    if (!keys_pending && !consumer_pending) {
+        return;
+    }
+    if (now() == send_mark) {
+        return;
+    }
+    send_mark  = now();
+    query_mark = send_mark; // a frame restarts the query count, as stock
+
+    if (keys_pending) {
+        if (send_keys()) {
+            keys_pending = false;
+        } else {
+            recover();
+        }
+    } else if (send_consumer()) {
+        consumer_pending = false;
+    } else {
+        recover();
+    }
+}
+
+// --- main loop ----------------------------------------------------------------
+
+void k656_wireless_task(void)
+{
+    switch_poll();
+
+    if (!started) {
+        if (now() >= SCANS_BOOT) {
+            start();
+        }
+        return;
+    }
+
+    if (sw_mode != conn_mode) {
+        mode_change(sw_mode);
+    }
+
+    pair_poll();
+
+    if (conn_mode != MODE_USB) {
+        send_pending();
+    }
+
+    if ((uint16_t)(now() - query_mark) >= (conn_mode == MODE_USB ? SCANS_QUERY_USB : SCANS_QUERY_RF)) {
+        status_exchange();
+    }
+}

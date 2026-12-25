@@ -94,11 +94,18 @@
 #define K656_BOOST_UPDATE() (BOOST_EN = !(P4 & CABLE_DETECT_P4_4))
 
 // Mode switch, inputs with pull-up. (P5.5, P5.6): USB = (1, 1), 2.4G = (0, x),
-// Bluetooth = (1, 0). Not read by this firmware yet.
+// Bluetooth = (1, 0). Read by the `default` image (wireless.c).
 #define MODE_SW_A_P5_5 _P5_5
 #define MODE_SW_B_P5_6 _P5_6
 
-// BK3632 radio lines (not used yet, see radio_pins_idle() in user_init.c)
+// BK3632 radio lines. Idle (released) after user_init(), see radio_pins_idle();
+// only the `default` image drives them (k656_link.c).
+#define RF_BB_SPI_MOT       P0_2
+#define RF_BB_SPI_MISO      P0_3
+#define RF_BB_SPI_MOSI      P0_4
+#define RF_BB_SPI_ACK       P4_1
+#define RF_BB_SPI_SCK       P4_7
+#define RF_BB_SPI_CS        P7_5
 #define RF_BB_SPI_MOT_P0_2  _P0_2
 #define RF_BB_SPI_MISO_P0_3 _P0_3
 #define RF_BB_SPI_MOSI_P0_4 _P0_4
