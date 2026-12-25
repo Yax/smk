@@ -18,10 +18,8 @@
 #define HUE_STEP 17 // wheel index = hue x 17: 0, 85 and 170 are pure red, blue, green
 _Static_assert(K656_HUE_WHITE * HUE_STEP == 255, "the hues must split the colour wheel evenly");
 
-// Colour byte x level to PWM counts: byte x scale / 256, scale = level x 200.
+// Colour byte x level to PWM counts (scale_rgb()): scale = level x 200.
 #define LEVEL_SCALE 200
-#define VALUE(x, scale) \
-    (uint16_t)((uint16_t)((uint8_t)(x) * (uint8_t)((scale) >> 8)) + (uint8_t)(((uint16_t)((uint8_t)(x) * (uint8_t)(scale))) >> 8))
 _Static_assert(255 * (K656_LEVEL_MAX * LEVEL_SCALE / 256) + 255 * (K656_LEVEL_MAX * LEVEL_SCALE % 256) / 256 == LED_VALUE_MAX, "full level is not LED_VALUE_MAX");
 
 #include LED_GEOMETRY_HEADER
@@ -42,6 +40,7 @@ static bool dark; // k656_backlight_force_off()
 static bool     repaint;              // a setting changed: paint a new frame
 static uint8_t  paint_col, paint_row; // next position; paint_col = LED_SLOTS: frame done
 static uint8_t  paint_fx;             // effect of this frame
+static bool     paint_animated;       // it is not solid and not off
 static uint16_t paint_scale;          // LEVEL_SCALE x level of this frame
 static uint16_t phase;                // high byte: added to the wheel index
 static uint16_t frame_mark;
@@ -56,7 +55,6 @@ static __xdata uint16_t val[3];
 static bool             fn_held;  // layout.c
 static bool             paint_fn; // fn_held of this frame
 static uint16_t         fn_scale;
-static uint8_t          fn_rgb[3];
 static __xdata uint16_t fn_val[3];
 
 static const uint8_t __code fn_palette[][3] = {
@@ -72,10 +70,18 @@ static const uint8_t __code fn_palette[][3] = {
 _Static_assert(sizeof(fn_palette) / 3 == FN_LED_ORANGE - FN_LED_RED + 1, "one colour per FN_LED_ name");
 _Static_assert(MATRIX_COLS == LED_SLOTS, "LED (column, row) = key (column, row)");
 
-static void val_set(void)
+// Each colour byte x scale / 256. Two 8 x 8 bit multiplies: a 16 x 16 one is slow.
+static void scale_rgb(const uint8_t *colour, uint16_t scale, __xdata uint16_t *out)
 {
+    const uint8_t scale_high = (uint8_t)(scale >> 8);
+    const uint8_t scale_low  = (uint8_t)scale;
+
     for (uint8_t c = 0; c < 3; c++) {
-        val[c] = VALUE(rgb[c], paint_scale);
+        const uint8_t  x    = colour[c];
+        const uint16_t high = x * scale_high;
+        const uint16_t low  = x * scale_low;
+
+        out[c] = high + (uint8_t)(low >> 8);
     }
 }
 
@@ -91,6 +97,7 @@ static void hue_rgb(uint8_t hue, uint8_t *out)
 static void fn_val_set(uint8_t f)
 {
     const uint8_t hue = user_settings.led_color;
+    uint8_t       fn_rgb[3];
 
     if (f == FN_LED_DARK) {
         fn_rgb[0] = fn_rgb[1] = fn_rgb[2] = 0;
@@ -101,9 +108,7 @@ static void fn_val_set(uint8_t f)
     } else {
         memcpy(fn_rgb, fn_palette[f - FN_LED_RED], 3);
     }
-    for (uint8_t c = 0; c < 3; c++) {
-        fn_val[c] = VALUE(fn_rgb[c], fn_scale);
-    }
+    scale_rgb(fn_rgb, fn_scale, fn_val);
 }
 
 static void paint_start(void)
@@ -121,13 +126,14 @@ static void paint_start(void)
     paint_fn    = fn_held;
     fn_scale    = user_settings.led_brightness > FN_LEVEL_MIN ? paint_scale : FN_LEVEL_MIN * LEVEL_SCALE;
 
-    if (paint_fx >= FX_SOLID) { // one colour for all keys
-        if (paint_fx != FX_SOLID) {
+    paint_animated = paint_fx != FX_SOLID && paint_fx != FX_OFF;
+    if (!paint_animated) { // one colour for all keys
+        if (paint_fx == FX_OFF) {
             rgb[0] = rgb[1] = rgb[2] = 0;
         } else {
             hue_rgb(user_settings.led_color, rgb);
         }
-        val_set();
+        scale_rgb(rgb, paint_scale, val);
     }
 }
 
@@ -140,9 +146,9 @@ static void paint_one(void)
             fn_val_set(f);
             k656_led_write(paint_col, paint_row, fn_val);
         } else {
-            if (paint_fx < FX_SOLID) {
+            if (paint_animated) {
                 led_color_wheel(led_effect_index((led_effect_t)paint_fx, paint_row, paint_col, (uint8_t)(phase >> 8)), rgb);
-                val_set();
+                scale_rgb(rgb, paint_scale, val);
             }
             k656_led_write(paint_col, paint_row, val);
         }
@@ -152,12 +158,11 @@ static void paint_one(void)
         paint_col++;
     }
 }
-_Static_assert(FX_SOLID == FX_COUNT - 1 && FX_OFF == FX_COUNT, "paint_start() needs the animated effects first");
 
 void k656_backlight_task(void)
 {
     if (paint_col >= LED_SLOTS) {
-        if (!repaint && (paint_fx >= FX_SOLID || timer_elapsed(frame_mark) < FRAME_TICKS)) {
+        if (!repaint && (!paint_animated || timer_elapsed(frame_mark) < FRAME_TICKS)) {
             return;
         }
         paint_start();
@@ -247,11 +252,12 @@ void k656_backlight_force_off(bool off)
 
 void k656_backlight_init(void)
 {
-    dark       = false;
-    fn_held    = false;
-    repaint    = false;
-    paint_col  = LED_SLOTS;
-    paint_fx   = FX_OFF;
-    phase      = 0;
-    frame_mark = 0;
+    dark           = false;
+    fn_held        = false;
+    repaint        = false;
+    paint_col      = LED_SLOTS;
+    paint_fx       = FX_OFF;
+    paint_animated = false;
+    phase          = 0;
+    frame_mark     = 0;
 }
