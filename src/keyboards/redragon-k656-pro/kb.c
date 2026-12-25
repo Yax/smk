@@ -6,6 +6,7 @@
 #ifdef K656_FULL_IMAGE
 #    include "k656_wireless.h"
 #    include "k656_backlight.h"
+#    include "k656_status_leds.h"
 #endif
 
 // Reports go to USB; in the `default` image they go to the BK3632 instead
@@ -53,7 +54,8 @@ void kb_update()
 {
 #ifdef K656_FULL_IMAGE
     k656_wireless_task();
-    k656_leds_task();
+    k656_status_leds_task();
+    k656_backlight_task();
 #endif
     layout_task();
 }

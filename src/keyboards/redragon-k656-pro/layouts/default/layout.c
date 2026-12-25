@@ -1,6 +1,6 @@
 // The full image: the stock Windows base layer and a small Fn layer.
-// Wireless by the mode switch (wireless.c). Backlight effects and the indicators
-// (k656_tick.c, k656_leds.c). Idle sleep on battery (user_sleep.c).
+// Wireless by the mode switch (wireless.c). Backlight effects (k656_backlight.c)
+// and status LEDs (k656_status_leds.c). Idle sleep on battery (user_sleep.c).
 #include "kbdef.h"
 #include "k656_keymap.h"
 #include "layout.h"
@@ -22,7 +22,7 @@ enum {
     K656_LINK_BT3,
     K656_LINK_24G,
     K656_LINK_USB,
-    // Fn + numpad: LED keys (k656_leds.h).
+    // Fn + numpad: LED keys (k656_backlight.h).
     LED_SOLID,  // 1
     LED_HORIZ,  // 2
     LED_VERT,   // 3

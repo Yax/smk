@@ -21,8 +21,8 @@ keyboards += {
         ),
         'layouts' : {
             # The full image: stock Windows layer, a small Fn layer, wireless
-            # by the mode switch, the backlight effects and the
-            # indicators (k656_leds.c), idle sleep on battery
+            # by the mode switch, the backlight effects (k656_backlight.c), the
+            # status LEDs (k656_status_leds.c), idle sleep on battery
             # (user_sleep.c).
             # K656_FULL_IMAGE: the board code with radio, LED tick and sleep.
             # ISP_LEDS_OFF: smk/usb.c turns the LEDs off before the ISP jump.
@@ -36,6 +36,8 @@ keyboards += {
                     'layouts/default/layout.c',
                     'k656_tick.c',
                     'layouts/default/k656_backlight.c',
+                    'layouts/default/k656_status_leds.c',
+                    'layouts/default/k656_settings.c',
                     'wireless.c',
                     'k656_link.c',
                 ),
@@ -65,7 +67,7 @@ keyboards += {
             'product_id' : '0x0049',
             'manufacturer' : 'SMK',
             'product' : 'K656 Pro SMK',
-            # LED geometry of the effects (layouts/default/k656_leds.c): 6 x 19 keys
+            # LED geometry of the effects (layouts/default/k656_backlight.c): 6 x 19 keys
             'led_rows' : '6',
             'led_cols' : '19',
             'led_cx2' : '18',

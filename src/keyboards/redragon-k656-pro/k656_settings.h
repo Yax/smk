@@ -1,7 +1,7 @@
 #pragma once
 
 // Changes of the saved settings (user_settings) of the `default` image
-// (layouts/default/k656_leds.c). Main loop only.
+// (layouts/default/k656_settings.c). Main loop only.
 
 // After any change of user_settings: settings_changed() (the save after 5 s,
 // smk/settings.h), and paints the backlight with the new settings.

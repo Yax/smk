@@ -1,23 +1,36 @@
 #pragma once
 
-// LEDs of the `default` image: the multiplex (k656_tick.c), and the backlight
-// effects and indicators (k656_leds.c).
+// Backlight of the `default` image: the effects on the key LEDs, the LED keys and
+// the colours shown while Fn is held.
 
 #include <stdint.h>
 #include <stdbool.h>
 
-// Longest pulse in PWM counts (1/6 us), for keys at full level and for the
-// indicators: 796 / (19 x 1440) = 2.91 % on-time, stock's maximum.
-#define LED_VALUE_MAX 796
+// Ranges of the settings (user_settings, from 0): led_brightness, led_speed and
+// led_color (below LED_HUE_WHITE a hue, LED_HUE_WHITE = white).
+#define LED_LEVEL_MAX 4
+#define LED_SPEED_MAX 4
+#define LED_HUE_WHITE 15
 
-// PWM counts R, G, B of one LED position (clamped to LED_VALUE_MAX). Main loop only.
-void k656_led_write(uint8_t col, uint8_t row, const __xdata uint16_t *val);
+void k656_backlight_init(void); // from indicators_init()
+void k656_backlight_task(void); // main loop (kb_update()): paints a few keys
 
-void k656_leds_init(void); // from indicators_init()
-void k656_leds_task(void); // main loop (kb_update())
+// Paints a new frame with the settings of now, in the next main loop passes.
+void k656_backlight_repaint(void);
+
+// The whole frame at once. At boot: the main loop, which paints the later ones,
+// starts only after the wait for the USB host.
+void k656_backlight_paint_now(void);
+
+// The settings were loaded or reset: Fn + numpad 0 turns their effect back on
+// (solid if they have none).
+void k656_backlight_effect_restored(void);
+
+// true = off whatever the settings say (low battery). The Fn colours stay.
+void k656_backlight_force_off(bool off);
 
 // LED keys (Fn + numpad, layout.c). Each one is saved to flash after 5 s.
-void k656_led_effect(uint8_t fx); // led_effect_t; also turns the LEDs on
+void k656_led_effect(uint8_t fx); // led_effect_t; also turns the backlight on
 void k656_led_toggle(void);       // off / back to the last effect
 void k656_led_level(bool up);     // brightness 0-4
 void k656_led_hue(bool up);       // solid colour: 15 hues and white, wrapping

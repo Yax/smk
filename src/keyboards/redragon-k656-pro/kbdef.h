@@ -120,15 +120,15 @@
 #define LED_PWM_PINS_MASK (uint8_t)0x3F // the same bits on P1, P2 and P3
 
 // LED positions (NOTES 11): the LED of a key is at the key's column and row.
-// Rows with a key LED per column 0-18, bit n = row n, indicators not included.
-// The initialiser list of a table (layouts/default/k656_leds.c).
+// Rows with a key LED per column 0-18, bit n = row n, status LEDs not included.
+// The initialiser list of a table (layouts/default/k656_backlight.c).
 #define LED_KEY_ROWS                                                              \
     {                                                                             \
         0x3F, 0x3F, 0x3F, 0x1F, 0x1F, 0x3F, 0x1F, 0x1F, 0x3F, 0x3F, /* c0-c9 */   \
         0x3F, 0x0F, 0x07, 0x3F, 0x31, 0x3F, 0x3F, 0x3F, 0x17,       /* c10-c18 */ \
     }
 
-// Indicators: three RGB positions without a key.
+// Status LEDs: three RGB positions without a key.
 #define LED_CONN_COL 14 // connection LED: one RGB LED
 #define LED_CONN_ROW 2
 #define LED_BATT_COL 14 // R battery 2, G battery 3, B battery 1
