@@ -41,9 +41,10 @@
 #define EARLY_ISP_COL_DESELECT(col) user_matrix_col_deselect(col)
 
 // Scan period. Timer 2 runs one key scan and one 400 us LED subframe in turn.
-// The key scan takes 478 us (cycle count at 24 MHz), so a scan comes at least
-// every 870 us; measured on the board, a scan comes every ~0.94 ms (14.05 ms
-// per LED frame of 15 subframes; it changes a little with the LED effect).
+// The key scan takes 520 us (release image, cycle count at 24 MHz), so a scan
+// comes at least every 920 us; the 870 us below is a safe lower bound. Measured
+// on the board, a scan comes every ~0.94 ms (14.05 ms per LED frame of 15
+// subframes; it changes a little with the LED effect).
 //
 // Key debounce (smk/matrix.c, QMK sym_defer_g): a change must be stable for
 // 5 ms; the keys bounce in 1 ms steps. It counts scans at the shortest period:

@@ -59,9 +59,9 @@ void early_isp_col_deselect(uint8_t col);
 #define EARLY_ISP_COL_DESELECT(col) early_isp_col_deselect(col)
 
 // Scan period. Timer 2 runs one key scan and one 400 us LED subframe in turn.
-// matrix_scan_full() takes 710 us in the release image and 732 us in the debug
+// matrix_scan_full() takes 712 us in the release image and 735 us in the debug
 // one (CPU cycles counted at 24 MHz, no key held; not measured on the board), so
-// a scan comes at least every 710 + 400 us, rounded down to 10 us. In `ledwalk`
+// a scan comes at least every 712 + 400 us, rounded down to 10 us. In `ledwalk`
 // it also switches the LEDs off, which takes about 10 us more: the lower bound
 // of 1110 us still holds.
 //
