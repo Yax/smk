@@ -3,10 +3,8 @@
 #include "report.h"
 #include "usb.h"
 #include "user_layout.h"
-#ifdef K656_WIRELESS
+#ifdef K656_FULL_IMAGE
 #    include "k656_wireless.h"
-#endif
-#ifdef K656_LEDS
 #    include "k656_leds.h"
 #endif
 
@@ -15,7 +13,7 @@
 
 void kb_send_report(__xdata report_keyboard_t *report)
 {
-#ifdef K656_WIRELESS
+#ifdef K656_FULL_IMAGE
     if (k656_wireless_active()) {
         k656_wireless_send_report(report);
         return;
@@ -26,7 +24,7 @@ void kb_send_report(__xdata report_keyboard_t *report)
 
 void kb_send_nkro(__xdata report_nkro_t *report)
 {
-#ifdef K656_WIRELESS
+#ifdef K656_FULL_IMAGE
     if (k656_wireless_active()) {
         k656_wireless_send_nkro(report);
         return;
@@ -37,7 +35,7 @@ void kb_send_nkro(__xdata report_nkro_t *report)
 
 void kb_send_extra(__xdata report_extra_t *report)
 {
-#ifdef K656_WIRELESS
+#ifdef K656_FULL_IMAGE
     if (k656_wireless_active()) {
         k656_wireless_send_extra(report);
         return;
@@ -53,10 +51,8 @@ void kb_update_switches()
 
 void kb_update()
 {
-#ifdef K656_WIRELESS
+#ifdef K656_FULL_IMAGE
     k656_wireless_task();
-#endif
-#ifdef K656_LEDS
     k656_leds_task();
 #endif
     layout_task();

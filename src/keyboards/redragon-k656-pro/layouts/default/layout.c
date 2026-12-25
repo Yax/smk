@@ -5,9 +5,7 @@
 #include "layout.h"
 #include "report.h"
 #include "user_layout.h"
-#ifdef K656_WIRELESS
-#    include "k656_wireless.h"
-#endif
+#include "k656_wireless.h"
 #include "k656_leds.h"
 #include "led_effect.h"
 
@@ -169,9 +167,7 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
         case K656_LINK_BT2:
         case K656_LINK_BT3:
         case K656_LINK_24G:
-        case K656_LINK_USB:
-#ifdef K656_WIRELESS
-        {
+        case K656_LINK_USB: {
             const uint8_t slot = keycode == K656_LINK_BT ? 1 : keycode == K656_LINK_BT2 ? 2 : keycode == K656_LINK_BT3 ? 3 : 0;
             const uint8_t mode = slot ? K656_MODE_BT : keycode == K656_LINK_24G ? K656_MODE_24G : K656_MODE_USB;
             if (key_pressed) {
@@ -179,11 +175,8 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
             } else {
                 k656_wireless_link_release(mode, slot);
             }
-        }
-#else
-            (void)key_pressed;
-#endif
             return false;
+        }
         case LED_SOLID:
         case LED_HORIZ:
         case LED_VERT:
@@ -206,11 +199,7 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
 
 void layout_task(void)
 {
-#ifdef K656_WIRELESS
     if (menu_down && !k656_wireless_keys_pending()) {
-#else
-    if (menu_down) {
-#endif
         menu_down = false;
         del_key(KC_APP);
         send_keyboard_report();

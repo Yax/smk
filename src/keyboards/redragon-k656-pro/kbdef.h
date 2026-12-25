@@ -31,14 +31,16 @@
 // Key debounce (smk/matrix.c, QMK sym_defer_g): a change must be stable for
 // 5 ms. 5 scans of at least 1110 us = at least 5.5 ms.
 #define MATRIX_DEBOUNCE_MS 5
-#ifndef K656_LEDS
+#ifndef K656_FULL_IMAGE
 #    define MATRIX_SCAN_PERIOD_US 1110
-#endif
+#else
 
-// `default` image (layouts/default/indicators.c): no Timer 2 pattern. One column
+// K656_FULL_IMAGE (meson.build): the `default` image, with radio, LED tick and
+// sleep.
+//
+// Its tick (layouts/default/indicators.c) has no Timer 2 pattern. One column
 // (LEDs and keys) per PWM period of 240 us, columns 0-18 = one frame of 4.56 ms
 // (219 Hz). Debounce: 5 ms = 2 frames.
-#ifdef K656_LEDS
 #    define LED_PERIOD            1440 // PWM counts of 1/6 us
 #    define LED_SLOT_US           (LED_PERIOD / 6)
 #    define LED_SLOTS             19 // columns 19 and 20 have no LED (NOTES 11)
@@ -49,11 +51,9 @@
 #    define TICK_US        (LED_SLOT_US * TICK_SLOTS)
 #    define K656_TICKS(ms) (uint16_t)(((ms) * 1000UL + TICK_US / 2) / TICK_US)
 extern volatile uint16_t k656_ticks; // 16 bit: read it with the interrupts off
-#endif
 
-// Idle sleep of the `default` image (user_sleep.c): seconds without a key change,
-// counted in the main loop. smk/sleep.c counts "frames": here one per second.
-#ifdef K656_WIRELESS
+// Idle sleep (user_sleep.c): seconds without a key change, counted in the main
+// loop. smk/sleep.c counts "frames": here one per second.
 #    define SLEEP_STEP_TICKS K656_TICKS(1000)
 #    define SLEEP_TIMEOUT    180
 #endif

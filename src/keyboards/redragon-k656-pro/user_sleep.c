@@ -2,7 +2,7 @@
 
 #ifdef SLEEP_ENABLE
 
-#    ifndef K656_WIRELESS
+#    ifndef K656_FULL_IMAGE
 
 // No sleep in this image (minimal, ledwalk).
 user_sleep_mode_t user_sleep_supported(void)
@@ -116,6 +116,6 @@ void user_sleep_wake(void)
     k656_wireless_wake();
 }
 
-#    endif // K656_WIRELESS
+#    endif // K656_FULL_IMAGE
 
 #endif // SLEEP_ENABLE
