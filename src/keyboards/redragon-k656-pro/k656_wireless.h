@@ -39,7 +39,7 @@ void k656_wireless_factory_reset(void);
 // For the LEDs (main loop only): where reports go (K656_MODE_*), the link
 // state of the last good status reply (0-3), the battery level 0-15
 // (K656_BATTERY_UNKNOWN before the first good reply) and the host lock LEDs of
-// the radio link (bit 0 Num, bit 1 Caps).
+// the radio link (HOST_LED_*, kbdef.h).
 #define K656_LINK_STATE_CONNECTED 3
 #define K656_BATTERY_UNKNOWN      0xFF
 uint8_t k656_wireless_mode(void);

@@ -72,11 +72,8 @@ _Static_assert(FLASH_CFG_ADDR == 0xEC00 && FLASH_CFG_SIZE == 0x200 && FLASH_MARK
 #define G 2
 #define B 4
 
-// Key LEDs per column, bit n = row n (NOTES 11; indicators not included).
-static const uint8_t __code key_rows[LED_SLOTS] = {
-    0x3F, 0x3F, 0x3F, 0x1F, 0x1F, 0x3F, 0x1F, 0x1F, 0x3F, 0x3F, // c0-c9
-    0x3F, 0x0F, 0x07, 0x3F, 0x31, 0x3F, 0x3F, 0x3F, 0x17,       // c10-c18
-};
+// Rows with a key LED per column, bit n = row n.
+static const uint8_t __code key_rows[LED_SLOTS] = LED_KEY_ROWS;
 
 static bool dark; // backlight forced off (low battery)
 
@@ -430,11 +427,11 @@ static uint8_t fill_start(uint8_t lvl)
     return lvl < 3 ? 1 : lvl < 6 ? 2 : lvl < 9 ? 3 : 4;
 }
 
-// Battery LEDs 1-4: c14 R3 B, c14 R3 R, c14 R3 G, c4 R5 B.
-static void battery_show(uint8_t n, uint8_t *c14r3, uint8_t *c4r5)
+// Battery LEDs 1-4: B, R, G of the battery position, B of the lock position.
+static void battery_show(uint8_t n, uint8_t *batt_bits, uint8_t *lock_bits)
 {
-    *c14r3 = (n >= 1 ? B : 0) | (n >= 2 ? R : 0) | (n >= 3 ? G : 0);
-    *c4r5  = n >= 4 ? B : 0;
+    *batt_bits = (n >= 1 ? B : 0) | (n >= 2 ? R : 0) | (n >= 3 ? G : 0);
+    *lock_bits = n >= 4 ? B : 0;
 }
 
 static uint8_t blink(uint8_t toggle)
@@ -451,7 +448,7 @@ static void pass(void)
     const uint8_t lvl  = k656_wireless_battery();
     const uint8_t mode = k656_wireless_mode();
     uint8_t       n    = 0;
-    uint8_t       c14r3, c4r5;
+    uint8_t       batt_bits, lock_bits;
 
     if (filter(P4 & CABLE_DETECT_P4_4, &cable, &cable_equal, CABLE_EQUAL) && cable) {
         fill_n     = 1; // stock: the first cycle starts at one LED
@@ -523,12 +520,12 @@ static void pass(void)
     // Caps and Num: the host's state of the link in use.
     const uint8_t host = mode == K656_MODE_USB ? keyboard_state.led_state : k656_wireless_host_leds();
 
-    battery_show(n, &c14r3, &c4r5);
-    c4r5 |= (host & 2 ? R : 0) | (host & 1 ? G : 0);
+    battery_show(n, &batt_bits, &lock_bits);
+    lock_bits |= (host & HOST_LED_CAPS ? R : 0) | (host & HOST_LED_NUM ? G : 0);
 
-    indicator_write(4, 5, c4r5);
-    indicator_write(14, 2, conn_bits);
-    indicator_write(14, 3, c14r3);
+    indicator_write(LED_LOCK_COL, LED_LOCK_ROW, lock_bits);
+    indicator_write(LED_CONN_COL, LED_CONN_ROW, conn_bits);
+    indicator_write(LED_BATT_COL, LED_BATT_ROW, batt_bits);
 }
 
 void k656_leds_task(void)

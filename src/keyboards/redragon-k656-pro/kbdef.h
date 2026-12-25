@@ -120,6 +120,27 @@ extern volatile uint16_t k656_ticks; // 16 bit: read it with the interrupts off
 // LED PWM pins: PWM20-25 = P1.0-5, PWM10-15 = P2.0-5, PWM00-05 = P3.0-5.
 #define LED_PWM_PINS_MASK (uint8_t)0x3F // the same bits on P1, P2 and P3
 
+// LED positions (NOTES 11): the LED of a key is at the key's column and row.
+// Rows with a key LED per column 0-18, bit n = row n, indicators not included.
+// The initialiser list of a table (layouts/default/k656_leds.c).
+#define LED_KEY_ROWS                                                              \
+    {                                                                             \
+        0x3F, 0x3F, 0x3F, 0x1F, 0x1F, 0x3F, 0x1F, 0x1F, 0x3F, 0x3F, /* c0-c9 */   \
+        0x3F, 0x0F, 0x07, 0x3F, 0x31, 0x3F, 0x3F, 0x3F, 0x17,       /* c10-c18 */ \
+    }
+
+// Indicators: three RGB positions without a key.
+#define LED_CONN_COL 14 // connection LED: one RGB LED
+#define LED_CONN_ROW 2
+#define LED_BATT_COL 14 // R battery 2, G battery 3, B battery 1
+#define LED_BATT_ROW 3
+#define LED_LOCK_COL 4 // R Caps Lock, G Num Lock, B battery 4
+#define LED_LOCK_ROW 5
+
+// Host lock LEDs, the same bits in the USB LED report and the radio status.
+#define HOST_LED_NUM  0x01
+#define HOST_LED_CAPS 0x02
+
 // Power pins
 #define CABLE_DETECT_P4_4  _P4_4 // input, no pull-up: 1 = USB cable power present
 #define BOOST_EN           P7_6  // output: LED supply boost, on while there is no cable power
