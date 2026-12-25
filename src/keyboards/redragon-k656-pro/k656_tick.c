@@ -1,5 +1,4 @@
 #include "k656_tick.h"
-#include "indicators.h"
 #include "kbdef.h"
 #include "gpio.h"
 #include "k656_pwm.h"
@@ -31,8 +30,8 @@
 //   - If the CPU hangs, one column stays low with at most 796 / 1440 = 55 % until
 //     the watchdog (64 ms, WATCHDOG_PERIOD in meson.build). Only the main loop
 //     and the delay loops kick it, never this interrupt.
-//   - tick_pause() and indicators_pwm_disable(): all columns high, then the PWM
-//     off. user_isp_prepare() does it before the jump to the bootloader.
+//   - tick_pause(): all columns high, then the PWM off. user_isp_prepare() does
+//     it before the jump to the bootloader.
 //
 // Order in the interrupt: the rows of the column that is still low are read
 // first (its pulses are over, the next ones have not started), then the columns
@@ -235,11 +234,4 @@ void tick_resume(void)
 void user_isp_prepare(void)
 {
     tick_pause();
-}
-
-// indicators_pwm_disable() turns the LEDs off; indicators_pwm_enable() stays the
-// empty default (src/user/), because only tick_resume() starts the PWM.
-void indicators_pwm_disable()
-{
-    tick_leds_off();
 }
