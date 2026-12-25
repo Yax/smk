@@ -95,6 +95,28 @@ static uint16_t        save_mark;
 static uint8_t          rgb[3];
 static __xdata uint16_t val[3];
 
+// Fn held: fixed colours on the keys with an Fn function, never below level 2,
+// also with the backlight off.
+#define FN_LEVEL_MIN 2
+static bool             fn_held;  // layout.c
+static bool             paint_fn; // fn_held of this frame
+static uint16_t         fn_scale;
+static uint8_t          fn_rgb[3];
+static __xdata uint16_t fn_val[3];
+
+static const uint8_t __code fn_palette[][3] = {
+    {255, 0, 0},     // FN_LED_RED
+    {0, 255, 0},     // FN_LED_GREEN
+    {0, 0, 255},     // FN_LED_BLUE
+    {255, 255, 0},   // FN_LED_YELLOW
+    {0, 255, 255},   // FN_LED_CYAN
+    {255, 0, 255},   // FN_LED_MAGENTA
+    {255, 255, 255}, // FN_LED_WHITE
+    {255, 96, 0},    // FN_LED_ORANGE
+};
+_Static_assert(sizeof(fn_palette) / 3 == FN_LED_ORANGE - FN_LED_RED + 1, "one colour per FN_LED_ name");
+_Static_assert(MATRIX_COLS == LED_SLOTS, "LED (column, row) = key (column, row)");
+
 static uint16_t pass_mark;
 static bool     cable, charging;
 static uint8_t  cable_equal, charge_equal;
@@ -155,6 +177,33 @@ static void val_set(void)
     }
 }
 
+static void hue_rgb(uint8_t hue, uint8_t *out)
+{
+    if (hue >= HUE_WHITE) {
+        out[0] = out[1] = out[2] = 255;
+    } else {
+        led_color_wheel((uint8_t)(hue * HUE_STEP), out);
+    }
+}
+
+static void fn_val_set(uint8_t f)
+{
+    const uint8_t hue = user_settings.led_color;
+
+    if (f == FN_LED_DARK) {
+        fn_rgb[0] = fn_rgb[1] = fn_rgb[2] = 0;
+    } else if (f == FN_LED_HUE_UP) {
+        hue_rgb(hue >= HUE_WHITE ? 0 : (uint8_t)(hue + 1), fn_rgb);
+    } else if (f == FN_LED_HUE_DN) {
+        hue_rgb(hue ? (uint8_t)(hue - 1) : HUE_WHITE, fn_rgb);
+    } else {
+        memcpy(fn_rgb, fn_palette[f - FN_LED_RED], 3);
+    }
+    for (uint8_t c = 0; c < 3; c++) {
+        fn_val[c] = VALUE(fn_rgb[c], fn_scale);
+    }
+}
+
 static void paint_start(void)
 {
     const uint16_t t = ticks_now();
@@ -167,14 +216,14 @@ static void paint_start(void)
     paint_row   = 0;
     paint_fx    = dark ? FX_OFF : user_settings.led_effect;
     paint_scale = (uint16_t)user_settings.led_brightness * LEVEL_SCALE;
+    paint_fn    = fn_held;
+    fn_scale    = user_settings.led_brightness > FN_LEVEL_MIN ? paint_scale : FN_LEVEL_MIN * LEVEL_SCALE;
 
     if (paint_fx >= FX_SOLID) { // one colour for all keys
         if (paint_fx != FX_SOLID) {
             rgb[0] = rgb[1] = rgb[2] = 0;
-        } else if (user_settings.led_color >= HUE_WHITE) {
-            rgb[0] = rgb[1] = rgb[2] = 255;
         } else {
-            led_color_wheel((uint8_t)(user_settings.led_color * HUE_STEP), rgb);
+            hue_rgb(user_settings.led_color, rgb);
         }
         val_set();
     }
@@ -183,11 +232,18 @@ static void paint_start(void)
 static void paint_one(void)
 {
     if (key_rows[paint_col] & (uint8_t)(1 << paint_row)) {
-        if (paint_fx < FX_SOLID) {
-            led_color_wheel(led_effect_index((led_effect_t)paint_fx, paint_row, paint_col, (uint8_t)(phase >> 8)), rgb);
-            val_set();
+        const uint8_t f = paint_fn ? k656_fn_led(paint_col, paint_row) : FN_LED_NONE;
+
+        if (f != FN_LED_NONE) {
+            fn_val_set(f);
+            k656_led_write(paint_col, paint_row, fn_val);
+        } else {
+            if (paint_fx < FX_SOLID) {
+                led_color_wheel(led_effect_index((led_effect_t)paint_fx, paint_row, paint_col, (uint8_t)(phase >> 8)), rgb);
+                val_set();
+            }
+            k656_led_write(paint_col, paint_row, val);
         }
-        k656_led_write(paint_col, paint_row, val);
     }
     if (++paint_row >= MATRIX_ROWS) {
         paint_row = 0;
@@ -207,6 +263,12 @@ static void backlight_task(void)
     for (uint8_t i = 0; i < PAINT_KEYS && paint_col < LED_SLOTS; i++) {
         paint_one();
     }
+}
+
+void k656_led_fn(bool held)
+{
+    fn_held = held;
+    repaint = true;
 }
 
 void k656_led_effect(uint8_t fx)
@@ -294,6 +356,7 @@ void indicators_validate_settings()
 void k656_leds_init(void)
 {
     dark         = false;
+    fn_held      = false;
     save_wait    = false;
     repaint      = false;
     paint_col    = LED_SLOTS;

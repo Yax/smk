@@ -11,8 +11,9 @@
 #include "k656_leds.h"
 #include "led_effect.h"
 
-// Link keys (wireless.c): Fn + 1 = Bluetooth slot 1, Fn + 4 = 2.4G, Fn + ` =
-// USB, until the switch moves. Fn + 1 / Fn + 4 held 3 s: pairing on that link.
+// Link keys (wireless.c): Fn + F1 = Bluetooth slot 1, Fn + F4 = 2.4G, Fn + Esc =
+// USB, until the switch moves. Fn + F1 / Fn + F4 held 3 s: pairing on that link.
+// (F2 and F3 are kept free for Bluetooth slots 2 and 3.)
 enum {
     K656_LINK_BT  = QK_KB_0,
     K656_LINK_24G = QK_KB_1,
@@ -45,9 +46,10 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         KC_LCTL, KC_LGUI, KC_LALT,                   KC_SPC,                    KC_RALT, FN,      KC_RCTL,                   KC_LEFT, KC_DOWN, KC_RGHT, KC_P0,   KC_PDOT
     ),
     // Fn: only these keys. Fn tapped alone = Menu (layout_process_record()).
+    // While Fn is held each of them shows a colour (k656_fn_led()); KC_NO = dark.
     [1] = LAYOUT_100_ANSI(
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
-        K656_LINK_USB, K656_LINK_BT, _______, _______, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, LED_HUE_DN, LED_HUE_UP, LED_BRI_DN,
+        K656_LINK_USB, K656_LINK_BT, _______, _______, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, LED_HUE_DN, LED_HUE_UP, LED_BRI_DN,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_NO,   KC_NO,   KC_NO,   LED_BRI_UP,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          LED_RADIAL, KC_NO, KC_NO,
         _______, _______, _______, _______, _______, _______, _______, KC_MUTE, _______, _______, _______,                   _______, KC_VOLU, LED_SOLID, LED_HORIZ, LED_VERT, LED_SPD_UP,
@@ -60,6 +62,48 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 // Fn tapped alone: Menu, pressed here and released by layout_task() once the
 // press has gone out (wireless: its key frame got an ACK or was dropped).
 static bool fn_alone, menu_down;
+
+// Fn held: the colour that shows the Fn function of the key at this position.
+uint8_t k656_fn_led(uint8_t col, uint8_t row)
+{
+    switch (keymaps[1][row][col]) {
+        case KC_NO:
+            return FN_LED_DARK;
+        case K656_LINK_USB:
+        case LED_TOGGLE:
+            return FN_LED_WHITE;
+        case K656_LINK_BT:
+        case KC_VOLU:
+        case KC_VOLD:
+            return FN_LED_BLUE;
+        case K656_LINK_24G:
+        case KC_MPLY:
+            return FN_LED_GREEN;
+        case KC_MUTE:
+            return FN_LED_RED;
+        case KC_MPRV:
+        case KC_MNXT:
+        case LED_SPD_DN:
+        case LED_SPD_UP:
+            return FN_LED_MAGENTA;
+        case KC_CALC:
+            return FN_LED_ORANGE;
+        case LED_SOLID:
+        case LED_HORIZ:
+        case LED_VERT:
+        case LED_RADIAL:
+            return FN_LED_CYAN;
+        case LED_BRI_DN:
+        case LED_BRI_UP:
+            return FN_LED_YELLOW;
+        case LED_HUE_DN:
+            return FN_LED_HUE_DN;
+        case LED_HUE_UP:
+            return FN_LED_HUE_UP;
+        default:
+            return FN_LED_NONE;
+    }
+}
 
 static void led_key(uint16_t keycode)
 {
@@ -97,6 +141,7 @@ static void led_key(uint16_t keycode)
 bool layout_process_record(uint16_t keycode, bool key_pressed)
 {
     if (keycode == FN) {
+        k656_led_fn(key_pressed);
         if (key_pressed) {
             fn_alone = true;
         } else if (fn_alone) {
