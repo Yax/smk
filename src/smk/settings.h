@@ -1,5 +1,7 @@
 #pragma once
 
+#include "kbdef.h"
+#include "user_settings.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -31,7 +33,8 @@ void settings_task(void);
 // of the settings sector), only if the settings differ from the record in flash.
 // So a run of changes costs one flash write, and a change taken back costs none.
 // A power loss in the wait loses the change. Main loop only. Other boards call
-// settings_mark_dirty() and do not have these functions.
+// settings_mark_dirty().
+#ifdef SETTINGS_SAVE_DELAY_MS
 
 // After any change of user_settings.
 void settings_changed(void);
@@ -42,8 +45,11 @@ bool settings_saved(void);
 // main.c, once at boot: from here on user_settings counts as saved.
 void settings_restored(void);
 
-void settings_save_pre(void);
-void settings_save_post(void);
+#else
+
+#    define settings_restored() ((void)0)
+
+#endif
 
 #if DEBUG == 1
 void settings_dump(void);

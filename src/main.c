@@ -13,7 +13,6 @@
 #include "user_init.h"
 #include "indicators.h"
 #include "kb.h"
-#include "kbdef.h"
 #include "settings.h"
 #include "tick.h"
 #include "sleep.h"
@@ -52,9 +51,7 @@ static void restore_settings(void)
         indicators_apply_defaults();
     }
     indicators_validate_settings();
-#ifdef SETTINGS_SAVE_DELAY_MS
     settings_restored();
-#endif
 }
 
 #ifdef RF_ENABLED
