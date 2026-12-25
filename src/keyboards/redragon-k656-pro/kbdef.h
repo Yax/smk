@@ -50,6 +50,9 @@
 #    define TICK_SLOTS    4
 #    define TIMER_TICK_US (LED_SLOT_US * TICK_SLOTS)
 
+// Wait after the last settings change before the flash write (smk/settings.h).
+#    define SETTINGS_SAVE_DELAY_MS 5000
+
 // Idle sleep (user_sleep.c): seconds without a key change, counted in the main
 // loop. smk/sleep.c counts "frames": here one per second.
 #    define SLEEP_STEP_TICKS TIMER_TICKS(1000)

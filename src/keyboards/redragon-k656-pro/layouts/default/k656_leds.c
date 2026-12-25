@@ -18,11 +18,8 @@
 // in user_settings: led_effect (FX_OFF = off), led_brightness 0-4, led_speed 0-4,
 // led_color 0-14 = hue, 15 = white. Defaults: solid, white, level 4, speed 2.
 //
-// Settings save, as the K530: an LED key starts a wait of 5 s and each later LED
-// key starts it again. At its end the main loop saves (one erase and write of
-// the settings sector, settings_task()), only if the settings differ from the
-// record in flash. Nothing else writes flash. A power loss in the wait loses the
-// change.
+// Settings save: 5 s after the last LED key (settings_changed(), smk/settings.h).
+// Nothing else writes flash.
 //
 // Indicators as stock (re/k656/NOTES.md 13), one pass each 10 ms. Left out:
 // the start animation, the Caps / Num acknowledge blinks, record mode, and the
@@ -56,8 +53,6 @@ _Static_assert(LED_GEOMETRY_ROWS == MATRIX_ROWS && LED_GEOMETRY_COLS == LED_SLOT
 // about 16, 8, 4, 2, 1 s.
 #define PHASE_INC(speed) (uint8_t)(4 << (speed))
 
-#define SAVE_TICKS TIMER_TICKS(5000)
-_Static_assert(5000 * 1000UL / TIMER_TICK_US < 0x8000, "the save wait must stay well inside the 16-bit time base");
 // The record: sector 0x76, below the app marker sector of the bootloader.
 _Static_assert(FLASH_CFG_ADDR == 0xEC00 && FLASH_CFG_SIZE == 0x200 && FLASH_MARKER_ADDR == 0xEE00, "settings sector moved");
 
@@ -85,10 +80,6 @@ static uint16_t paint_scale;          // LEVEL_SCALE x level of this frame
 static uint16_t phase;                // high byte: added to the wheel index
 static uint16_t frame_mark;
 static uint8_t  effect_on; // the effect Fn + numpad 0 turns back on
-
-static user_settings_t saved; // the settings as the flash record holds them (or the boot defaults)
-static bool            save_wait;
-static uint16_t        save_mark;
 
 static uint8_t          rgb[3];
 static __xdata uint16_t val[3];
@@ -129,20 +120,8 @@ static uint8_t  conn_bits;
 // Each LED key ends here, and a new Bluetooth slot (wireless.c).
 void k656_settings_changed(void)
 {
-    repaint   = true;
-    save_mark = timer_read();
-    save_wait = true;
-}
-
-static void save_task(void)
-{
-    if (save_wait && timer_elapsed(save_mark) >= SAVE_TICKS) {
-        save_wait = false;
-        if (memcmp(&user_settings, &saved, sizeof(saved)) != 0) {
-            memcpy(&saved, &user_settings, sizeof(saved));
-            settings_mark_dirty();
-        }
-    }
+    repaint = true;
+    settings_changed();
 }
 
 // Around the flash write (settings_save(), main loop; interrupts off in the
@@ -349,7 +328,6 @@ void indicators_validate_settings()
     if (user_settings.led_color > HUE_WHITE) {
         user_settings.led_color = HUE_WHITE;
     }
-    memcpy(&saved, &user_settings, sizeof(saved));
     effect_on = user_settings.led_effect < FX_OFF ? user_settings.led_effect : FX_SOLID;
 
     paint_first_frame();
@@ -359,7 +337,6 @@ void k656_leds_init(void)
 {
     dark         = false;
     fn_held      = false;
-    save_wait    = false;
     repaint      = false;
     paint_col    = LED_SLOTS;
     paint_fx     = FX_OFF;
@@ -538,5 +515,4 @@ void k656_leds_task(void)
         pass();
     }
     backlight_task();
-    save_task();
 }
