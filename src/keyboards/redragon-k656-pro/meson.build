@@ -53,7 +53,7 @@ keyboards += {
                 'src' : files('layouts/minimal/layout.c'),
             },
             # LED wiring check: one LED position at a time, or all LEDs in one
-            # colour. The only image that starts the PWM (leds.c).
+            # colour. Its own LED drive (leds.c).
             'ledwalk' : {
                 'dir' : kb_dir / 'layouts/ledwalk',
                 'src' : files('leds.c', 'layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),

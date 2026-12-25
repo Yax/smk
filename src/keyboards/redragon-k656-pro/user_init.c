@@ -86,8 +86,8 @@ void user_gpio_init()
 
 // All BK3632 radio pins, only here: the state the stock firmware leaves them in
 // between two frames. MOT, MOSI, SCK and CS are inputs with the latch high, MISO
-// and ACK are inputs; none has a pull-up. Nothing drives the radio in this
-// firmware.
+// and ACK are inputs; none has a pull-up. In `minimal` and `ledwalk` nothing
+// drives the radio after this; in `default` only k656_link.c does.
 static void radio_pins_idle(void)
 {
     GPIO_HIGH(0, (uint8_t)(RF_BB_SPI_MOT_P0_2 | RF_BB_SPI_MOSI_P0_4));
@@ -103,8 +103,9 @@ static void radio_pins_idle(void)
     GPIO_PULLUP_OFF(7, RF_BB_SPI_CS_P7_5);
 }
 
-// PWM is never started. 0 = the reset value: channel off, pin output (SS) off,
-// MOD = 0, so the pin is a GPIO.
+// 0 = the reset value: channel off, pin output (SS) off, MOD = 0, so the pin is
+// a GPIO. `minimal` never starts the PWM; `ledwalk` (leds.c) and `default`
+// (layouts/default/indicators.c) start it later, with the tick.
 static void pwm_off(void)
 {
     PWM00CON = PWM_CON_OFF;
