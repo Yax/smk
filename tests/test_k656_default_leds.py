@@ -21,7 +21,7 @@ from devices import K656Sim, K656_COL_PIN, P0, P7, PORT_CR
 FIRMWARE = os.environ.get("SMK_K656_FIRMWARE") or find_board_firmware("redragon-k656-pro", "default")
 
 SLOTS = 19        # kbdef.h LED_SLOTS
-PERIOD = 1440     # kbdef.h LED_PERIOD
+PERIOD = 1440     # kbdef.h LED_SLOT_PERIOD
 CAP = 796         # 796 / (19 x 1440) = 2.91 %, stock's maximum
 START_MAX = 89    # DUTY1 of the last channel
 PWM_EN, PWM_MOD, PWM_SS = 0x80, 0x10, 0x08

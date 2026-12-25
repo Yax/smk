@@ -199,7 +199,7 @@ static void paint_start(void)
 static void paint_one(void)
 {
     if (key_rows[paint_col] & (uint8_t)(1 << paint_row)) {
-        const uint8_t f = paint_fn ? k656_fn_led(paint_col, paint_row) : FN_LED_NONE;
+        const uint8_t f = paint_fn ? k656_fn_key_color(paint_col, paint_row) : FN_LED_NONE;
 
         if (f != FN_LED_NONE) {
             fn_val_set(f);

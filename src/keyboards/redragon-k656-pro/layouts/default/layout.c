@@ -50,7 +50,7 @@ _Static_assert(LINK_KEY_LAST + 1 == LED_KEY_FIRST && LED_KEY_LAST + 1 == KEYCODE
 const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     [0] = K656_BASE_LAYER(FN),
     // Fn: only these keys. Fn tapped alone = Menu (layout_process_record()).
-    // While Fn is held each of them shows a colour (k656_fn_led()); KC_NO = dark.
+    // While Fn is held each of them shows a colour (k656_fn_key_color()); KC_NO = dark.
     [1] = LAYOUT_100_ANSI(
         K656_LINK_USB, K656_LINK_BT1, K656_LINK_BT2, K656_LINK_BT3, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, LED_HUE_DN, LED_HUE_UP, LED_BRI_DN,
@@ -68,7 +68,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 static bool fn_alone, menu_down;
 
 // Fn held: the colour that shows the Fn function of the key at this position.
-uint8_t k656_fn_led(uint8_t col, uint8_t row)
+uint8_t k656_fn_key_color(uint8_t col, uint8_t row)
 {
     switch (keymaps[1][row][col]) {
         case KC_NO:

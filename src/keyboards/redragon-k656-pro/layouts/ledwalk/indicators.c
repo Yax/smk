@@ -31,7 +31,7 @@ void indicators_init()
     walk_all   = 0;
     all_col    = 0;
 
-    leds_init();
+    walk_leds_init();
 }
 
 // Space: column, then colour, then row; wraps from the last position to the first.
@@ -39,11 +39,11 @@ void walk_next(void)
 {
     __critical
     {
-        if (++walk_col >= LED_COLS) {
+        if (++walk_col >= WALK_COLS) {
             walk_col = 0;
-            if (++walk_color >= LED_COLORS) {
+            if (++walk_color >= WALK_COLORS) {
                 walk_color = 0;
-                if (++walk_row >= LED_ROWS) {
+                if (++walk_row >= WALK_ROWS) {
                     walk_row = 0;
                 }
             }
@@ -59,12 +59,12 @@ void walk_prev(void)
         if (walk_col) {
             walk_col--;
         } else {
-            walk_col = LED_COLS - 1;
+            walk_col = WALK_COLS - 1;
             if (walk_color) {
                 walk_color--;
             } else {
-                walk_color = LED_COLORS - 1;
-                walk_row   = walk_row ? (uint8_t)(walk_row - 1) : (uint8_t)(LED_ROWS - 1);
+                walk_color = WALK_COLORS - 1;
+                walk_row   = walk_row ? (uint8_t)(walk_row - 1) : (uint8_t)(WALK_ROWS - 1);
             }
         }
     }
@@ -93,20 +93,20 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
     current_step;
 
     if (!walk_all) {
-        leds_show(walk_col, walk_row, walk_color);
+        walk_leds_show(walk_col, walk_row, walk_color);
         return true;
     }
 
-    if (++all_col >= LED_COLS) {
+    if (++all_col >= WALK_COLS) {
         all_col = 0;
     }
-    leds_show(all_col, LED_ROW_ALL, walk_color);
-    return all_col == LED_COLS - 1;
+    walk_leds_show(all_col, WALK_ROW_ALL, walk_color);
+    return all_col == WALK_COLS - 1;
 }
 
 void indicators_pwm_disable()
 {
-    leds_off();
+    walk_leds_off();
 }
 
 void indicators_pwm_enable()

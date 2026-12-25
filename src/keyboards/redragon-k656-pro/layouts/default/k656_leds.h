@@ -42,4 +42,4 @@ enum {
     FN_LED_HUE_DN, // the solid colour one hue step down / up
     FN_LED_HUE_UP,
 };
-uint8_t k656_fn_led(uint8_t col, uint8_t row);
+uint8_t k656_fn_key_color(uint8_t col, uint8_t row);

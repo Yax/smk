@@ -41,8 +41,8 @@
 // Its tick (layouts/default/indicators.c) has no Timer 2 pattern. One column
 // (LEDs and keys) per PWM period of 240 us, columns 0-18 = one frame of 4.56 ms
 // (219 Hz). Debounce: 5 ms = 2 frames.
-#    define LED_PERIOD            1440 // PWM counts of 1/6 us
-#    define LED_SLOT_US           (LED_PERIOD / 6)
+#    define LED_SLOT_PERIOD       1440 // PWM counts of 1/6 us
+#    define LED_SLOT_US           (LED_SLOT_PERIOD / 6)
 #    define LED_SLOTS             19 // columns 19 and 20 have no LED (NOTES 11)
 #    define MATRIX_SCAN_PERIOD_US (LED_SLOT_US * LED_SLOTS)
 
