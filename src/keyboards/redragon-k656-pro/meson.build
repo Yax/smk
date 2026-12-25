@@ -19,6 +19,12 @@ keyboards += {
             'kb.c',
         ),
         'layouts' : {
+            # The full image, stage 1: stock Windows layer, a small Fn layer,
+            # wireless by the mode switch. LEDs off as in `minimal`, no sleep.
+            'default' : {
+                'dir' : kb_dir / 'layouts/default',
+                'src' : files('layouts/default/layout.c'),
+            },
             # Types over USB, all LEDs off, never writes the settings.
             'minimal' : {
                 'dir' : kb_dir / 'layouts/minimal',
