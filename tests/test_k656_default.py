@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Redragon K656 Pro, `default` image: safety while the radio code runs.
 
-The LEDs must stay off (PWM channels off, no PWM pin driven high) and the
-module's lines MISO and ACK must never become outputs, in every switch
-position, from the start sequence on. The radio is silent in the simulator
+The module's lines MISO and ACK must never become outputs, in every switch
+position, from the start sequence on. (LED safety: test_k656_default_leds.) The radio is silent in the simulator
 (no ACK, status bytes FF), so every retry loop of wireless.c runs. Wireless
 behaviour itself is checked on the board, not here.
 
@@ -52,12 +51,10 @@ class TestK656DefaultSafety(unittest.TestCase):
         cls.kb.close()
 
     def assert_safe(self, where):
+        # The LEDs run in this image: their safety during radio frames is in
+        # test_k656_default_leds (PWM off and columns high while the tick is
+        # held off).
         kb = self.kb
-        for port in (P1, P2, P3):
-            high = kb.get_sfr(port) & kb.get_sfr(PORT_CR[port]) & 0x3F
-            self.assertEqual(high, 0, f"{where}: PWM pins 0x{high:02x} of port 0x{port:02x} driven high")
-        cons = kb.get_xram(*PWM_CON_XRAM) + [kb.get_sfr(a) for a in PWM_CON_SFR]
-        self.assertEqual([c for c in cons if c & PWM_SS], [], f"{where}: PWM output on")
         self.assertEqual(kb.get_sfr(P0CR) & MISO_P0_3, 0, f"{where}: MISO is an output")
         self.assertEqual(kb.get_sfr(P4CR) & ACK_P4_1, 0, f"{where}: ACK is an output")
 
@@ -96,7 +93,7 @@ class TestK656DefaultSafety(unittest.TestCase):
         kb.cmd("delete")
         self.assertEqual(radio, FRAMES, "the radio code did not run")
 
-    def test_leds_off_and_radio_inputs(self):
+    def test_radio_inputs(self):
         for name, switch in SWITCH.items():
             with self.subTest(position=name):
                 self.run_radio(switch)

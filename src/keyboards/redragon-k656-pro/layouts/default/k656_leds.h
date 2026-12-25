@@ -1,0 +1,15 @@
+#pragma once
+
+// LEDs of the `default` image: the multiplex (indicators.c) and the backlight
+// colour, brightness and indicators (k656_leds.c). Nothing is saved.
+
+#include <stdint.h>
+
+// Values for the multiplex: keys R, G, B (0-1020); indicators, bit 0 R,
+// 1 G, 2 B. Write only with the interrupts off.
+extern volatile __xdata uint16_t k656_key_val[3];
+extern volatile uint8_t          k656_ind_c4r5;  // R Caps, G Num, B battery 4
+extern volatile uint8_t          k656_ind_c14r2; // connection R, G, B
+extern volatile uint8_t          k656_ind_c14r3; // R battery 2, G battery 3, B battery 1
+
+void k656_leds_init(void); // from indicators_init()

@@ -33,6 +33,13 @@
 #define MATRIX_DEBOUNCE_MS    5
 #define MATRIX_SCAN_PERIOD_US 1110
 
+// `default` image (layouts/default/indicators.c): two LED slots of one column
+// each between two key scans. The bound above still holds (the slots only add
+// time between scans).
+#ifdef K656_LEDS
+#    define LED_SUBFRAMES_PER_SCAN 2
+#endif
+
 // Row Pin Bits (input, pull-up, active low)
 #define KB_R0_P7_0 _P7_0
 #define KB_R1_P7_1 _P7_1

@@ -19,12 +19,20 @@ keyboards += {
             'kb.c',
         ),
         'layouts' : {
-            # The full image, stage 1: stock Windows layer, a small Fn layer,
-            # wireless by the mode switch. LEDs off as in `minimal`, no sleep.
+            # The full image: stock Windows layer, a small Fn layer, wireless
+            # by the mode switch, the backlight in one colour and the
+            # indicators (layouts/default/indicators.c), no sleep.
+            # ISP_LEDS_OFF: smk/usb.c turns the LEDs off before the ISP jump.
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
-                'src' : files('layouts/default/layout.c', 'wireless.c', 'k656_link.c'),
-                'cc_args' : ['-DK656_WIRELESS=1'],
+                'src' : files(
+                    'layouts/default/layout.c',
+                    'layouts/default/indicators.c',
+                    'layouts/default/k656_leds.c',
+                    'wireless.c',
+                    'k656_link.c',
+                ),
+                'cc_args' : ['-DK656_WIRELESS=1', '-DK656_LEDS=1', '-DISP_LEDS_OFF=1'],
             },
             # Types over USB, all LEDs off, never writes the settings.
             'minimal' : {
