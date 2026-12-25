@@ -10,6 +10,8 @@
 //   Bluetooth): the image is flashed over USB, and report 5 must always work.
 // - No Bluetooth names (cmd 08 / 04): the module keeps its names (NOTES 12).
 // - One Bluetooth slot (BT1). No cmd 03, no sleep (cmd 07 / 0B are never sent).
+// - Link keys (Fn + 1 / 4 / `) override the switch until it moves; pairing
+//   (Fn + 1 / 4 held 3 s) works in any position.
 // - No modifier blanking after key frames (5a.8).
 // - The 6-key part of the key frame only; its bitmap stays 0 (as on the bench).
 // Blocking waits as stock: d(n) = delay_ms(n), the key scan runs meanwhile.
@@ -25,9 +27,14 @@
 #define SCANS_PAIR_HOLD   2700 // ~3 s hold for pairing
 
 // conn_mode as stock: 0 USB, 1 2.4G, 2 Bluetooth.
-#define MODE_USB 0
-#define MODE_24G 1
-#define MODE_BT  2
+#define MODE_USB  K656_MODE_USB
+#define MODE_24G  K656_MODE_24G
+#define MODE_BT   K656_MODE_BT
+#define MODE_NONE 0xFF
+
+// Link numbers of cmd 01 (and of status b3 bits 5-6).
+#define LINK_24G 0
+#define LINK_BT1 1
 
 #define CMD_LINK     0x01
 #define CMD_KEYS     0x02
@@ -43,6 +50,7 @@ volatile uint16_t k656_scans;
 
 static uint8_t  conn_mode = MODE_USB; // where reports go; USB until the start is done
 static uint8_t  sw_mode   = MODE_USB; // the debounced switch
+static uint8_t  sel_mode  = MODE_NONE; // link key choice, until the switch moves
 static uint8_t  sw_raw, sw_equal;
 static uint16_t sw_mark, query_mark, send_mark;
 static bool     started;
@@ -51,9 +59,11 @@ static bool     started;
 static bool    rf_ready;
 static uint8_t link_state, link_num;
 
-// Pairing hold (Fn + 1 / Fn + 4).
+// Link key hold (Fn + 1 / Fn + 4). While set, the status read sends no
+// corrective cmd 01 (stock pair_request), up to the end of the pairing.
 static bool     pair_request;
-static uint8_t  pair_link;
+static bool     pair_done;
+static uint8_t  pair_mode;
 static uint16_t pair_mark;
 
 // Pending frames: the current state, sent at the next pass until an ACK.
@@ -100,7 +110,7 @@ static void nudge(void)
 
 static uint8_t mode_link(uint8_t mode)
 {
-    return mode == MODE_BT ? K656_LINK_BT1 : K656_LINK_24G;
+    return mode == MODE_BT ? LINK_BT1 : LINK_24G;
 }
 
 // Status read after a query (stock rf_status_read, 5a.3): a good reply sets
@@ -267,17 +277,21 @@ static void switch_poll(void)
         sw_raw   = raw;
         sw_equal = 0;
     } else if (sw_equal < SWITCH_EQUAL) {
-        if (++sw_equal == SWITCH_EQUAL) {
-            sw_mode = raw;
+        if (++sw_equal == SWITCH_EQUAL && raw != sw_mode) {
+            sw_mode  = raw;
+            sel_mode = MODE_NONE; // a switch move always decides
         }
     }
+}
+
+static uint8_t target_mode(void)
+{
+    return sel_mode != MODE_NONE ? sel_mode : sw_mode;
 }
 
 // Stock mode change (5a.6), without turning USB off or on.
 static void mode_change(uint8_t to)
 {
-    pair_request = false;
-
     if (to == MODE_USB) {
         release_frames(); // still in the wireless mode, as stock
         conn_mode = MODE_USB;
@@ -300,41 +314,55 @@ static void start(void)
     wait_ready();
     d(5);
     d(30);
-    if (sw_mode == MODE_USB) {
+    if (target_mode() == MODE_USB) {
         frame3(CMD_USB_MODE, 1, 0);
     } else {
-        conn_mode = sw_mode;
+        conn_mode = target_mode();
         link_set(0, mode_link(conn_mode));
     }
     query_mark = now();
 }
 
-// --- pairing ------------------------------------------------------------------
+// --- link keys ----------------------------------------------------------------
 
-void k656_wireless_pair_press(uint8_t link)
+void k656_wireless_link_press(uint8_t mode)
 {
-    if (!started || conn_mode == MODE_USB || mode_link(conn_mode) != link) {
+    if (mode == MODE_USB) {
+        sel_mode = MODE_USB;
+        return;
+    }
+    if (!started) {
+        sel_mode = mode; // no pairing before the start
         return;
     }
     pair_request = true;
-    pair_link    = link;
+    pair_done    = false;
+    pair_mode    = mode;
     pair_mark    = now();
 }
 
-// Released before 3 s: nothing is sent (one slot only, it is selected already).
-void k656_wireless_pair_release(void)
+// Released before 3 s: a tap, use that mode.
+void k656_wireless_link_release(uint8_t mode)
 {
+    if (pair_request && !pair_done && pair_mode == mode) {
+        sel_mode = mode;
+    }
     pair_request = false;
 }
 
+// Held 3 s: that mode, then as stock: R, cmd 01 with the pairing flag.
 static void pair_poll(void)
 {
-    if (!pair_request || (uint16_t)(now() - pair_mark) < SCANS_PAIR_HOLD) {
+    if (!pair_request || pair_done || (uint16_t)(now() - pair_mark) < SCANS_PAIR_HOLD) {
         return;
     }
-    // Stock: R, then cmd 01 with the pairing flag; the release sends nothing.
+    pair_done = true;
+    sel_mode  = pair_mode;
+    if (conn_mode != pair_mode) {
+        mode_change(pair_mode);
+    }
     release_frames();
-    link_set(1, pair_link);
+    link_set(1, mode_link(pair_mode));
     pair_request = false;
 }
 
@@ -343,6 +371,11 @@ static void pair_poll(void)
 bool k656_wireless_active(void)
 {
     return conn_mode != MODE_USB;
+}
+
+bool k656_wireless_keys_pending(void)
+{
+    return keys_pending;
 }
 
 void k656_wireless_send_report(__xdata report_keyboard_t *report)
@@ -422,8 +455,8 @@ void k656_wireless_task(void)
         return;
     }
 
-    if (sw_mode != conn_mode) {
-        mode_change(sw_mode);
+    if (target_mode() != conn_mode) {
+        mode_change(target_mode());
     }
 
     pair_poll();

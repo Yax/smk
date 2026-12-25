@@ -2,17 +2,21 @@
 // Wireless by the mode switch (wireless.c). No LED, no sleep, no settings write.
 #include "kbdef.h"
 #include "layout.h"
+#include "report.h"
 #include "user_layout.h"
 #ifdef K656_WIRELESS
 #    include "k656_wireless.h"
 #endif
 
-// Fn + 1 held 3 s (Bluetooth position): pair BT1. Fn + 4 held 3 s (2.4G
-// position): pair 2.4G. In any other position they do nothing.
+// Link keys (wireless.c): Fn + 1 = Bluetooth slot 1, Fn + 4 = 2.4G, Fn + ` =
+// USB, until the switch moves. Fn + 1 / Fn + 4 held 3 s: pairing on that link.
 enum {
-    K656_PAIR_BT  = QK_KB_0,
-    K656_PAIR_24G = QK_KB_1,
+    K656_LINK_BT  = QK_KB_0,
+    K656_LINK_24G = QK_KB_1,
+    K656_LINK_USB = QK_KB_2,
 };
+
+#define FN MO(1)
 
 // clang-format off
 
@@ -23,12 +27,13 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         KC_TAB,  KC_Q,    KC_W,    KC_E,    KC_R,    KC_T,    KC_Y,    KC_U,    KC_I,    KC_O,    KC_P,    KC_LBRC, KC_RBRC, KC_BSLS,          KC_P7,   KC_P8,   KC_P9,   KC_PPLS,
         KC_CAPS, KC_A,    KC_S,    KC_D,    KC_F,    KC_G,    KC_H,    KC_J,    KC_K,    KC_L,    KC_SCLN, KC_QUOT,          KC_ENT,           KC_P4,   KC_P5,   KC_P6,
         KC_LSFT, KC_Z,    KC_X,    KC_C,    KC_V,    KC_B,    KC_N,    KC_M,    KC_COMM, KC_DOT,  KC_SLSH,                   KC_RSFT, KC_UP,   KC_P1,   KC_P2,   KC_P3,   KC_PENT,
-        KC_LCTL, KC_LGUI, KC_LALT,                   KC_SPC,                    KC_RALT, MO(1),   KC_RCTL,                   KC_LEFT, KC_DOWN, KC_RGHT, KC_P0,   KC_PDOT
+        KC_LCTL, KC_LGUI, KC_LALT,                   KC_SPC,                    KC_RALT, FN,      KC_RCTL,                   KC_LEFT, KC_DOWN, KC_RGHT, KC_P0,   KC_PDOT
     ),
-    // Fn: only these keys. The rest (numpad included) is free for later.
+    // Fn: only these keys. The rest of the numpad is free for later. Fn tapped
+    // alone = Menu (layout_process_record()).
     [1] = LAYOUT_100_ANSI(
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
-        _______, K656_PAIR_BT, _______, _______, K656_PAIR_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______, _______, _______, _______,
+        K656_LINK_USB, K656_LINK_BT, _______, _______, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, _______, _______, _______,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______, _______, _______, _______,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          _______, _______, _______,
         _______, _______, _______, _______, _______, _______, _______, KC_MUTE, _______, _______, _______,                   _______, _______, _______, _______, _______, _______,
@@ -38,22 +43,58 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
 // clang-format on
 
+// Fn tapped alone: Menu, pressed here and released by layout_task() once the
+// press has gone out (wireless: its key frame got an ACK or was dropped).
+static bool fn_alone, menu_down;
+
 bool layout_process_record(uint16_t keycode, bool key_pressed)
 {
+    if (keycode == FN) {
+        if (key_pressed) {
+            fn_alone = true;
+        } else if (fn_alone) {
+            fn_alone = false;
+            add_key(KC_APP);
+            send_keyboard_report();
+            menu_down = true;
+        }
+        return true; // the layer key itself
+    }
+    if (key_pressed) {
+        fn_alone = false;
+    }
+
     switch (keycode) {
-        case K656_PAIR_BT:
-        case K656_PAIR_24G:
+        case K656_LINK_BT:
+        case K656_LINK_24G:
+        case K656_LINK_USB:
 #ifdef K656_WIRELESS
+        {
+            const uint8_t mode = keycode == K656_LINK_BT ? K656_MODE_BT : keycode == K656_LINK_24G ? K656_MODE_24G : K656_MODE_USB;
             if (key_pressed) {
-                k656_wireless_pair_press(keycode == K656_PAIR_BT ? K656_LINK_BT1 : K656_LINK_24G);
+                k656_wireless_link_press(mode);
             } else {
-                k656_wireless_pair_release();
+                k656_wireless_link_release(mode);
             }
+        }
 #else
             (void)key_pressed;
 #endif
             return false;
         default:
             return true;
+    }
+}
+
+void layout_task(void)
+{
+#ifdef K656_WIRELESS
+    if (menu_down && !k656_wireless_keys_pending()) {
+#else
+    if (menu_down) {
+#endif
+        menu_down = false;
+        del_key(KC_APP);
+        send_keyboard_report();
     }
 }
