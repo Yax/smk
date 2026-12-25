@@ -81,10 +81,6 @@ void early_isp_col_deselect(uint8_t col);
 #    define LED_SLOTS             19 // columns 19 and 20 have no LED (NOTES 11)
 #    define MATRIX_SCAN_PERIOD_US (LED_SLOT_US * LED_SLOTS)
 
-// The tick interrupt reads the rows and hands them in, one column at a time
-// (smk/matrix.h).
-#    define MATRIX_SCAN_FEED
-
 // Clock (smk/timer.h): one count each 4 slots = 0.96 ms.
 #    define TICK_SLOTS    4
 #    define TIMER_TICK_US (LED_SLOT_US * TICK_SLOTS)

@@ -7,11 +7,11 @@
 // sense). So ticks alternate between them, and this is where that interleave is
 // decided.
 
-// TICK_BOARD (cc_args): the image supplies tick_init(), tick_pause() and
-// tick_resume(), and the PWM0 interrupt handler, instead of tick.c's Timer 2
-// pattern. It never enables Timer 2; tick_dispatch() is empty then. How its
-// interrupt scans the keys is a separate switch: MATRIX_SCAN_FEED (matrix.h),
-// which only an image with TICK_BOARD can use.
+// TICK_BOARD (cc_args): the board's interrupt is the tick and it feeds the key
+// scan (matrix_scan_feed(), matrix.h). The image supplies tick_init(),
+// tick_pause() and tick_resume(), and the PWM0 interrupt handler, instead of
+// tick.c's Timer 2 pattern. It never enables Timer 2; tick_dispatch() is empty
+// then.
 
 void tick_init(void);
 

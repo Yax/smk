@@ -208,7 +208,7 @@ static void scan_commit(void)
 
 #endif // DEBOUNCE_SCANS
 
-#ifdef MATRIX_SCAN_FEED // kbdef.h: the board's interrupt hands in the rows (matrix.h)
+#ifdef TICK_BOARD // the board's interrupt hands in the rows (matrix.h)
 
 void matrix_scan_feed(uint8_t col, uint8_t rows)
 {
@@ -253,7 +253,7 @@ void matrix_scan_full(void)
     scan_commit();
 }
 
-#endif // MATRIX_SCAN_FEED
+#endif // TICK_BOARD
 
 uint8_t matrix_task()
 {
