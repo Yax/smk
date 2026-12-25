@@ -27,8 +27,10 @@
 #define MATRIX_DEBOUNCE_MS    5
 #define MATRIX_SCAN_PERIOD_US 870
 
-// Board time base: key scans since boot, one byte (user_matrix.c), so 255
-// scans span about 240 ms. Written only by the scan interrupt: a main-loop
+// Key scans since boot, one byte (user_matrix.c), so 255 scans span about
+// 240 ms. For short waits in whole scans: the frame slots (wireless.c), the
+// steps of the state dump (dump.c) and the Fn2 tap (layout.c). General timing
+// uses the clock (smk/timer.h). Written only by the scan interrupt: a main-loop
 // read is atomic.
 extern volatile uint8_t k530_scan_count;
 #define K530_SCANS_SINCE(mark) ((uint8_t)(k530_scan_count - (mark)))
