@@ -22,6 +22,5 @@ void k656_settings_changed(void)
 void k656_settings_factory_reset(void)
 {
     indicators_apply_defaults();
-    k656_backlight_set_toggle_effect();
     k656_settings_changed();
 }

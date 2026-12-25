@@ -45,7 +45,7 @@ static uint8_t  paint_fx;             // effect of this frame
 static uint16_t paint_scale;          // LEVEL_SCALE x level of this frame
 static uint16_t phase;                // high byte: added to the wheel index
 static uint16_t frame_mark;
-static uint8_t  effect_on; // the effect Fn + numpad 0 turns back on
+static uint8_t  effect_on = FX_SOLID; // the effect Fn + numpad 0 turns back on
 
 static uint8_t          rgb[3];
 static __xdata uint16_t val[3];
@@ -176,13 +176,17 @@ void k656_led_fn(bool held)
 void k656_led_effect(uint8_t fx)
 {
     user_settings.led_effect = fx;
-    effect_on                = fx;
     k656_settings_changed();
 }
 
 void k656_led_toggle(void)
 {
-    user_settings.led_effect = user_settings.led_effect < FX_OFF ? FX_OFF : effect_on;
+    if (user_settings.led_effect < FX_OFF) {
+        effect_on                = user_settings.led_effect;
+        user_settings.led_effect = FX_OFF;
+    } else {
+        user_settings.led_effect = effect_on;
+    }
     k656_settings_changed();
 }
 
@@ -231,11 +235,6 @@ void k656_backlight_paint_now(void)
 void k656_backlight_repaint(void)
 {
     repaint = true;
-}
-
-void k656_backlight_set_toggle_effect(void)
-{
-    effect_on = user_settings.led_effect < FX_OFF ? user_settings.led_effect : FX_SOLID;
 }
 
 void k656_backlight_force_off(bool off)

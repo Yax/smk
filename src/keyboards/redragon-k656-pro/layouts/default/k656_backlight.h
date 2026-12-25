@@ -22,10 +22,6 @@ void k656_backlight_repaint(void);
 // starts only after the wait for the USB host.
 void k656_backlight_paint_now(void);
 
-// Sets the effect that Fn + numpad 0 turns back on to the one in user_settings
-// (solid if that is off). After the settings were loaded or reset.
-void k656_backlight_set_toggle_effect(void);
-
 // true = off whatever the settings say (low battery). The Fn colours stay.
 void k656_backlight_force_off(bool off);
 

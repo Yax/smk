@@ -50,7 +50,6 @@ void indicators_validate_settings()
     if (user_settings.led_color > K656_HUE_WHITE) {
         user_settings.led_color = K656_HUE_WHITE;
     }
-    k656_backlight_set_toggle_effect();
 
     k656_backlight_paint_now();
 }
