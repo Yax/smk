@@ -186,7 +186,7 @@ class TestK656Keys(K656Case):
         self.assertEqual(len({usage(k) for k in K656_KEYS}), 100)
 
     def test_every_key(self):
-        """With K530Sim.drive(), which is much faster: it takes the column from
+        """With kb.drive(), which is much faster: it takes the column from
         the number the scan selects. TestK656ColumnPins checks that each number
         drives the right pin."""
         kb = self.kb

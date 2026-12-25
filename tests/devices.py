@@ -596,29 +596,20 @@ class KeyMatrix:
         sess.set_pin(P5, p5)
 
 
-class K530Sim(Air60Sim):
-    """A UcsimSession wired up as the Redragon K530 Pro: 14 columns, a strict
-    key matrix (a column counts as driven only as an output with its latch low)
-    and the cable-detect input P7.5. There is no CONN_MODE switch; boot() leaves
-    P5 alone. `firmware` defaults to the built redragon-k530-pro default
-    layout; any K530 hex works."""
+class RedragonSim(Air60Sim):
+    """What the Redragon K530 Pro and K656 Pro sessions share: boot, the power-on
+    ISP check and the key scan helpers. There is no CONN_MODE switch; boot()
+    leaves P5 alone.
 
-    # Key debounce (kbdef.h MATRIX_DEBOUNCE_MS 5, MATRIX_SCAN_PERIOD_US 870):
-    # a change reaches matrix_task() DEBOUNCE_SCANS scans after the first scan
-    # that reads it, if it stays put. The key helpers run SETTLE_SCANS scans by
-    # default, so a press or release is through before they return.
-    DEBOUNCE_SCANS = 6
-    SETTLE_SCANS = DEBOUNCE_SCANS + 2
-    SCAN_READS = 14 * 2   # row reads per scan: two samples per column
+    A board class sets `self.matrix` (a strict KeyMatrix with its pins: a column
+    counts as driven only as an output with its latch low) and:
+      DEBOUNCE_SCANS  scans until a stable change reaches matrix_task()
+      SETTLE_SCANS    scans the key helpers run by default, so that a press or
+                      release is through before they return
+      SCAN_READS      row reads per scan"""
 
-    def __init__(self, firmware=None, sim=None):
-        firmware = firmware or find_board_firmware("redragon-k530-pro")
-        if firmware is None:
-            # Never fall back to Air60Sim's default (the nuphy hex).
-            raise FileNotFoundError("no redragon-k530-pro firmware .hex (build it: "
-                                    "meson compile -C build redragon-k530-pro_default_smk.hex)")
+    def __init__(self, firmware, sim=None):
         super().__init__(firmware, sim)
-        self.matrix = KeyMatrix(strict=True, col_pin=K530_COL_PIN)
         self.set_usb_sof(True)
 
     def boot(self):
@@ -640,27 +631,6 @@ class K530Sim(Air60Sim):
         if "usb_take_sof" in self.sym:
             self.cmd("set mem rom 0x%x 0x75 0x82 0x%02x 0x22"   # MOV DPL,#present; RET
                      % (self.sym["usb_take_sof"], 1 if present else 0))
-
-    def set_k1(self, a, b):
-        """K1 mode switch levels: P1.0 (a; P1 reads its latch here, the
-        firmware never writes bit 0) and P5.6 (b, staged with the key matrix).
-        (1, 1) 2.4G, (1, 0) BT1, (0, 1) BT2."""
-        p1 = self.get_sfr(P1)
-        self.set_sfr(P1, (p1 | 1) if a else (p1 & ~1))
-        if b:
-            self.matrix.p5_idle |= 1 << 6
-        else:
-            self.matrix.p5_idle &= ~(1 << 6)
-        self.set_pin(P5, self.matrix.p5_idle)
-
-    def set_cable(self, present):
-        """Present (or remove) USB cable power on P7.5, now and on every later
-        row read."""
-        if present:
-            self.matrix.p7_idle |= 1 << K530_CABLE_BIT
-        else:
-            self.matrix.p7_idle &= ~(1 << K530_CABLE_BIT)
-        self.set_pin(P7, self.matrix.p7_idle)
 
     # ISP entry of the stock bootloader.
     # Not part of the smk image: a breakpoint there catches the jump.
@@ -780,10 +750,53 @@ class K530Sim(Air60Sim):
             raise AssertionError("main loop did not come round (stopped at %r)" % (self.stopped_at(out),))
 
 
-class K656Sim(K530Sim):
-    """K530Sim with the pins of the Redragon K656 Pro: 19 columns, 6 rows, the
-    cable detect on P4.4 and the mode switch on P5.5 / P5.6. `firmware`
-    defaults to the built redragon-k656-pro minimal layout."""
+class K530Sim(RedragonSim):
+    """The Redragon K530 Pro: 14 columns, 5 rows, the cable detect on P7.5 and
+    the K1 mode switch on P1.0 / P5.6. `firmware` defaults to the built
+    redragon-k530-pro default layout; any K530 hex works."""
+
+    # Key debounce (kbdef.h MATRIX_DEBOUNCE_MS 5, MATRIX_SCAN_PERIOD_US 870):
+    # a change reaches matrix_task() DEBOUNCE_SCANS scans after the first scan
+    # that reads it, if it stays put.
+    DEBOUNCE_SCANS = 6
+    SETTLE_SCANS = DEBOUNCE_SCANS + 2
+    SCAN_READS = 14 * 2   # row reads per scan: two samples per column
+
+    def __init__(self, firmware=None, sim=None):
+        firmware = firmware or find_board_firmware("redragon-k530-pro")
+        if firmware is None:
+            # Never fall back to Air60Sim's default (the nuphy hex).
+            raise FileNotFoundError("no redragon-k530-pro firmware .hex (build it: "
+                                    "meson compile -C build redragon-k530-pro_default_smk.hex)")
+        super().__init__(firmware, sim)
+        self.matrix = KeyMatrix(strict=True, col_pin=K530_COL_PIN)
+
+    def set_k1(self, a, b):
+        """K1 mode switch levels: P1.0 (a; P1 reads its latch here, the
+        firmware never writes bit 0) and P5.6 (b, staged with the key matrix).
+        (1, 1) 2.4G, (1, 0) BT1, (0, 1) BT2."""
+        p1 = self.get_sfr(P1)
+        self.set_sfr(P1, (p1 | 1) if a else (p1 & ~1))
+        if b:
+            self.matrix.p5_idle |= 1 << 6
+        else:
+            self.matrix.p5_idle &= ~(1 << 6)
+        self.set_pin(P5, self.matrix.p5_idle)
+
+    def set_cable(self, present):
+        """Present (or remove) USB cable power on P7.5, now and on every later
+        row read."""
+        if present:
+            self.matrix.p7_idle |= 1 << K530_CABLE_BIT
+        else:
+            self.matrix.p7_idle &= ~(1 << K530_CABLE_BIT)
+        self.set_pin(P7, self.matrix.p7_idle)
+
+
+class K656Sim(RedragonSim):
+    """The Redragon K656 Pro: 19 columns, 6 rows, the cable detect on P4.4 and
+    the mode switch on P5.5 / P5.6. `firmware` defaults to the built
+    redragon-k656-pro minimal layout."""
 
     DEBOUNCE_SCANS = 5    # 5000 us / kbdef.h MATRIX_SCAN_PERIOD_US, rounded up
     SETTLE_SCANS = DEBOUNCE_SCANS + 2
@@ -802,9 +815,6 @@ class K656Sim(K530Sim):
         """The K656 key matrix, all keys up."""
         return KeyMatrix(strict=True, col_pin=K656_COL_PIN, row_pin=K656_ROW_PIN)
 
-    def set_k1(self, a, b):
-        raise NotImplementedError("the K656 has no K1 switch: use set_switch()")
-
     def set_switch(self, p55, p56):
         """Mode switch levels, now and on every later row read: (1, 1) USB,
         (0, 1) 2.4G, (1, 0) Bluetooth."""
@@ -817,7 +827,7 @@ class K656Sim(K530Sim):
 
 
 def power_on(pressed=(), release_after=None, firmware=None, sess=None, **kw):
-    """Power the K530 on with `pressed` keys held; see K530Sim.power_on.
+    """Power the K530 on with `pressed` keys held; see RedragonSim.power_on.
     Returns ("isp" | "app", sess). Pass `sess` to reuse one simulator across
     calls (each call resets it); otherwise a new K530Sim is opened on
     `firmware` (default: the built default layout) and the caller closes it."""
