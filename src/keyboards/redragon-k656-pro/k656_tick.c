@@ -1,6 +1,4 @@
 #include "k656_tick.h"
-#include "k656_backlight.h"
-#include "k656_status_leds.h"
 #include "indicators.h"
 #include "kbdef.h"
 #include "gpio.h"
@@ -11,12 +9,10 @@
 #include "timer.h"
 #include "user_matrix.h"
 #include <stdint.h>
-#include <stdbool.h>
 
 // Tick of the `default` image (TICK_BOARD, smk/tick.h): LED multiplex, key scan
 // and time base, one column per PWM period, all in the PWM0 period interrupt.
-// The PWM groups run free. What the LEDs show: k656_backlight.c (keys) and
-// k656_status_leds.c.
+// The PWM groups run free. k656_led_write() sets what the LEDs show.
 //
 // An LED is on while its column is low AND its PWM pin is high. Nothing but
 // the PWM duty limits the current, so these rules protect the LEDs:
@@ -172,9 +168,11 @@ void pwm_interrupt_handler(void) __interrupt(PWM_VECTOR)
     }
 }
 
-static void frame_clear(void)
+void k656_leds_clear(void)
 {
     static __xdata uint16_t off[3];
+
+    tick_leds_off();
 
     off[0] = off[1] = off[2] = 0;
     for (uint8_t col = 0; col < LED_SLOTS; col++) {
@@ -182,14 +180,6 @@ static void frame_clear(void)
             k656_led_write(col, row, off);
         }
     }
-}
-
-void indicators_init()
-{
-    tick_leds_off();
-    k656_backlight_init();
-    k656_status_leds_init();
-    frame_clear(); // before the tick starts
 }
 
 // Starts dark: all columns high, all duties off. The first interrupt reads idle

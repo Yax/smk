@@ -3,6 +3,7 @@
 #include "k656_tick.h"
 #include "k656_wireless.h"
 #include "kbdef.h"
+#include "indicators.h"
 #include "keyboard.h"
 #include "timer.h"
 #include <stdint.h>
@@ -208,7 +209,7 @@ void k656_status_leds_task(void)
     }
 }
 
-void k656_status_leds_init(void)
+static void status_leds_init(void)
 {
     pass_mark    = 0;
     cable        = P4 & CABLE_DETECT_P4_4;
@@ -223,4 +224,12 @@ void k656_status_leds_init(void)
     blink_count  = 0;
     blink_on     = false;
     conn_bits    = 0;
+}
+
+// main.c, once at boot, before the tick starts: the LEDs of the whole image.
+void indicators_init()
+{
+    k656_leds_clear();
+    k656_backlight_init();
+    status_leds_init();
 }
