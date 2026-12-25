@@ -14,6 +14,7 @@
 
 #define K656_LEVEL_DEFAULT 4
 #define K656_SPEED_DEFAULT 2
+#define K656_SLOT_DEFAULT  1 // Bluetooth slot, 1-3
 
 // main.c, once at boot, before the tick starts: the LEDs of the whole image.
 void indicators_init()
@@ -31,6 +32,7 @@ void indicators_apply_defaults()
     user_settings.led_brightness = K656_LEVEL_DEFAULT;
     user_settings.led_speed      = K656_SPEED_DEFAULT;
     user_settings.led_color      = K656_HUE_WHITE;
+    user_settings.rf_link        = K656_SLOT_DEFAULT;
 }
 
 // main.c, once at boot, always. This is the first point where the settings are
@@ -48,6 +50,9 @@ void indicators_validate_settings()
     }
     if (user_settings.led_color > K656_HUE_WHITE) {
         user_settings.led_color = K656_HUE_WHITE;
+    }
+    if (user_settings.rf_link < 1 || user_settings.rf_link > 3) {
+        user_settings.rf_link = K656_SLOT_DEFAULT;
     }
 
     k656_backlight_paint_now();

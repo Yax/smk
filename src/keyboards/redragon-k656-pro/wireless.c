@@ -42,9 +42,8 @@
 
 #define K656_MODE_NONE 0xFF // sel_mode: no link key choice
 
-// Link numbers of cmd 01 (and of status b3 bits 5-6).
+// Link number of cmd 01 (and of status b3 bits 5-6); 1-3 are the Bluetooth slots.
 #define LINK_24G 0
-#define LINK_BT1 1
 
 #define KEY_SLOTS 5 // key codes in the cmd 02 frame
 
@@ -70,14 +69,13 @@ static bool     started;
 
 // Status reply fields (5a.9).
 static bool    rf_ready;
-static uint8_t link_state, link_num;
+static uint8_t link_state;
 static uint8_t battery_level = K656_BATTERY_UNKNOWN; // 0-15 after the first good reply
 static uint8_t rf_host_leds;                         // b3 bits 0-2: host Num, Caps, Scroll
 
 // Link key hold (Fn + F1-F4). While set, the status read sends no
 // corrective cmd 01 (stock pair_request), up to the end of the pairing.
 static bool     pair_request;
-static bool     pair_done;
 static uint8_t  pair_mode, pair_slot;
 static uint16_t pair_mark;
 static bool     pairing; // the last link command asked for pairing, and no connection since
@@ -113,15 +111,9 @@ static bool nudge(void)
     return frame3(BK3632_CMD_NUDGE, 0, 0);
 }
 
-static uint8_t bt_slot(void)
-{
-    const uint8_t s = user_settings.rf_link;
-    return (s >= 1 && s <= 3) ? s : LINK_BT1;
-}
-
 static uint8_t mode_link(uint8_t mode)
 {
-    return mode == K656_MODE_BT ? bt_slot() : LINK_24G;
+    return mode == K656_MODE_BT ? user_settings.rf_link : LINK_24G;
 }
 
 // Status read after a query (stock rf_status_read, 5a.3): a good reply sets
@@ -134,7 +126,6 @@ static void status_read(void)
     if (status[0] == STATUS_HEAD && status[1] == STATUS_SUM(status)) {
         rf_ready   = STATUS_READY(status);
         link_state = STATUS_LINK_STATE(status);
-        link_num   = STATUS_LINK_NUM(status);
         if (link_state == K656_LINK_STATE_CONNECTED) {
             pairing = false;
         }
@@ -146,7 +137,8 @@ static void status_read(void)
                 frame3(BK3632_CMD_USB_MODE, 1, 0);
             }
         } else if (!pair_request) {
-            const uint8_t want = mode_link(conn_mode);
+            const uint8_t link_num = STATUS_LINK_NUM(status);
+            const uint8_t want     = mode_link(conn_mode);
             if (link_num != want || link_state == K656_LINK_STATE_NONE) {
                 frame3(BK3632_CMD_LINK, 0, want);
                 pairing = false;
@@ -218,7 +210,7 @@ static void link_set(uint8_t pair, uint8_t link)
 // Links the module to conn_mode, in Bluetooth on the slot of the settings.
 static void link_apply(uint8_t pair)
 {
-    bt_applied = bt_slot();
+    bt_applied = user_settings.rf_link;
     link_set(pair, mode_link(conn_mode));
 }
 
@@ -404,7 +396,7 @@ static void start(void)
 static void select(uint8_t mode, uint8_t slot)
 {
     sel_mode = mode;
-    if (mode == K656_MODE_BT && slot != bt_slot()) {
+    if (mode == K656_MODE_BT && slot != user_settings.rf_link) {
         user_settings.rf_link = slot;
         k656_settings_changed();
     }
@@ -417,7 +409,6 @@ void k656_wireless_link_press(uint8_t mode, uint8_t slot)
         return;
     }
     pair_request = true;
-    pair_done    = false;
     pair_mode    = mode;
     pair_slot    = slot;
     pair_mark    = timer_read();
@@ -426,7 +417,7 @@ void k656_wireless_link_press(uint8_t mode, uint8_t slot)
 // Released before 3 s: a tap, use that mode.
 void k656_wireless_link_release(uint8_t mode, uint8_t slot)
 {
-    if (pair_request && !pair_done && pair_mode == mode && pair_slot == slot) {
+    if (pair_request && pair_mode == mode && pair_slot == slot) {
         select(mode, slot);
     }
     pair_request = false;
@@ -435,10 +426,9 @@ void k656_wireless_link_release(uint8_t mode, uint8_t slot)
 // Held 3 s: that mode, then as stock: R, cmd 01 with the pairing flag.
 static void pair_poll(void)
 {
-    if (!pair_request || pair_done || timer_elapsed(pair_mark) < TICKS_PAIR_HOLD) {
+    if (!pair_request || timer_elapsed(pair_mark) < TICKS_PAIR_HOLD) {
         return;
     }
-    pair_done = true;
     select(pair_mode, pair_slot);
     if (conn_mode != pair_mode) {
         mode_change(pair_mode); // conn_mode = pair_mode from here on
@@ -462,7 +452,7 @@ bool k656_wireless_keys_pending(void)
 
 uint8_t k656_wireless_bt_slot(void)
 {
-    return bt_slot();
+    return user_settings.rf_link;
 }
 
 uint8_t k656_wireless_mode(void)
@@ -593,7 +583,7 @@ void k656_wireless_task(void)
     pair_poll();
 
     // Another slot picked while in Bluetooth.
-    if (conn_mode == K656_MODE_BT && bt_applied != bt_slot()) {
+    if (conn_mode == K656_MODE_BT && bt_applied != user_settings.rf_link) {
         release_frames();
         link_apply(0);
     }
