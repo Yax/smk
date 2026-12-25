@@ -129,13 +129,6 @@ static uint8_t            extra_queued;
 
 // --- frames -------------------------------------------------------------------
 
-static void send_link(uint8_t pairing, uint8_t link)
-{
-    k530_link_data[0] = pairing;
-    k530_link_data[1] = link;
-    k530_link_frame(BK3632_CMD_LINK, 2);
-}
-
 static void data_clear(uint8_t n)
 {
     for (uint8_t i = 0; i < n; i++) {
@@ -420,7 +413,7 @@ static bool poll(void)
     const uint8_t want = k530_wireless_link();
     if (want != LINK_NONE && want != wl_link) {
         wl_link = want;
-        send_link(0, wl_link);
+        k530_link_short(BK3632_CMD_LINK, 0, wl_link);
         return true;
     }
     return false;
@@ -433,7 +426,7 @@ static void wireless_slot(void)
         if (wl_pair_wait == 0) {
             wl_pair_left--;
             wl_pair_wait = WL_POLL_SLOTS - 1;
-            send_link(1, wl_link);
+            k530_link_short(BK3632_CMD_LINK, 1, wl_link);
             return;
         }
         wl_pair_wait--;

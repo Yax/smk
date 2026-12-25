@@ -11,13 +11,17 @@
 // Sends len bytes with the full MOT/CS sequence.
 void k530_link_send(uint8_t *data, uint8_t len);
 
-// The frame, and the data bytes in it, without cmd (k530_link_frame() writes
-// it). k530_link_usb_mode() and k530_link_host_leds() overwrite the data bytes.
+// The frame, and the data bytes in it, without cmd
+// (k530_link_frame() writes it).
 extern __xdata uint8_t k530_link_buf[BK3632_FRAME_MAX];
 #define k530_link_data (&k530_link_buf[BK3632_FRAME_BODY + 1])
 
 // Sends the frame with cmd and the first n bytes of k530_link_data (n <= 28).
 void k530_link_frame(uint8_t cmd, uint8_t n);
+
+// Sends the frame with cmd and two data bytes. It and the two functions below
+// overwrite k530_link_data.
+void k530_link_short(uint8_t cmd, uint8_t d0, uint8_t d1);
 
 // BK3632_CMD_USB_MODE [1, 0].
 void k530_link_usb_mode(void);

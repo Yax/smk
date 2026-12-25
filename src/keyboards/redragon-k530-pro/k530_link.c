@@ -86,21 +86,21 @@ void k530_link_frame(uint8_t cmd, uint8_t n)
     k530_link_send(k530_link_buf, n + 1 + BK3632_FRAME_EXTRA);
 }
 
-static void tx_short(uint8_t cmd, uint8_t p0, uint8_t p1)
+void k530_link_short(uint8_t cmd, uint8_t d0, uint8_t d1)
 {
-    k530_link_data[0] = p0;
-    k530_link_data[1] = p1;
+    k530_link_data[0] = d0;
+    k530_link_data[1] = d1;
     k530_link_frame(cmd, 2);
 }
 
 void k530_link_usb_mode(void)
 {
-    tx_short(BK3632_CMD_USB_MODE, 0x01, 0x00);
+    k530_link_short(BK3632_CMD_USB_MODE, 0x01, 0x00);
 }
 
 void k530_link_host_leds(uint8_t leds)
 {
-    tx_short(BK3632_CMD_HOST_LEDS, leds & 0x07, 0x00);
+    k530_link_short(BK3632_CMD_HOST_LEDS, leds & 0x07, 0x00);
 }
 
 void k530_link_mot_hold_low(void)

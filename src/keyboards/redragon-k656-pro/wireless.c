@@ -47,7 +47,7 @@
 
 #define KEY_SLOTS 5 // key codes in the cmd 02 frame
 
-// Data bytes of the long frames; every other one has two (frame3()).
+// Data bytes of the long frames; every other one has two (k656_link_short()).
 #define KEY_DATA      28
 #define CONSUMER_DATA 10
 
@@ -98,16 +98,9 @@ static __xdata uint8_t status[4];
 
 // --- frames -------------------------------------------------------------------
 
-static bool frame3(uint8_t cmd, uint8_t d0, uint8_t d1)
-{
-    k656_link_data[0] = d0;
-    k656_link_data[1] = d1;
-    return k656_link_frame(cmd, 2);
-}
-
 static bool nudge(void)
 {
-    return frame3(BK3632_CMD_NUDGE, 0, 0);
+    return k656_link_short(BK3632_CMD_NUDGE, 0, 0);
 }
 
 static uint8_t mode_link(uint8_t mode)
@@ -133,13 +126,13 @@ static void status_read(void)
 
         if (conn_mode == K656_MODE_USB) {
             if (link_state != K656_LINK_STATE_NONE) {
-                frame3(BK3632_CMD_USB_MODE, 1, 0);
+                k656_link_short(BK3632_CMD_USB_MODE, 1, 0);
             }
         } else if (!pair_request) {
             const uint8_t link_num = STATUS_LINK_NUM(status);
             const uint8_t want     = mode_link(conn_mode);
             if (link_num != want || link_state == K656_LINK_STATE_NONE) {
-                frame3(BK3632_CMD_LINK, 0, want);
+                k656_link_short(BK3632_CMD_LINK, 0, want);
                 pairing = false;
             }
         }
@@ -153,7 +146,7 @@ static void status_read(void)
 
 static void status_exchange(void)
 {
-    frame3(BK3632_CMD_QUERY, 0, 0); // with or without ACK, the read follows
+    k656_link_short(BK3632_CMD_QUERY, 0, 0); // with or without ACK, the read follows
     status_read();
 }
 
@@ -191,12 +184,12 @@ static void link_set(uint8_t pair, uint8_t link)
 {
     pairing = pair;
     for (uint8_t i = 0; i < 20; i++) {
-        if (frame3(BK3632_CMD_LINK, pair, link)) {
+        if (k656_link_short(BK3632_CMD_LINK, pair, link)) {
             return;
         }
         nudge();
         delay_ms(10);
-        frame3(BK3632_CMD_QUERY, 0, 0);
+        k656_link_short(BK3632_CMD_QUERY, 0, 0);
         delay_ms(10);
         status_read();
         if (rf_ready) {
@@ -285,7 +278,7 @@ void k656_wireless_sleep_prepare(void)
     if (keys_down()) {
         release_frames();
     }
-    frame3(BK3632_CMD_SLEEP, 0, 0);
+    k656_link_short(BK3632_CMD_SLEEP, 0, 0);
     pairing = false;
 }
 
@@ -360,12 +353,12 @@ static void mode_change(uint8_t to)
         release_frames(); // still in the wireless mode, as stock
         conn_mode = K656_MODE_USB;
         pairing   = false;
-        frame3(BK3632_CMD_USB_MODE, 1, 0);
+        k656_link_short(BK3632_CMD_USB_MODE, 1, 0);
         return;
     }
     if (conn_mode == K656_MODE_USB) {
         usb_release();
-        frame3(BK3632_CMD_USB_MODE, 0, 0);
+        k656_link_short(BK3632_CMD_USB_MODE, 0, 0);
         delay_ms(30);
     }
     conn_mode = to;
@@ -380,7 +373,7 @@ static void start(void)
     wait_ready();
     delay_ms(START_WAIT_MS);
     if (target_mode() == K656_MODE_USB) {
-        frame3(BK3632_CMD_USB_MODE, 1, 0);
+        k656_link_short(BK3632_CMD_USB_MODE, 1, 0);
     } else {
         conn_mode = target_mode();
         link_apply(0);

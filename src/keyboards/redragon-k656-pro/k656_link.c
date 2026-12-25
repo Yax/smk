@@ -136,6 +136,13 @@ bool k656_link_frame(uint8_t cmd, uint8_t n)
     return acked;
 }
 
+bool k656_link_short(uint8_t cmd, uint8_t d0, uint8_t d1)
+{
+    k656_link_data[0] = d0;
+    k656_link_data[1] = d1;
+    return k656_link_frame(cmd, 2);
+}
+
 void k656_link_status(__xdata uint8_t *out)
 {
     // MOT, SCK, CS driven high (latch 1, output) for 7 us: the only place
