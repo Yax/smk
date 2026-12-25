@@ -162,26 +162,31 @@ static void process_key_event(uint8_t row, uint8_t col, bool pressed)
     send_keycode(qcode, pressed);
 }
 
-// What the two scans below do with the rows they read (1 = key down): one
-// scan_store_column() per column, then one scan_commit() after the last column.
+// What a scan does with the rows it reads: one matrix_scan_feed() per column,
+// then one matrix_scan_commit() after the last column. The scan is
+// matrix_scan_full() below, or with TICK_BOARD the board's interrupt (matrix.h).
+// The feed takes the row byte as read (0 = key down) and inverts it: in the
+// matrix arrays 1 = key down.
 //
 // Both run in the scan's (tick interrupt) context only: matrix_raw[], the
 // countdown and scan_changed have no other user. With the debounce, matrix[] is
-// written only in scan_commit(), whole, and matrix_updated is set after it, so
-// matrix_task() picks up every accepted change (see its comment).
+// written only in matrix_scan_commit(), whole, and matrix_updated is set after
+// it, so matrix_task() picks up every accepted change (see its comment).
 #ifdef DEBOUNCE_SCANS
 
 static bool scan_changed; // a column of this scan differs from matrix_raw[]
 
-static void scan_store_column(uint8_t col, matrix_col_t rows)
+void matrix_scan_feed(uint8_t col, uint8_t rows)
 {
-    if (matrix_raw[col] != rows) {
-        matrix_raw[col] = rows;
+    const matrix_col_t pressed = ~rows;
+
+    if (matrix_raw[col] != pressed) {
+        matrix_raw[col] = pressed;
         scan_changed    = true;
     }
 }
 
-static void scan_commit(void)
+void matrix_scan_commit(void)
 {
     if (scan_changed) {
         scan_changed       = false;
@@ -196,31 +201,19 @@ static void scan_commit(void)
 
 #else
 
-static void scan_store_column(uint8_t col, matrix_col_t rows)
+void matrix_scan_feed(uint8_t col, uint8_t rows)
 {
-    matrix[col] = rows;
+    matrix[col] = ~rows;
 }
 
-static void scan_commit(void)
+void matrix_scan_commit(void)
 {
     matrix_updated = true;
 }
 
 #endif // DEBOUNCE_SCANS
 
-#ifdef TICK_BOARD // the board's interrupt hands in the rows (matrix.h)
-
-void matrix_scan_feed(uint8_t col, uint8_t rows)
-{
-    scan_store_column(col, ~rows);
-}
-
-void matrix_scan_commit(void)
-{
-    scan_commit();
-}
-
-#else
+#ifndef TICK_BOARD // with it, the board's interrupt hands in the rows
 
 void matrix_scan_full(void)
 {
@@ -240,7 +233,7 @@ void matrix_scan_full(void)
         const uint8_t sample2 = user_matrix_read_rows();
 
         if (sample1 == sample2) {
-            scan_store_column(col, ~sample1);
+            matrix_scan_feed(col, sample1);
         }
 
         user_matrix_col_deselect(col);
@@ -250,7 +243,7 @@ void matrix_scan_full(void)
 
     indicators_pwm_enable();
 
-    scan_commit();
+    matrix_scan_commit();
 }
 
 #endif // TICK_BOARD
