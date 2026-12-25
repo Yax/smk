@@ -25,6 +25,23 @@ void settings_mark_dirty(void);
 
 void settings_task(void);
 
+// Delayed save, for a board that sets SETTINGS_SAVE_DELAY_MS in kbdef.h (it needs
+// the clock, timer.h). A change of user_settings starts a wait, and each later
+// change starts it again. At its end settings_task() saves (one erase and write
+// of the settings sector), only if the settings differ from the record in flash.
+// So a run of changes costs one flash write, and a change taken back costs none.
+// A power loss in the wait loses the change. Main loop only. Other boards call
+// settings_mark_dirty() and do not have these functions.
+
+// After any change of user_settings.
+void settings_changed(void);
+
+// The settings in RAM are the ones in flash (or the boot defaults).
+bool settings_saved(void);
+
+// main.c, once at boot: from here on user_settings counts as saved.
+void settings_restored(void);
+
 void settings_save_pre(void);
 void settings_save_post(void);
 
