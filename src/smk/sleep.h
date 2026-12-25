@@ -3,10 +3,11 @@
 #include "kbdef.h"
 #include <stdbool.h>
 
-// Idle sleep. The idle time before an RF sleep comes from kbdef.h:
-// - SLEEP_IDLE_S: seconds without a key change, counted by sleep_task() from the
-//   clock (timer.h);
-// - without it, SLEEP_TIMEOUT: LED frames, counted by sleep_note_frame().
+// Idle sleep. The idle time before an RF sleep:
+// - SLEEP_IDLE_S (kbdef.h): seconds without a key change, counted by
+//   sleep_task() from the clock (timer.h);
+// - without it, SLEEP_TIMEOUT (sleep.c): LED frames, counted by
+//   sleep_note_frame().
 
 #ifdef SLEEP_ENABLE
 

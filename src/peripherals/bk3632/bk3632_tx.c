@@ -7,9 +7,7 @@
 #define _nop_() __asm nop __endasm
 
 // CS low -> first bit.
-#ifndef BK3632_TX_CS_SETUP_US
-#    define BK3632_TX_CS_SETUP_US 53
-#endif
+#define BK3632_TX_CS_SETUP_US 53
 
 // Padding per half bit (loop passes). At 24 MHz: SCK low 2.75 us (MOSI set
 // 0.46 us after the falling edge), high 2.58 us, bit 5.33 us (~188 kHz).
