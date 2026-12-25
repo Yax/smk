@@ -20,10 +20,6 @@ typedef int sleep_disabled_placeholder_t;
 
 #    include "kbdef.h"
 
-static volatile uint16_t inactivity;
-static volatile uint8_t  activity_seen;
-static volatile uint8_t  sleep_requested;
-
 #    ifdef SLEEP_IDLE_S
 
 #        include "timer.h"
@@ -32,8 +28,11 @@ static volatile uint8_t  sleep_requested;
 #            error "SLEEP_IDLE_S needs the clock (TIMER_TICK_US in kbdef.h)"
 #        endif
 
-// `inactivity` counts seconds here; everything runs in the main loop.
+// Main loop only.
+static uint16_t inactivity; // seconds
 static uint16_t second_mark;
+static uint8_t  activity_seen;
+static uint8_t  sleep_requested;
 
 void sleep_init(void)
 {
@@ -75,6 +74,9 @@ static void count_idle_seconds(void)
 // indirectly via `sleep_requested`. Activity reaches the tick through the
 // single-byte `activity_seen` flag, so there is no read-modify-write race on the
 // 16-bit counter across contexts.
+static volatile uint16_t inactivity;
+static volatile uint8_t  activity_seen;
+static volatile uint8_t  sleep_requested;
 
 void sleep_init(void)
 {

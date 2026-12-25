@@ -12,21 +12,20 @@
 
 void sleep_init(void);
 
-#    ifdef SLEEP_IDLE_S
-#        define sleep_note_frame(done) ((void)(done))
-#    else
-void sleep_note_frame(bool frame_completed);
-#    endif
-
 void sleep_note_activity(void);
 
 void sleep_task(void);
 
 #else
 
-#    define sleep_init()           ((void)0)
-#    define sleep_note_frame(done) ((void)(done))
-#    define sleep_note_activity()  ((void)0)
-#    define sleep_task()           ((void)0)
+#    define sleep_init()          ((void)0)
+#    define sleep_note_activity() ((void)0)
+#    define sleep_task()          ((void)0)
 
+#endif
+
+#if defined(SLEEP_ENABLE) && !defined(SLEEP_IDLE_S)
+void sleep_note_frame(bool frame_completed);
+#else
+#    define sleep_note_frame(done) ((void)(done))
 #endif
