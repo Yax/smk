@@ -96,12 +96,12 @@ extern volatile uint16_t k656_ticks; // 16 bit: read it with the interrupts off
 #define KB_C18_P0_5 _P0_5
 
 // Columns 19 and 20 of the stock scan: no keys and no LEDs (NOTES 11). Idle
-// here; only `ledwalk` selects them.
-#define LED_C19_P0_6 _P0_6
-#define LED_C20_P0_7 _P0_7
+// while awake; only `ledwalk` selects them. Low in the sleep, as all columns.
+#define SPARE_C19_P0_6 _P0_6
+#define SPARE_C20_P0_7 _P0_7
 
 // Column pins per port. P0 includes columns 19 and 20.
-#define KB_C_P0_MASK (uint8_t)(KB_C18_P0_5 | LED_C19_P0_6 | LED_C20_P0_7)
+#define KB_C_P0_MASK (uint8_t)(KB_C18_P0_5 | SPARE_C19_P0_6 | SPARE_C20_P0_7)
 #define KB_C_P4_MASK (uint8_t)(KB_C12_P4_0 | KB_C13_P4_2 | KB_C14_P4_3 | KB_C15_P4_5 | KB_C16_P4_6)
 #define KB_C_P5_MASK (uint8_t)(KB_C8_P5_0 | KB_C9_P5_1 | KB_C10_P5_2 | KB_C11_P5_7)
 #define KB_C_P6_MASK (uint8_t)(KB_C0_P6_0 | KB_C1_P6_1 | KB_C2_P6_2 | KB_C3_P6_3 | KB_C4_P6_4 | KB_C5_P6_5 | KB_C6_P6_6 | KB_C7_P6_7) // all of P6

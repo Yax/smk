@@ -513,8 +513,8 @@ static void pass(void)
         const uint8_t slot        = k656_wireless_bt_slot();
         const uint8_t colour_bits = mode == K656_MODE_24G ? (R | G) : slot == 2 ? (G | B) : slot == 3 ? (R | B) : B;
         switch (k656_wireless_link_state()) {
-            case 1:
-            case 2:
+            case K656_LINK_STATE_PAIRING_OR_SEARCH:
+            case K656_LINK_STATE_SEARCHING:
                 // Not as stock (fast in state 1, slow in state 2): the module reports state 1
                 // both while it looks for its host and while it pairs.
                 conn_bits = blink(k656_wireless_pairing() ? BLINK_PAIRING : BLINK_SEARCH) ? colour_bits : 0;
@@ -523,7 +523,7 @@ static void pass(void)
                 conn_bits = (cable && charging) ? R : colour_bits;
                 break;
             default:
-                break; // state 0: unchanged, as stock
+                break; // K656_LINK_STATE_NONE: unchanged, as stock
         }
     }
 

@@ -40,6 +40,8 @@
 // d(30) in one (5a.5 steps 5 and 6, without the name frames between them).
 #define START_WAIT_MS 35
 
+#define K656_MODE_NONE 0xFF // sel_mode: no link key choice
+
 // Link numbers of cmd 01 (and of status b3 bits 5-6).
 #define LINK_24G 0
 #define LINK_BT1 1
@@ -162,12 +164,12 @@ static void status_read(void)
         rf_host_leds  = STATUS_HOST_LEDS(status);
 
         if (conn_mode == K656_MODE_USB) {
-            if (link_state != 0) {
+            if (link_state != K656_LINK_STATE_NONE) {
                 frame3(CMD_USB_MODE, 1, 0);
             }
         } else if (!pair_request) {
             const uint8_t want = mode_link(conn_mode);
-            if (link_num != want || link_state == 0) {
+            if (link_num != want || link_state == K656_LINK_STATE_NONE) {
                 frame3(CMD_LINK, 0, want);
                 pairing = false;
             }

@@ -121,10 +121,10 @@ static void leds_col_select(uint8_t col)
 {
     switch (col) {
         case 19:
-            GPIO_LOW(0, LED_C19_P0_6);
+            GPIO_LOW(0, SPARE_C19_P0_6);
             break;
         case 20:
-            GPIO_LOW(0, LED_C20_P0_7);
+            GPIO_LOW(0, SPARE_C20_P0_7);
             break;
         default:
             user_matrix_col_select(col);
