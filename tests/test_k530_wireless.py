@@ -43,6 +43,10 @@ KC_APP = 0x65
 SLOT_SCANS = 8
 SLOT_SCANS_BT = 11  # Bluetooth: the BK3632 drops frames that come closer
 POLL_SLOTS = 36
+# Scans to wait for the first pairing frame after the Esc press: up to one slot,
+# plus 9 (6 scans of debounce, a main loop pass that can last 2 scans, and the
+# scan that sends the frame). With the longer slot it holds on every link.
+PAIR_WAIT_SCANS = SLOT_SCANS_BT + 9
 
 KB = None
 
@@ -449,7 +453,7 @@ class TestPairing(Base):
 
     def test_fn2_esc_pairs_active_link(self):
         self.assertEqual(self.first_frames(), [link(0, 2)])
-        f = self.press(FN2, scans=12) + self.press(ESC, scans=12)
+        f = self.press(FN2, scans=12) + self.press(ESC, scans=PAIR_WAIT_SCANS)
         self.assertEqual(sent(f), [link(1, 2)])
         self.assertEqual(xram("wl_pair_left"), 11)
         self.assertGreaterEqual(xram("wl_pair_wait"), POLL_SLOTS - 3)
@@ -467,7 +471,7 @@ class TestPairing(Base):
         """The second pairing frame comes POLL_SLOTS slots after the first."""
         self.first_frames()
         self.press(FN2, scans=12)
-        f = self.press(ESC, scans=12)
+        f = self.press(ESC, scans=PAIR_WAIT_SCANS)
         self.assertEqual(sent(f), [link(1, 2)])
         set_xram("wl_poll_left", 200)
         steps = []
@@ -539,7 +543,7 @@ class TestLinkKeys(Base):
     def test_select_stops_pairing(self):
         self.first_frames()
         self.press(FN2, scans=12)
-        self.assertEqual(sent(self.press(ESC, scans=12)), [link(1, 0)])
+        self.assertEqual(sent(self.press(ESC, scans=PAIR_WAIT_SCANS)), [link(1, 0)])
         self.release(ESC, scans=12)
         f = self.press(KEY_2, scans=2 * SLOT_SCANS_BT + 4)
         self.release(KEY_2, FN2, scans=12)
