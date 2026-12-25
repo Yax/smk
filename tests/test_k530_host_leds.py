@@ -133,7 +133,7 @@ def capture(kb, loops=1):
     bytes (bk3632_tx_byte arguments), delays (delay_us arguments between
     bk3632_tx_send and the first byte), dirs (P0CR/P4CR/P7CR at the first byte),
     latches (P0/P7 at the first byte). Fails on any FORBIDDEN function."""
-    send, tx, dly = kb._a("bk3632_tx_send"), kb._a("bk3632_tx_byte"), kb._a("delay_us")
+    send, tx, dly = kb._a("bk3632_tx_send"), kb._a("bk3632_tx$bk3632_tx_byte"), kb._a("delay_us")
     loop = kb._a("kb_update_switches")
     bad = {kb.sym[n]: n for n in FORBIDDEN if n in kb.sym}
     frames = []
@@ -172,7 +172,7 @@ def mosi_bits(kb, loops=1):
     """MOSI (P0.7) at each SCK rising edge (the SETB P4.7 instructions in
     bk3632_tx_byte) over `loops` main loop passes, as bytes."""
     rom = read_intel_hex(FIRMWARE)
-    start = kb._a("bk3632_tx_byte")
+    start = kb._a("bk3632_tx$bk3632_tx_byte")
     end = kb._a("bk3632_tx_send")   # the next function (bk3632_tx.c order)
     assert end > start
     setbs = [a for a in range(start, end) if rom.get(a) == SETB and rom.get(a + 1) == P4_7_BIT]
@@ -304,8 +304,8 @@ class TestK530HostLedsLink(unittest.TestCase):
         syms = code_symbols(Path(FIRMWARE).with_suffix(".map"))
         starts = sorted(a for a, _ in syms.values())
         miso, ack = 0x80 + 6, 0xB0 + 2
-        for name in ("bk3632_tx_send", "bk3632_tx_byte"):
-            a = syms[name][0]
+        for name in ("bk3632_tx_send", "bk3632_tx$bk3632_tx_byte"):
+            a = KB._a(name)
             end = next(x for x in starts if x > a)
             # MOV C,bit / JB / JNB / JBC / ANL C,bit / ORL C,bit (+ the /bit forms)
             ops = (0xA2, 0x20, 0x30, 0x10, 0x82, 0x72, 0xB0, 0xA0)

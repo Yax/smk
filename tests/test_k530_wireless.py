@@ -120,7 +120,7 @@ def run_scans_once(kb, scans, stop=None, forbid=()):
     (scan count at bk3632_tx_send, bytes). Fails on any FORBIDDEN function or one
     named in `forbid`. `stop`: an address that ends the run early
     (kb.last_stop is then set to it, else None)."""
-    send, tx = kb._a("bk3632_tx_send"), kb._a("bk3632_tx_byte")
+    send, tx = kb._a("bk3632_tx_send"), kb._a("bk3632_tx$bk3632_tx_byte")
     bad = {kb.sym[n]: n for n in FORBIDDEN + tuple(forbid) if n in kb.sym}
     kb.last_stop = None
     count = kb._a("k530_scan_count")

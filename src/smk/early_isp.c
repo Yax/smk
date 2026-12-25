@@ -80,7 +80,7 @@ _Static_assert(sizeof(early_key_cols) == sizeof(early_key_rows), "EARLY_ISP_KEY_
 void    startup_early_hook(void);
 uint8_t early_isp_read_rows(void);
 
-// KB_READ_ROWS() in its own function: a test hook (the tests break on it).
+// A function of its own: the escape tests of the flash gate stop here (tests/devices.py power_on()).
 uint8_t early_isp_read_rows(void)
 {
     return KB_READ_ROWS();

@@ -30,9 +30,8 @@
 __xdata uint8_t bk3632_tx_buf[BK3632_FRAME_MAX];
 
 // One byte, MSB first: SCK low, MOSI = bit, SCK high (the BK3632 latches on
-// the rising edge). Not static, not inline: the simulator tests break here and
-// read the byte from the argument.
-void bk3632_tx_byte(uint8_t data)
+// the rising edge).
+static void bk3632_tx_byte(uint8_t data)
 {
     for (uint8_t i = 0; i < 8; i++) {
         RF_BB_SPI_SCK  = 0;

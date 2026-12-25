@@ -22,8 +22,7 @@ uint8_t usb_device_state_get_protocol(void);
 
 void usb_wait_for_enumeration(void);
 
-// True if a SOF came since the last call (and clears that). Not inlined: the
-// simulator tests replace it (no SOF model).
+// True if a SOF came since the last call (and clears that).
 bool usb_take_sof(void);
 
 // runs what the USB interrupt defers to the main loop: currently the jump into the ISP bootloader.
