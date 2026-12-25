@@ -397,9 +397,12 @@ class TestLedWalk(unittest.TestCase):
 
     def test_settings_never_marked_dirty(self):
         """The walk image never writes flash: no code refers to
-        settings_mark_dirty()."""
+        settings_mark_dirty(), and the delayed save (settings_changed()) is not
+        in the image."""
         self.assertEqual(code_refs_to(LEDWALK, "settings_mark_dirty"), [],
                          "ledwalk code refers to settings_mark_dirty()")
+        self.assertNotIn("settings_changed", load_symbols(Path(LEDWALK).with_suffix(".map")),
+                         "ledwalk has the delayed settings save")
 
     def test_early_isp_still_works(self):
         result, sess = power_on([ESC], firmware=LEDWALK)
@@ -484,9 +487,11 @@ def flash_log(kb):
 def code_refs_to(firmware, name):
     """Addresses in the image where code calls, jumps to or takes the address
     of the code symbol `name`: LCALL / LJMP / MOV DPTR,#addr. (SDCC emits
-    ACALL/AJMP only with --acall-ajmp, which smk does not use.) An image in
-    which nothing refers to settings_mark_dirty() can never save the settings,
-    so it never writes flash (settings_task() writes only a dirty record)."""
+    ACALL/AJMP only with --acall-ajmp, which smk does not use.) settings_task()
+    writes only a dirty record, and two things make it dirty: settings_mark_dirty()
+    and the end of the wait that settings_changed() starts. An image in which
+    nothing refers to the first and which does not have the second never writes
+    flash."""
     addr = load_symbols(Path(firmware).with_suffix(".map"))[name]
     mem = read_intel_hex(firmware)
     hi, lo = addr >> 8, addr & 0xFF
