@@ -53,7 +53,7 @@
 #define MATRIX_SCAN_PERIOD_US 870
 
 // Key scans since boot, one byte (user_matrix.c), so 255 scans span about
-// 240 ms. For short waits in whole scans: the frame slots (wireless.c), the
+// 240 ms. For short waits in whole scans: the frame slots (k530_wireless.c), the
 // steps of the state dump (dump.c) and the Fn2 tap (layout.c). General timing
 // uses the clock (smk/timer.h). Written only by the scan interrupt: a main-loop
 // read is atomic.

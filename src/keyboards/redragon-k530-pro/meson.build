@@ -29,9 +29,17 @@ keyboards += {
         'layouts' : {
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
-                'src' : files('layouts/default/layout.c', 'layouts/default/indicators.c', 'layouts/default/dump.c', 'wireless.c', 'k530_link.c', 'battery.c', 'user_sleep.c'),
+                'src' : files(
+                    'layouts/default/layout.c',
+                    'layouts/default/indicators.c',
+                    'layouts/default/dump.c',
+                    'layouts/default/k530_wireless.c',
+                    'layouts/default/k530_link.c',
+                    'layouts/default/battery.c',
+                    'layouts/default/user_sleep.c',
+                ),
                 # Only the frame format; k530_link.c drives the pins. This BK3632
-                # never answers: transmit-only frames (wireless.c). USB with a live
+                # never answers: transmit-only frames (k530_wireless.c). USB with a live
                 # host, else wireless on the K1 link; in USB the host LEDs
                 # go to the BK3632 (CAP).
                 'wireless' : 'bk3632-frame',

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro, default image: the host lock LEDs go to the BK3632
-(wireless.c, k530_link.c). The CAP LED is
+(k530_wireless.c, k530_link.c). The CAP LED is
 driven by the BK3632; stock tells it the host LEDs, transmit-only:
 cmd 0x06 [1, 0] on USB entry, then cmd 0x07 [leds, 0] on each change (the
 simulator boots with cable and SOF, so the first pass enters USB).

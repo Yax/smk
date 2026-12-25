@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro, default image: wired / wireless transport
-(wireless.c). The BK3632 never answers, so every check reads
+(k530_wireless.c). The BK3632 never answers, so every check reads
 the frames the firmware sends (k530_link_tx_byte arguments, as
 test_k530_host_leds does):
 
@@ -208,7 +208,7 @@ class Base(unittest.TestCase):
 
     def poll_now(self):
         """Make the next slot run the transport poll."""
-        set_xram("wireless$wl_poll_left", 1)
+        set_xram("k530_wireless$wl_poll_left", 1)
 
     def press(self, *ks, scans=12):
         for k in ks:
@@ -254,7 +254,7 @@ class TestTransportUsb(Base):
         frames = self.press(FN2, scans=12) + self.press(ESC, scans=12)
         frames += self.release(ESC, FN2, scans=40)
         self.assertEqual(sent(frames), [])
-        self.assertEqual(xram("wireless$wl_pair_left"), 0)
+        self.assertEqual(xram("k530_wireless$wl_pair_left"), 0)
         # Esc is eaten by Fn2 (no Esc); Fn2 itself sends nothing
         self.assertEqual([r for r in KB.ep1_reports()[before:] if any(r)], [])
 
@@ -455,17 +455,17 @@ class TestPairing(Base):
         self.assertEqual(self.first_frames(), [link(0, 2)])
         f = self.press(FN2, scans=12) + self.press(ESC, scans=PAIR_WAIT_SCANS)
         self.assertEqual(sent(f), [link(1, 2)])
-        self.assertEqual(xram("wireless$wl_pair_left"), 11)
-        self.assertGreaterEqual(xram("wireless$wl_pair_wait"), POLL_SLOTS - 3)
+        self.assertEqual(xram("k530_wireless$wl_pair_left"), 11)
+        self.assertGreaterEqual(xram("k530_wireless$wl_pair_wait"), POLL_SLOTS - 3)
         f = self.release(ESC, FN2, scans=40)
         self.assertEqual(sent(f), [], "Esc sent")
         got = 1
         for _ in range(20):
-            set_xram("wireless$wl_pair_wait", 0)           # fast-forward the 250 ms wait
-            set_xram("wireless$wl_poll_left", POLL_SLOTS)  # and keep the poll away
+            set_xram("k530_wireless$wl_pair_wait", 0)           # fast-forward the 250 ms wait
+            set_xram("k530_wireless$wl_poll_left", POLL_SLOTS)  # and keep the poll away
             got += len([b for b in sent(run_scans(KB, SLOT_SCANS + 1)) if b == link(1, 2)])
         self.assertEqual(got, 12)
-        self.assertEqual(xram("wireless$wl_pair_left"), 0)
+        self.assertEqual(xram("k530_wireless$wl_pair_left"), 0)
 
     def test_pairing_spacing(self):
         """The second pairing frame comes POLL_SLOTS slots after the first."""
@@ -473,7 +473,7 @@ class TestPairing(Base):
         self.press(FN2, scans=12)
         f = self.press(ESC, scans=PAIR_WAIT_SCANS)
         self.assertEqual(sent(f), [link(1, 2)])
-        set_xram("wireless$wl_poll_left", 200)
+        set_xram("k530_wireless$wl_poll_left", 200)
         steps = []
         for i in range(POLL_SLOTS + 4):
             if [b for b in sent(run_scans(KB, SLOT_SCANS_BT)) if b[2] == 0x01]:  # BT2: longer slots
@@ -548,7 +548,7 @@ class TestLinkKeys(Base):
         f = self.press(KEY_2, scans=2 * SLOT_SCANS_BT + 4)
         self.release(KEY_2, FN2, scans=12)
         self.assertEqual(sent(f), [link(0, 1)])
-        self.assertEqual(xram("wireless$wl_pair_left"), 0)
+        self.assertEqual(xram("k530_wireless$wl_pair_left"), 0)
 
 
 class TestLinkKeysUsb(Base):

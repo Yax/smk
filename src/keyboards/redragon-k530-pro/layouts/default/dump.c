@@ -28,7 +28,7 @@
 // layers: layer_state. sleeps, wake: k530_sleep_state count and wake source.
 
 // One step = a press or a release. 16 scans (~15 ms) is longer than the
-// longest wireless frame slot (11 scans on Bluetooth, wireless.c), so the
+// longest wireless frame slot (11 scans on Bluetooth, k530_wireless.c), so the
 // two-entry key queue there never drops a step.
 #define DUMP_STEP_SCANS 16
 

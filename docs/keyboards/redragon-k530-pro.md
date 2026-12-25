@@ -81,7 +81,7 @@ The indication also shows with the LEDs toggled off (Fn2 + 0). With no coloured 
 
 ## Wired and wireless (`default`)
 
-`wireless.c` decides the transport about every 270 ms (about 370 ms on Bluetooth): USB while the cable is in (P7.5) and the host sends USB frames, else wireless on the link of K1. A new K1 position counts after two equal reads. The BK3632 keeps its link across MCU resets, so the first decision after a reset always sends the link.
+`k530_wireless.c` decides the transport about every 270 ms (about 370 ms on Bluetooth): USB while the cable is in (P7.5) and the host sends USB frames, else wireless on the link of K1. A new K1 position counts after two equal reads. The BK3632 keeps its link across MCU resets, so the first decision after a reset always sends the link.
 
 - In wireless, key reports go to the BK3632 as frames, at most one frame per slot: 8 key scans (about 7.5 ms) on 2.4G, 11 scans (about 10.3 ms) on Bluetooth, because the module drops a Bluetooth frame that comes too soon after the one before. Nothing goes over USB then.
 - After the last key release the firmware sends the release again twice (as stock), so a lost frame does not leave a key down on the host.

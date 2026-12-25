@@ -1,6 +1,6 @@
 #pragma once
 
-// Wireless transport of the `default` image (wireless.c, K530_FULL_IMAGE): USB
+// Wireless transport of the `default` image (k530_wireless.c, K530_FULL_IMAGE): USB
 // while the cable is in and a host sends SOFs, else one-way frames to the
 // BK3632 on the K1 link.
 
