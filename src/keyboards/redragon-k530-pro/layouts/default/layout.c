@@ -6,6 +6,7 @@
 #include "bk3632_frame.h" // BK3632_LINK_*
 #include "dump.h"
 #include "battery.h"
+#include "k530_backlight.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -167,18 +168,7 @@ uint8_t layout_layer_state_set(uint8_t state)
     return update_tri_layer_state(state, _FROW, _FN1, _FNUM);
 }
 
-// RGB matrix (indicators.c). Each one but indicators_battery_show() marks the
-// settings dirty: an LED key press is the only thing that writes the settings
-// sector.
-extern void indicators_next_effect();
-extern void indicators_prev_effect();
-extern void indicators_toggle();
-extern void indicators_brightness_up();
-extern void indicators_brightness_down();
-extern void indicators_speed_up();
-extern void indicators_speed_down();
-extern void indicators_hue_up();
-extern void indicators_hue_down();
+// Not an LED key: it does not mark the settings dirty (indicators.c).
 extern void indicators_battery_show();
 
 // Fn2 tap = Menu. Fn2 is MO(_FN2) and the core switches the layer. A release
@@ -255,31 +245,23 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
             k530_dump_start();
             return false;
         case FX_NEXT:
-            indicators_next_effect();
-            return false;
         case FX_PREV:
-            indicators_prev_effect();
+            k530_backlight_effect_step(keycode == FX_NEXT);
             return false;
         case LED_TOG:
-            indicators_toggle();
+            k530_backlight_toggle();
             return false;
         case BRI_UP:
-            indicators_brightness_up();
-            return false;
         case BRI_DN:
-            indicators_brightness_down();
+            k530_backlight_level(keycode == BRI_UP);
             return false;
         case SPD_UP:
-            indicators_speed_up();
-            return false;
         case SPD_DN:
-            indicators_speed_down();
+            k530_backlight_speed(keycode == SPD_UP);
             return false;
         case HUE_UP:
-            indicators_hue_up();
-            return false;
         case HUE_DN:
-            indicators_hue_down();
+            k530_backlight_hue(keycode == HUE_UP);
             return false;
         case BAT_LVL:
             indicators_battery_show();

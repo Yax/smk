@@ -426,7 +426,7 @@ class TestK530Stack(unittest.TestCase):
         An image without the LED keys (layout `ledwalk`) has no LED subframes
         and no flash write path, so the LED key step is left out there."""
         kb = K530Sim(firmware=FIRMWARE)
-        led_keys = "indicators_next_effect" in kb.sym
+        led_keys = "k530_backlight_effect_step" in kb.sym
         try:
             kb.boot()
             kb.paint_stack()

@@ -9,6 +9,7 @@
 #include "layout.h"
 #include "keycodes.h"
 #include "battery.h"
+#include "k530_backlight.h"
 #include "k530_wireless.h"
 #include "bk3632_frame.h" // BK3632_LINK_*
 #include <string.h>
@@ -170,25 +171,20 @@ void indicators_start()
 
 // FX_NEXT / FX_PREV step through the effects (FX_OFF is LED_TOG's), wrapping.
 // With the LEDs off they step from the effect LED_TOG would restore.
-void indicators_next_effect()
+void k530_backlight_effect_step(bool up)
 {
     uint8_t fx = (user_settings.led_effect < FX_OFF) ? user_settings.led_effect : led_effect_on;
 
-    user_settings.led_effect = (uint8_t)((fx + 1 >= FX_COUNT) ? 0 : fx + 1);
-    led_effect_on            = user_settings.led_effect;
+    if (up) {
+        user_settings.led_effect = (uint8_t)((fx + 1 >= FX_COUNT) ? 0 : fx + 1);
+    } else {
+        user_settings.led_effect = (uint8_t)(fx ? fx - 1 : FX_COUNT - 1);
+    }
+    led_effect_on = user_settings.led_effect;
     settings_changed();
 }
 
-void indicators_prev_effect()
-{
-    uint8_t fx = (user_settings.led_effect < FX_OFF) ? user_settings.led_effect : led_effect_on;
-
-    user_settings.led_effect = (uint8_t)(fx ? fx - 1 : FX_COUNT - 1);
-    led_effect_on            = user_settings.led_effect;
-    settings_changed();
-}
-
-void indicators_toggle()
+void k530_backlight_toggle(void)
 {
     if (user_settings.led_effect < FX_OFF) {
         led_effect_on            = user_settings.led_effect;
@@ -199,19 +195,15 @@ void indicators_toggle()
     settings_changed();
 }
 
-void indicators_brightness_up()
+void k530_backlight_level(bool up)
 {
-    if (user_settings.led_brightness > (uint8_t)(255 - LED_BRIGHTNESS_STEP)) {
-        user_settings.led_brightness = 255;
-    } else {
-        user_settings.led_brightness = (uint8_t)(user_settings.led_brightness + LED_BRIGHTNESS_STEP);
-    }
-    settings_changed();
-}
-
-void indicators_brightness_down()
-{
-    if (user_settings.led_brightness < LED_BRIGHTNESS_STEP) {
+    if (up) {
+        if (user_settings.led_brightness > (uint8_t)(255 - LED_BRIGHTNESS_STEP)) {
+            user_settings.led_brightness = 255;
+        } else {
+            user_settings.led_brightness = (uint8_t)(user_settings.led_brightness + LED_BRIGHTNESS_STEP);
+        }
+    } else if (user_settings.led_brightness < LED_BRIGHTNESS_STEP) {
         user_settings.led_brightness = 0;
     } else {
         user_settings.led_brightness = (uint8_t)(user_settings.led_brightness - LED_BRIGHTNESS_STEP);
@@ -219,17 +211,13 @@ void indicators_brightness_down()
     settings_changed();
 }
 
-void indicators_speed_up()
+void k530_backlight_speed(bool up)
 {
-    if (user_settings.led_speed < LED_SPEED_MAX) {
-        user_settings.led_speed++;
-    }
-    settings_changed();
-}
-
-void indicators_speed_down()
-{
-    if (user_settings.led_speed > LED_SPEED_MIN) {
+    if (up) {
+        if (user_settings.led_speed < LED_SPEED_MAX) {
+            user_settings.led_speed++;
+        }
+    } else if (user_settings.led_speed > LED_SPEED_MIN) {
         user_settings.led_speed--;
     }
     settings_changed();
@@ -237,17 +225,14 @@ void indicators_speed_down()
 
 // HUE_UP / HUE_DN step the Solid colour (user_settings.led_color): 0..15 = hues,
 // LED_SOLID_WHITE (16) = white, wrapping. Only FX_SOLID shows it.
-void indicators_hue_up()
+void k530_backlight_hue(bool up)
 {
-    user_settings.led_color = (uint8_t)(user_settings.led_color >= LED_SOLID_WHITE ? 0 : user_settings.led_color + 1);
-    render_dirty            = true;
-    settings_changed();
-}
-
-void indicators_hue_down()
-{
-    user_settings.led_color = (uint8_t)(user_settings.led_color ? user_settings.led_color - 1 : LED_SOLID_WHITE);
-    render_dirty            = true;
+    if (up) {
+        user_settings.led_color = (uint8_t)(user_settings.led_color >= LED_SOLID_WHITE ? 0 : user_settings.led_color + 1);
+    } else {
+        user_settings.led_color = (uint8_t)(user_settings.led_color ? user_settings.led_color - 1 : LED_SOLID_WHITE);
+    }
+    render_dirty = true;
     settings_changed();
 }
 
