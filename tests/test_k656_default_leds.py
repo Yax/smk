@@ -148,7 +148,9 @@ class TestK656DefaultIspDark(unittest.TestCase):
         ]
         out = sim.run(cmds)
         self.assertEqual(sim.stopped_at(out), sim.ISP_BOOTLOADER, out[-2000:])
-        regs = K656Sim.parse_dump(out[out.rindex("dump sfr"):])
+        # From the last stop on: uCsim's echo of the commands can lose text at a
+        # buffer edge (it did with one length of the image path).
+        regs = K656Sim.parse_dump(out[out.rindex("Stop at"):])
         self.assertEqual(pwm_on(regs), [], "PWM on at the ISP entry")
         self.assertEqual(columns_low(regs), set(), "a column low at the ISP entry")
         self.assertEqual(regs[IEN1] & EPWM0, 0, "PWM0 interrupt on at the ISP entry")
