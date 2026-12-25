@@ -65,9 +65,8 @@
 __xdata uint8_t k656_link_buf[BK3632_FRAME_MAX];
 
 // MSB first; SCK low and high each a delay_us(1) plus the code, MOSI set while
-// SCK is low, released at the end of each byte (stock 5a.2). Not static, not
-// inline: the simulator tests break here and read the byte from the argument.
-void k656_link_tx_byte(uint8_t data)
+// SCK is low, released at the end of each byte (stock 5a.2).
+static void k656_link_tx_byte(uint8_t data)
 {
     for (uint8_t i = 0; i < 8; i++) {
         SCK_LOW();

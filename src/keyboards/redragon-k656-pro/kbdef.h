@@ -181,7 +181,6 @@ void early_isp_col_deselect(uint8_t col);
 #define BOOST_EN_P7_6      _P7_6
 #define CHARGE_STATUS_P7_7 _P7_7 // input, pull-up: 0 = charging
 
-// P4 is read as a byte: the simulator models the level of P4.4 only for byte reads.
 #define K656_BOOST_UPDATE() (BOOST_EN = !(P4 & CABLE_DETECT_P4_4))
 
 // Mode switch, inputs with pull-up. (P5.5, P5.6): USB = (1, 1), 2.4G = (0, x),

@@ -136,7 +136,7 @@ class TestK656Frames(unittest.TestCase):
     def next_frame(self, limit=100):
         """The next frame that is no status query and no nudge."""
         kb = self.kb
-        new, tx = kb._a("k656_link_frame"), kb._a("k656_link_tx_byte")
+        new, tx = kb._a("k656_link_frame"), kb._a("k656_link$k656_link_tx_byte")
         kb.cmd("delete")
         kb.brk(new)
         kb.brk(tx)

@@ -64,8 +64,8 @@ _Static_assert(LED_SLOT_START + 17 <= 255, "DUTY1 high byte must be 0");
 #define IPL1_TICK (uint8_t)(_EPWM0 | _EUSB)
 
 // DUTY2 of every channel, high byte first: [column][row][R, G, B]. Written by
-// k656_led_write() only, read by the interrupt. Not static: a test hook.
-__xdata uint8_t led_frame[LED_SLOTS][MATRIX_ROWS][3][2];
+// k656_led_write() only, read by the interrupt.
+static __xdata uint8_t led_frame[LED_SLOTS][MATRIX_ROWS][3][2];
 
 // For the interrupt only, at direct addresses for speed.
 static __data uint8_t slot_col;  // the column that is low
