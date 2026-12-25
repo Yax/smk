@@ -45,5 +45,10 @@ uint8_t k656_wireless_link_state(void);
 uint8_t k656_wireless_battery(void);
 uint8_t k656_wireless_host_leds(void);
 
+// Around the power-down (user_sleep.c), with the tick off: release frames if a
+// key is down and the module's sleep command; then one nudge at the next pass.
+void k656_wireless_sleep_prepare(void);
+void k656_wireless_wake(void);
+
 // Main loop (kb_update()).
 void k656_wireless_task(void);

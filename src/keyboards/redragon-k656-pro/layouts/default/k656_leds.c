@@ -24,8 +24,8 @@
 //
 // Indicators as stock (re/k656/NOTES.md 13), one pass each 10 ms. Left out:
 // the start animation, the Caps / Num acknowledge blinks, record mode, BT2 /
-// BT3, and the "level 0 for 2 s" sleep rule (no sleep here: low battery stays
-// in the low-battery state).
+// BT3, and the "level 0 for 2 s" sleep rule (low battery stays in the
+// low-battery state).
 
 #define LEVEL_MAX     4
 #define LEVEL_DEFAULT 4

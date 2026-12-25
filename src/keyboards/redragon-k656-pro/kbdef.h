@@ -51,6 +51,13 @@
 extern volatile uint16_t k656_ticks; // 16 bit: read it with the interrupts off
 #endif
 
+// Idle sleep of the `default` image (user_sleep.c): seconds without a key change,
+// counted in the main loop. smk/sleep.c counts "frames": here one per second.
+#ifdef K656_WIRELESS
+#    define SLEEP_STEP_TICKS K656_TICKS(1000)
+#    define SLEEP_TIMEOUT    180
+#endif
+
 // Row Pin Bits (input, pull-up, active low)
 #define KB_R0_P7_0 _P7_0
 #define KB_R1_P7_1 _P7_1

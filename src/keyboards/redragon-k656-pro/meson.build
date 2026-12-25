@@ -21,10 +21,13 @@ keyboards += {
         'layouts' : {
             # The full image: stock Windows layer, a small Fn layer, wireless
             # by the mode switch, the backlight effects and the
-            # indicators (layouts/default/indicators.c), no sleep.
+            # indicators (layouts/default/indicators.c), idle sleep on battery
+            # (user_sleep.c).
             # ISP_LEDS_OFF: smk/usb.c turns the LEDs off before the ISP jump.
             # TICK_BOARD: the tick is the PWM0 interrupt in indicators.c.
             # WATCHDOG_PERIOD 4: 64 ms (a hang leaves one column lit until then).
+            # Sleep, as the K530: D+/D- low while USB is off (stock), key wake on
+            # both edges (a key held into the sleep wakes it by its release).
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
                 'src' : files(
@@ -40,6 +43,8 @@ keyboards += {
                     '-DISP_LEDS_OFF=1',
                     '-DTICK_BOARD=1',
                     '-DWATCHDOG_PERIOD=4',
+                    '-DPOWER_RELEASE_USB_PINS_LOW=1',
+                    '-DEXTINT4_WAKE_TRIG=EXTINT4_TRIG_BOTH',
                 ],
             },
             # Types over USB, all LEDs off, never writes the settings.

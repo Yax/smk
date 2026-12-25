@@ -13,8 +13,10 @@
 //   Bluetooth): the image is flashed over USB, and report 5 must always work.
 // - No Bluetooth names (cmd 08 / 04): the module keeps its names (NOTES 12).
 // - Bluetooth slots 1-3: the slot is user_settings.rf_link, saved with the LED
-//   settings. No cmd 03 (its effect on the 2.4G bond is unknown), no sleep (cmd
-//   07 / 0B are never sent).
+//   settings. No cmd 03 (its effect on the 2.4G bond is unknown), no cmd 07 (USB
+//   idle sleep: not done).
+// - Sleep (user_sleep.c): cmd 0B before it, one nudge after it, not stock's
+//   rf_wait_ready loop.
 // - Link keys (Fn + Esc / F1-F4) override the switch until it moves; pairing
 //   (Fn + F1-F4 held 3 s) works in any position.
 // - Fn + Esc held 10 s: factory reset of the saved settings (LEDs, slot 1). No
@@ -47,6 +49,7 @@
 #define CMD_CONSUMER 0x05
 #define CMD_USB_MODE 0x06
 #define CMD_QUERY    0x0A
+#define CMD_SLEEP    0x0B
 #define CMD_NUDGE    0x0C
 
 #define KEY_SLOTS 5 // key codes in the cmd 02 frame
@@ -70,6 +73,8 @@ static bool     pair_request;
 static bool     pair_done;
 static uint8_t  pair_mode, pair_slot;
 static uint16_t pair_mark;
+
+static bool wake_nudge; // back from the sleep: the module sleeps until the next frame
 
 static uint8_t  bt_applied; // slot of the last link_set() in Bluetooth
 static bool     reset_request; // Fn + Esc is down
@@ -259,6 +264,39 @@ static void release_frames(void)
         send_consumer();
     }
     d(30);
+}
+
+// --- sleep (user_sleep.c) ------------------------------------------------------
+
+static bool keys_down(void)
+{
+    if (keys_pending || consumer_pending || keys_mods || consumer_usage) {
+        return true;
+    }
+    for (uint8_t i = 0; i < KEY_SLOTS; i++) {
+        if (keys_codes[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Stock 0x9571: release frames, then cmd 0B, its ACK not checked. Runs with the
+// tick off: delays only, no wait on k656_ticks.
+void k656_wireless_sleep_prepare(void)
+{
+    if (keys_down()) {
+        release_frames();
+    }
+    frame3(CMD_SLEEP, 0, 0);
+}
+
+// The nudge goes out at the next pass, before the debounce lets a key through.
+// k656_ticks stood still: the query count starts again.
+void k656_wireless_wake(void)
+{
+    wake_nudge = true;
+    query_mark = now();
 }
 
 // --- switch and mode changes --------------------------------------------------
@@ -535,6 +573,11 @@ void k656_wireless_task(void)
             start();
         }
         return;
+    }
+
+    if (wake_nudge) {
+        wake_nudge = false;
+        nudge();
     }
 
     if (target_mode() != conn_mode) {
