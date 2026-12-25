@@ -7,6 +7,7 @@
 #include "matrix.h"
 #include "tick.h"
 #include "timer.h"
+#include "user_isp.h"
 #include "user_matrix.h"
 #include <stdint.h>
 
@@ -31,7 +32,7 @@
 //     the watchdog (64 ms, WATCHDOG_PERIOD in meson.build). Only the main loop
 //     and the delay loops kick it, never this interrupt.
 //   - tick_pause() and indicators_pwm_disable(): all columns high, then the PWM
-//     off (the jump to the bootloader in smk/usb.c).
+//     off. user_isp_prepare() does it before the jump to the bootloader.
 //
 // Order in the interrupt: the rows of the column that is still low are read
 // first (its pulses are over, the next ones have not started), then the columns
@@ -226,6 +227,14 @@ void tick_pause(void)
 void tick_resume(void)
 {
     tick_start();
+}
+
+// Dark before the jump to the bootloader, which never turns the PWM off itself.
+// tick_pause() is all it needs: the interrupt goes off first, so nothing selects
+// a column again after the LEDs are off.
+void user_isp_prepare(void)
+{
+    tick_pause();
 }
 
 // Its counterpart indicators_pwm_enable() stays the empty default (src/user/):

@@ -3,6 +3,7 @@
 #include "watchdog.h"
 #ifdef ISP_ENABLE
 #    include "isp.h"
+#    include "user_isp.h"
 #endif
 #include "usbdef.h"
 #include "debug.h"
@@ -12,10 +13,6 @@
 #include "keyboard.h"
 #include "delay.h"
 #include "power.h"
-#ifdef ISP_LEDS_OFF
-#    include "tick.h"
-#    include "indicators.h"
-#endif
 #include <stdint.h>
 #include <string.h>
 
@@ -476,11 +473,7 @@ void usb_task(void)
 {
 #ifdef ISP_ENABLE
     if (usb_isp_requested) {
-#    ifdef ISP_LEDS_OFF
-        // A board whose LEDs stay lit between two ticks: tick off, LEDs off.
-        tick_pause();
-        indicators_pwm_disable();
-#    endif
+        user_isp_prepare();
         isp_jump();
     }
 #endif

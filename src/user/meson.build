@@ -12,6 +12,7 @@ src_user += src_user_matrix_defaults
 
 src_user += files(
     'user_init.c',
+    'user_isp_prepare.c',
     'layout_process_record.c',
     'layout_layer_state_set.c',
     'layout_default_layer_state_set.c',

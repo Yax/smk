@@ -25,7 +25,6 @@ keyboards += {
             # status LEDs (k656_status_leds.c), idle sleep on battery
             # (user_sleep.c).
             # K656_FULL_IMAGE: the board code with radio, LED tick and sleep.
-            # ISP_LEDS_OFF: smk/usb.c turns the LEDs off before the ISP jump.
             # TICK_BOARD: the tick is the PWM0 interrupt in k656_tick.c. It also
             # reads the keys: MATRIX_SCAN_FEED in kbdef.h.
             # WATCHDOG_PERIOD 4: 64 ms (a hang leaves one column lit until then).
@@ -44,7 +43,6 @@ keyboards += {
                 ),
                 'cc_args' : [
                     '-DK656_FULL_IMAGE=1',
-                    '-DISP_LEDS_OFF=1',
                     '-DTICK_BOARD=1',
                     '-DWATCHDOG_PERIOD=4',
                     '-DPOWER_RELEASE_USB_PINS_LOW=1',
