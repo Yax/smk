@@ -60,6 +60,8 @@ static bool     started;
 // Status reply fields (5a.9).
 static bool    rf_ready;
 static uint8_t link_state, link_num;
+static uint8_t battery_level = K656_BATTERY_UNKNOWN; // 0-15 after the first good reply
+static uint8_t rf_host_leds;                         // b3 bits 0-2: host Num, Caps, Scroll
 
 // Link key hold (Fn + 1 / Fn + 4). While set, the status read sends no
 // corrective cmd 01 (stock pair_request), up to the end of the pairing.
@@ -126,6 +128,8 @@ static void status_read(void)
         rf_ready   = status[2] & 0x80;
         link_state = (status[3] >> 3) & 0x03;
         link_num   = (status[3] >> 5) & 0x03;
+        battery_level = (uint8_t)(((status[2] & 0x07) << 1) | (status[3] >> 7)); // 0x102A
+        rf_host_leds  = status[3] & 0x07;                                        // 0x105F
 
         if (conn_mode == MODE_USB) {
             if (link_state != 0) {
@@ -395,6 +399,26 @@ bool k656_wireless_active(void)
 bool k656_wireless_keys_pending(void)
 {
     return keys_pending;
+}
+
+uint8_t k656_wireless_mode(void)
+{
+    return conn_mode;
+}
+
+uint8_t k656_wireless_link_state(void)
+{
+    return link_state;
+}
+
+uint8_t k656_wireless_battery(void)
+{
+    return battery_level;
+}
+
+uint8_t k656_wireless_host_leds(void)
+{
+    return rf_host_leds;
 }
 
 void k656_wireless_send_report(__xdata report_keyboard_t *report)

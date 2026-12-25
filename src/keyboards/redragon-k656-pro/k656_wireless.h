@@ -27,5 +27,15 @@ bool k656_wireless_keys_pending(void);
 void k656_wireless_link_press(uint8_t mode);
 void k656_wireless_link_release(uint8_t mode);
 
+// For the LEDs (main loop only): where reports go (K656_MODE_*), the link
+// state of the last good status reply (0-3, 3 = connected), the battery
+// level 0-15 (K656_BATTERY_UNKNOWN before the first good reply) and the host
+// lock LEDs of the radio link (bit 0 Num, bit 1 Caps).
+#define K656_BATTERY_UNKNOWN 0xFF
+uint8_t k656_wireless_mode(void);
+uint8_t k656_wireless_link_state(void);
+uint8_t k656_wireless_battery(void);
+uint8_t k656_wireless_host_leds(void);
+
 // Main loop (kb_update()).
 void k656_wireless_task(void);

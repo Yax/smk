@@ -1,5 +1,6 @@
-// The full image, stage 1: the stock Windows base layer and a small Fn layer.
-// Wireless by the mode switch (wireless.c). No LED, no sleep, no settings write.
+// The full image: the stock Windows base layer and a small Fn layer.
+// Wireless by the mode switch (wireless.c). Backlight in one colour and the
+// indicators (indicators.c, k656_leds.c). No sleep, no settings write.
 #include "kbdef.h"
 #include "layout.h"
 #include "report.h"
@@ -7,6 +8,7 @@
 #ifdef K656_WIRELESS
 #    include "k656_wireless.h"
 #endif
+#include "k656_leds.h"
 
 // Link keys (wireless.c): Fn + 1 = Bluetooth slot 1, Fn + 4 = 2.4G, Fn + ` =
 // USB, until the switch moves. Fn + 1 / Fn + 4 held 3 s: pairing on that link.
@@ -14,7 +16,21 @@ enum {
     K656_LINK_BT  = QK_KB_0,
     K656_LINK_24G = QK_KB_1,
     K656_LINK_USB = QK_KB_2,
+    // Fn + numpad 1-9: backlight colour; Fn + numpad + / -: brightness.
+    K656_BL_1     = QK_KB_3, // ... K656_BL_1 + 8 = QK_KB_11
+    K656_BL_UP    = QK_KB_12,
+    K656_BL_DOWN  = QK_KB_13,
 };
+
+#define BL1 K656_BL_1
+#define BL2 (K656_BL_1 + 1)
+#define BL3 (K656_BL_1 + 2)
+#define BL4 (K656_BL_1 + 3)
+#define BL5 (K656_BL_1 + 4)
+#define BL6 (K656_BL_1 + 5)
+#define BL7 (K656_BL_1 + 6)
+#define BL8 (K656_BL_1 + 7)
+#define BL9 (K656_BL_1 + 8)
 
 #define FN MO(1)
 
@@ -29,14 +45,13 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         KC_LSFT, KC_Z,    KC_X,    KC_C,    KC_V,    KC_B,    KC_N,    KC_M,    KC_COMM, KC_DOT,  KC_SLSH,                   KC_RSFT, KC_UP,   KC_P1,   KC_P2,   KC_P3,   KC_PENT,
         KC_LCTL, KC_LGUI, KC_LALT,                   KC_SPC,                    KC_RALT, FN,      KC_RCTL,                   KC_LEFT, KC_DOWN, KC_RGHT, KC_P0,   KC_PDOT
     ),
-    // Fn: only these keys. The rest of the numpad is free for later. Fn tapped
-    // alone = Menu (layout_process_record()).
+    // Fn: only these keys. Fn tapped alone = Menu (layout_process_record()).
     [1] = LAYOUT_100_ANSI(
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
-        K656_LINK_USB, K656_LINK_BT, _______, _______, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, _______, _______, _______,
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______, _______, _______, _______,
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          _______, _______, _______,
-        _______, _______, _______, _______, _______, _______, _______, KC_MUTE, _______, _______, _______,                   _______, _______, _______, _______, _______, _______,
+        K656_LINK_USB, K656_LINK_BT, _______, _______, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, _______, _______, K656_BL_DOWN,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          BL7,     BL8,     BL9,     K656_BL_UP,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          BL4,     BL5,     BL6,
+        _______, _______, _______, _______, _______, _______, _______, KC_MUTE, _______, _______, _______,                   _______, _______, BL1,     BL2,     BL3,     _______,
         _______, _______, _______,                   KC_MPLY,                   _______, _______, _______,                   _______, _______, _______, _______, _______
     ),
 };
@@ -81,7 +96,19 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
             (void)key_pressed;
 #endif
             return false;
+        case K656_BL_UP:
+        case K656_BL_DOWN:
+            if (key_pressed) {
+                k656_backlight_step(keycode == K656_BL_UP);
+            }
+            return false;
         default:
+            if (keycode >= K656_BL_1 && keycode <= K656_BL_1 + 8) {
+                if (key_pressed) {
+                    k656_backlight_colour((uint8_t)(keycode - K656_BL_1));
+                }
+                return false;
+            }
             return true;
     }
 }

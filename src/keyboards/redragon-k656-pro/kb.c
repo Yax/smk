@@ -6,6 +6,9 @@
 #ifdef K656_WIRELESS
 #    include "k656_wireless.h"
 #endif
+#ifdef K656_LEDS
+#    include "k656_leds.h"
+#endif
 
 // Reports go to USB; in the `default` image they go to the BK3632 instead
 // while the mode switch is in a wireless position (wireless.c).
@@ -52,6 +55,9 @@ void kb_update()
 {
 #ifdef K656_WIRELESS
     k656_wireless_task();
+#endif
+#ifdef K656_LEDS
+    k656_leds_task();
 #endif
     layout_task();
 }
