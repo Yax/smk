@@ -36,6 +36,10 @@
 #define TICKS_PAIR_HOLD   K656_TICKS(3000) // hold for pairing
 #define TICKS_RESET_HOLD  K656_TICKS(10000) // hold for the factory reset
 
+// At the start, between rf_wait_ready and the first mode frame: stock's d(5) and
+// d(30) in one (5a.5 steps 5 and 6, without the name frames between them).
+#define START_WAIT_MS 35
+
 // Link numbers of cmd 01 (and of status b3 bits 5-6).
 #define LINK_24G 0
 #define LINK_BT1 1
@@ -90,7 +94,7 @@ static bool wake_nudge; // back from the sleep: the module sleeps until the next
 static bool     dozing;
 static uint16_t frame_mark; // last key or consumer frame
 
-static uint8_t  bt_applied; // slot of the last link_set() in Bluetooth
+static uint8_t  bt_applied; // slot at the last link_apply()
 static bool     reset_request; // Fn + Esc is down
 static uint16_t reset_mark;
 
@@ -229,6 +233,13 @@ static void link_set(uint8_t pair, uint8_t link)
         }
         delay_ms(20);
     }
+}
+
+// Links the module to conn_mode, in Bluetooth on the slot of the settings.
+static void link_apply(uint8_t pair)
+{
+    bt_applied = bt_slot();
+    link_set(pair, mode_link(conn_mode));
 }
 
 // cmd 02: AA 1D 02 mods k1..k5 00 bitmap[16] 00 x5 sum.
@@ -390,8 +401,7 @@ static void mode_change(uint8_t to)
     }
     conn_mode = to;
     release_frames();
-    bt_applied = bt_slot();
-    link_set(0, mode_link(to));
+    link_apply(0);
 }
 
 // Stock start (5a.5) from rf_wait_ready on, without the names.
@@ -399,14 +409,12 @@ static void start(void)
 {
     started = true;
     wait_ready();
-    delay_ms(5);
-    delay_ms(30);
+    delay_ms(START_WAIT_MS);
     if (target_mode() == K656_MODE_USB) {
         frame3(CMD_USB_MODE, 1, 0);
     } else {
-        conn_mode  = target_mode();
-        bt_applied = bt_slot();
-        link_set(0, mode_link(conn_mode));
+        conn_mode = target_mode();
+        link_apply(0);
     }
     query_mark = now();
 }
@@ -472,11 +480,10 @@ static void pair_poll(void)
     pair_done = true;
     select(pair_mode, pair_slot);
     if (conn_mode != pair_mode) {
-        mode_change(pair_mode);
+        mode_change(pair_mode); // conn_mode = pair_mode from here on
     }
     release_frames();
-    bt_applied = bt_slot();
-    link_set(1, mode_link(pair_mode));
+    link_apply(1);
     pair_request = false;
 }
 
@@ -628,8 +635,7 @@ void k656_wireless_task(void)
     // Another slot picked while in Bluetooth.
     if (conn_mode == K656_MODE_BT && bt_applied != bt_slot()) {
         release_frames();
-        bt_applied = bt_slot();
-        link_set(0, bt_applied);
+        link_apply(0);
     }
 
     if (conn_mode != K656_MODE_USB) {
