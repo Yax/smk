@@ -1,4 +1,4 @@
-#include "k656_leds.h"
+#include "k656_backlight.h"
 #include "k656_settings.h"
 #include "k656_wireless.h"
 #include "kbdef.h"

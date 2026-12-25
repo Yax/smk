@@ -5,7 +5,7 @@
 #include "user_layout.h"
 #ifdef K656_FULL_IMAGE
 #    include "k656_wireless.h"
-#    include "k656_leds.h"
+#    include "k656_backlight.h"
 #endif
 
 // Reports go to USB; in the `default` image they go to the BK3632 instead

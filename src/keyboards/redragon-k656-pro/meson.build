@@ -35,7 +35,7 @@ keyboards += {
                 'src' : files(
                     'layouts/default/layout.c',
                     'k656_tick.c',
-                    'layouts/default/k656_leds.c',
+                    'layouts/default/k656_backlight.c',
                     'wireless.c',
                     'k656_link.c',
                 ),

@@ -7,7 +7,7 @@
 #include "report.h"
 #include "user_layout.h"
 #include "k656_wireless.h"
-#include "k656_leds.h"
+#include "k656_backlight.h"
 #include "led_effect.h"
 
 // Link keys (wireless.c): Fn + F1-F3 = Bluetooth slot 1-3, Fn + F4 = 2.4G,
