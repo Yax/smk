@@ -36,7 +36,7 @@ keyboards += {
                 # go to the BK3632 (CAP).
                 'wireless' : 'bk3632-frame',
                 # Wireless transport and its idle sleep (user_sleep.c).
-                'cc_args' : ['-DK530_WIRELESS=1'],
+                'cc_args' : ['-DK530_FULL_IMAGE=1'],
             },
             # LED wiring check: one LED position at a time (no RGB matrix, never
             # writes the settings).

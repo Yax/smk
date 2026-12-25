@@ -8,6 +8,6 @@ typedef struct {
     uint8_t wake;  // power_last_wake() of the last sleep
 } k530_sleep_state_t;
 
-#ifdef K530_WIRELESS
+#ifdef K530_FULL_IMAGE
 extern __xdata k530_sleep_state_t k530_sleep_state;
 #endif

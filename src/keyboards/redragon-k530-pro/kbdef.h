@@ -68,7 +68,7 @@ extern volatile uint8_t k530_scan_count;
 
 // Wait after the last LED key before the flash write (smk/settings.h). Not in the
 // images without LED keys: they never write the settings.
-#ifdef K530_WIRELESS
+#ifdef K530_FULL_IMAGE
 #    define SETTINGS_SAVE_DELAY_MS 5000
 #endif
 
