@@ -1,6 +1,7 @@
 #include "pwm_hw.h"
 
-#if PWM_HW_PRESENT
+// TICK_BOARD: the image has its own handler (smk/tick.h).
+#if PWM_HW_PRESENT && !defined(TICK_BOARD)
 
 #    include "interrupts.h"
 

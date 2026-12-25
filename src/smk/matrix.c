@@ -162,6 +162,51 @@ static void process_key_event(uint8_t row, uint8_t col, bool pressed)
     send_keycode(qcode, pressed);
 }
 
+// One debounce step, after a complete scan of all columns.
+//
+// Runs in the scan's (tick interrupt) context only, like the scan itself:
+// matrix_raw[] and the countdown have no other user. matrix[] is written only
+// here, whole, and matrix_updated is set after it, so matrix_task() picks up
+// every accepted change (see its comment).
+//
+// A macro: SDCC makes other code for matrix_scan_full() from an inline function.
+#ifdef DEBOUNCE_SCANS
+#    define DEBOUNCE_STEP(raw_changed)                            \
+        if (raw_changed) {                                        \
+            debounce_countdown = DEBOUNCE_SCANS;                  \
+        } else if (debounce_countdown && !--debounce_countdown) { \
+            for (uint8_t i = 0; i < MATRIX_COLS; i++) {           \
+                matrix[i] = matrix_raw[i];                        \
+            }                                                     \
+            matrix_updated = true;                                \
+        }
+#endif
+
+#ifdef TICK_BOARD
+
+#    ifndef DEBOUNCE_SCANS
+#        error "TICK_BOARD needs the debounce (MATRIX_DEBOUNCE_MS in kbdef.h)"
+#    endif
+
+static bool frame_changed; // a column of the current frame differs from matrix_raw[]
+
+void matrix_scan_feed(uint8_t col, uint8_t rows)
+{
+    const matrix_col_t sample = ~rows;
+    if (matrix_raw[col] != sample) {
+        matrix_raw[col] = sample;
+        frame_changed   = true;
+    }
+}
+
+void matrix_scan_commit(void)
+{
+    DEBOUNCE_STEP(frame_changed)
+    frame_changed = false;
+}
+
+#else
+
 void matrix_scan_full(void)
 {
     indicators_pwm_disable();
@@ -203,22 +248,13 @@ void matrix_scan_full(void)
     indicators_pwm_enable();
 
 #ifdef DEBOUNCE_SCANS
-    // Runs in the scan's (Timer2 interrupt) context only, like the scan
-    // itself: matrix_raw[] and the countdown have no other user. matrix[] is
-    // written only here, whole, and matrix_updated is set after it, so
-    // matrix_task() picks up every accepted change (see its comment).
-    if (raw_changed) {
-        debounce_countdown = DEBOUNCE_SCANS;
-    } else if (debounce_countdown && !--debounce_countdown) {
-        for (uint8_t i = 0; i < MATRIX_COLS; i++) {
-            matrix[i] = matrix_raw[i];
-        }
-        matrix_updated = true;
-    }
+    DEBOUNCE_STEP(raw_changed)
 #else
     matrix_updated = true;
 #endif
 }
+
+#endif // TICK_BOARD
 
 uint8_t matrix_task()
 {

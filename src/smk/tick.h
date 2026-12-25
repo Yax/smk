@@ -7,6 +7,10 @@
 // sense). So ticks alternate between them, and this is where that interleave is
 // decided.
 
+// TICK_BOARD (cc_args): the image supplies these functions, and the PWM0
+// interrupt handler, instead of tick.c's Timer 2 pattern. tick_dispatch() is
+// still the Timer 2 handler's target; such an image never enables Timer 2.
+
 void tick_init(void);
 
 void tick_dispatch(void);

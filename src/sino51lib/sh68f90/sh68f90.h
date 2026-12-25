@@ -35,7 +35,14 @@ SFR(FLASHCON, 0xa7);
 // WDT
 SFR(RSTSTAT, 0xb1);
 
-#define WATCHDOG_PERIOD 0x00
+// WDT bits: 0 = at least 1024 ms (the reset value), 4 = 64 ms. An image may set
+// its own (cc_args); isp_jump() then goes back to the reset value, because the
+// bootloader was made for it.
+#ifndef WATCHDOG_PERIOD
+#    define WATCHDOG_PERIOD 0x00
+#elif WATCHDOG_PERIOD != 0x00
+#    define ISP_WATCHDOG_PERIOD 0x00
+#endif
 
 #define ISP_ENTRY 0xff00
 #define ISP_KEY_B 0xa5

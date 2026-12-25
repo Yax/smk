@@ -1,4 +1,11 @@
 #include "tick.h"
+
+#ifdef TICK_BOARD
+// The image drives its key scan and LEDs from its own interrupt: it defines
+// tick_init(), tick_dispatch(), tick_pause() and tick_resume() itself.
+typedef int tick_board_placeholder_t;
+#else
+
 #include "systick.h"
 #include "matrix.h"
 #include "indicators.h"
@@ -66,3 +73,5 @@ void tick_resume(void)
 {
     systick_resume();
 }
+
+#endif // TICK_BOARD

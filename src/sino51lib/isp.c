@@ -6,6 +6,9 @@ void isp_jump() __naked
     // clang-format off
     __asm
     clr IE.7
+#ifdef ISP_WATCHDOG_PERIOD
+    mov _RSTSTAT, #ISP_WATCHDOG_PERIOD
+#endif
     mov B, #ISP_KEY_B
     mov A, #ISP_KEY_A
     ljmp ISP_ENTRY
