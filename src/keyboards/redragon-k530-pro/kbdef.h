@@ -203,14 +203,13 @@ extern volatile uint8_t k530_scan_count;
 #define CABLE_DETECT P7_5 // input, no pull-up: 1 = USB cable power present
 #define BOOST_EN     P7_6 // output: LED supply boost, on while there is no cable power
 
-#define CABLE_DETECT_P7_5 _P7_5
-#define BOOST_EN_P7_6     _P7_6
-#define UNUSED_P7_7       _P7_7 // Win-lock LED output of the reference design (no LED here): held high
+#define BOOST_EN_P7_6 _P7_6
+#define UNUSED_P7_7   _P7_7 // Win-lock LED output of the reference design (no LED here): held high
 
 // Macros, not static inline functions: SDCC emits a static inline function in
 // every file that includes this header.
-#define K530_CABLE_POWER()  ((P7 & CABLE_DETECT_P7_5) != 0)
-#define K530_BOOST_UPDATE() (BOOST_EN = !(P7 & CABLE_DETECT_P7_5))
+#define K530_CABLE_POWER()  (CABLE_DETECT)
+#define K530_BOOST_UPDATE() (BOOST_EN = !CABLE_DETECT)
 
 // K1 mode switch, inputs with pull-up. (A, B): 2.4G = (1, 1), BT1 = (1, 0),
 // BT2 = (0, 1), (0, 0) = between positions.

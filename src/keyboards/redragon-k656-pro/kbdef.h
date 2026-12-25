@@ -176,12 +176,14 @@ void early_isp_col_deselect(uint8_t col);
 #define HOST_LED_CAPS 0x02
 
 // Power pins
-#define CABLE_DETECT_P4_4  _P4_4 // input, no pull-up: 1 = USB cable power present
-#define BOOST_EN           P7_6  // output: LED supply boost, on while there is no cable power
-#define BOOST_EN_P7_6      _P7_6
-#define CHARGE_STATUS_P7_7 _P7_7 // input, pull-up: 0 = charging
+#define CABLE_DETECT  P4_4 // input, no pull-up: 1 = USB cable power present
+#define BOOST_EN      P7_6 // output: LED supply boost, on while there is no cable power
+#define CHARGE_STATUS P7_7 // input, pull-up: 0 = charging
 
-#define K656_BOOST_UPDATE() (BOOST_EN = !(P4 & CABLE_DETECT_P4_4))
+#define BOOST_EN_P7_6      _P7_6
+#define CHARGE_STATUS_P7_7 _P7_7
+
+#define K656_BOOST_UPDATE() (BOOST_EN = !CABLE_DETECT)
 
 // Mode switch, inputs with pull-up. (P5.5, P5.6): USB = (1, 1), 2.4G = (0, x),
 // Bluetooth = (1, 0). Read by the `default` image (k656_wireless.c).

@@ -16,7 +16,7 @@
 
 user_sleep_mode_t user_sleep_supported(void)
 {
-    if (!k656_wireless_active() || (P4 & CABLE_DETECT_P4_4)) {
+    if (!k656_wireless_active() || CABLE_DETECT) {
         return USER_SLEEP_NONE; // sleep_task() restarts the idle time
     }
     return USER_SLEEP_RF;

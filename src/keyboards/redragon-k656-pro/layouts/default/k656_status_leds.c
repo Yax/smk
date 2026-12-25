@@ -98,12 +98,12 @@ static uint8_t blink(uint8_t toggle)
 // Cable and charger, filtered.
 static void cable_charge_update(void)
 {
-    if (filter(P4 & CABLE_DETECT_P4_4, &cable, &cable_equal, CABLE_EQUAL) && cable) {
+    if (filter(CABLE_DETECT, &cable, &cable_equal, CABLE_EQUAL) && cable) {
         fill_n     = 1; // stock: the first cycle starts at one LED
         fill_count = 0;
         fill_hold  = false;
     }
-    filter(!(P7 & CHARGE_STATUS_P7_7), &charging, &charge_equal, CHARGE_EQUAL);
+    filter(!CHARGE_STATUS, &charging, &charge_equal, CHARGE_EQUAL);
 }
 
 // The number of battery LEDs that are on (0-4). Each call is one step of the
@@ -211,6 +211,6 @@ void k656_status_leds_task(void)
 
 void k656_status_leds_init(void)
 {
-    cable    = P4 & CABLE_DETECT_P4_4;
-    charging = !(P7 & CHARGE_STATUS_P7_7);
+    cable    = CABLE_DETECT;
+    charging = !CHARGE_STATUS;
 }

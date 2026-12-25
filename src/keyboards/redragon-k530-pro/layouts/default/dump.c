@@ -96,7 +96,7 @@ static void snapshot(void)
     put_hex(" k1=", wl_k1_link);
     put_hex(" sel=", wl_sel_link);
     put_bit(" cable=", K530_CABLE_POWER());
-    put_bit(" boost=", (P7 & BOOST_EN_P7_6) != 0);
+    put_bit(" boost=", BOOST_EN);
     put_str("\n#");
     put_hex(" bat=", bat_last_k);
     put_bit(" low=", battery_low());
