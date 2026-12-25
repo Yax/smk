@@ -74,6 +74,7 @@ static bool     pair_request;
 static bool     pair_done;
 static uint8_t  pair_mode, pair_slot;
 static uint16_t pair_mark;
+static bool     pairing; // the last link command asked for pairing, and no connection since
 
 static bool wake_nudge; // back from the sleep: the module sleeps until the next frame
 
@@ -144,6 +145,9 @@ static void status_read(void)
         rf_ready   = status[2] & 0x80;
         link_state = (status[3] >> 3) & 0x03;
         link_num   = (status[3] >> 5) & 0x03;
+        if (link_state == 3) {
+            pairing = false;
+        }
         battery_level = (uint8_t)(((status[2] & 0x07) << 1) | (status[3] >> 7)); // 0x102A
         rf_host_leds  = status[3] & 0x07;                                        // 0x105F
 
@@ -155,6 +159,7 @@ static void status_read(void)
             const uint8_t want = mode_link(conn_mode);
             if (link_num != want || link_state == 0) {
                 frame3(CMD_LINK, 0, want);
+                pairing = false;
             }
         }
     }
@@ -201,10 +206,11 @@ static void recover(void)
 
 // Stock rf_link_set (5a.5): up to 20 rounds; cmd 01 again only without ACK
 // and while not ready.
-static void link_set(uint8_t pairing, uint8_t link)
+static void link_set(uint8_t pair, uint8_t link)
 {
+    pairing = pair;
     for (uint8_t i = 0; i < 20; i++) {
-        if (frame3(CMD_LINK, pairing, link)) {
+        if (frame3(CMD_LINK, pair, link)) {
             return;
         }
         nudge();
@@ -294,6 +300,7 @@ void k656_wireless_sleep_prepare(void)
         release_frames();
     }
     frame3(CMD_SLEEP, 0, 0);
+    pairing = false;
 }
 
 // The nudge goes out at the next pass, before the debounce lets a key through.
@@ -366,6 +373,7 @@ static void mode_change(uint8_t to)
     if (to == MODE_USB) {
         release_frames(); // still in the wireless mode, as stock
         conn_mode = MODE_USB;
+        pairing   = false;
         frame3(CMD_USB_MODE, 1, 0);
         return;
     }
@@ -491,6 +499,11 @@ uint8_t k656_wireless_mode(void)
 uint8_t k656_wireless_link_state(void)
 {
     return link_state;
+}
+
+bool k656_wireless_pairing(void)
+{
+    return pairing;
 }
 
 uint8_t k656_wireless_battery(void)

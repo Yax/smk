@@ -65,8 +65,8 @@ _Static_assert(FLASH_CFG_ADDR == 0xEC00 && FLASH_CFG_SIZE == 0x200 && FLASH_MARK
 #define LOW_PASSES    16 // level < 3 for 160 ms: battery_low (stock 0x22D8)
 #define LOW_TOGGLE    16 // red blink, toggle each 160 ms
 #define FILL_STEP     20 // charging fill, one step each 200 ms
-#define BLINK_STATE_1 10 // link state 1: toggle each 100 ms
-#define BLINK_STATE_2 25 // link state 2: toggle each 250 ms
+#define BLINK_PAIRING 10 // pairing started by key: toggle each 100 ms (stock's rate for link state 1)
+#define BLINK_SEARCH  25 // not connected: toggle each 250 ms (stock's rate for link state 2)
 
 #define R 1
 #define G 2
@@ -507,10 +507,10 @@ static void pass(void)
         const uint8_t colour_bits = mode == K656_MODE_24G ? (R | G) : slot == 2 ? (G | B) : slot == 3 ? (R | B) : B;
         switch (k656_wireless_link_state()) {
             case 1:
-                conn_bits = blink(BLINK_STATE_1) ? colour_bits : 0;
-                break;
             case 2:
-                conn_bits = blink(BLINK_STATE_2) ? colour_bits : 0;
+                // Not as stock (fast in state 1, slow in state 2): the module reports state 1
+                // both while it looks for its host and while it pairs.
+                conn_bits = blink(k656_wireless_pairing() ? BLINK_PAIRING : BLINK_SEARCH) ? colour_bits : 0;
                 break;
             case 3:
                 conn_bits = (cable && charging) ? R : colour_bits;

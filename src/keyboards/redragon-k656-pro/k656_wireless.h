@@ -42,6 +42,7 @@ void k656_wireless_factory_reset(void);
 #define K656_BATTERY_UNKNOWN 0xFF
 uint8_t k656_wireless_mode(void);
 uint8_t k656_wireless_link_state(void);
+bool    k656_wireless_pairing(void); // pairing was started by key and no connection came since
 uint8_t k656_wireless_battery(void);
 uint8_t k656_wireless_host_leds(void);
 
