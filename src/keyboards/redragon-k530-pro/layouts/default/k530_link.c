@@ -41,7 +41,8 @@ static void k530_link_tx_byte(uint8_t data)
     }
 }
 
-void k530_link_send(uint8_t *data, uint8_t len)
+// Sends len bytes with the full MOT/CS sequence.
+static void k530_link_send(uint8_t *data, uint8_t len)
 {
     // Latch before direction: no line ever drives a stale level.
     RF_BB_SPI_SCK  = 1;

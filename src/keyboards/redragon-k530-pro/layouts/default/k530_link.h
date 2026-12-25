@@ -8,9 +8,6 @@
 #include <stdint.h>
 #include "bk3632_frame.h"
 
-// Sends len bytes with the full MOT/CS sequence.
-void k530_link_send(uint8_t *data, uint8_t len);
-
 // The frame, and the data bytes in it, without cmd
 // (k530_link_frame() writes it).
 extern __xdata uint8_t k530_link_buf[BK3632_FRAME_MAX];

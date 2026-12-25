@@ -133,7 +133,7 @@ def capture(kb, loops=1):
     bytes (k530_link_tx_byte arguments), delays (delay_us arguments between
     k530_link_send and the first byte), dirs (P0CR/P4CR/P7CR at the first byte),
     latches (P0/P7 at the first byte). Fails on any FORBIDDEN function."""
-    send, tx, dly = kb._a("k530_link_send"), kb._a("k530_link$k530_link_tx_byte"), kb._a("delay_us")
+    send, tx, dly = kb._a("k530_link$k530_link_send"), kb._a("k530_link$k530_link_tx_byte"), kb._a("delay_us")
     loop = kb._a("kb_update_switches")
     bad = {kb.sym[n]: n for n in FORBIDDEN if n in kb.sym}
     frames = []
@@ -173,7 +173,7 @@ def mosi_bits(kb, loops=1):
     k530_link_tx_byte) over `loops` main loop passes, as bytes."""
     rom = read_intel_hex(FIRMWARE)
     start = kb._a("k530_link$k530_link_tx_byte")
-    end = kb._a("k530_link_send")   # the next function (k530_link.c order)
+    end = kb._a("k530_link$k530_link_send")   # the next function (k530_link.c order)
     assert end > start
     setbs = [a for a in range(start, end) if rom.get(a) == SETB and rom.get(a + 1) == P4_7_BIT]
     assert setbs, "no SETB P4.7 in k530_link_tx_byte"
@@ -304,7 +304,7 @@ class TestK530HostLedsLink(unittest.TestCase):
         syms = code_symbols(Path(FIRMWARE).with_suffix(".map"))
         starts = sorted(a for a, _ in syms.values())
         miso, ack = 0x80 + 6, 0xB0 + 2
-        for name in ("k530_link_send", "k530_link$k530_link_tx_byte"):
+        for name in ("k530_link$k530_link_send", "k530_link$k530_link_tx_byte"):
             a = KB._a(name)
             end = next(x for x in starts if x > a)
             # MOV C,bit / JB / JNB / JBC / ANL C,bit / ORL C,bit (+ the /bit forms)
