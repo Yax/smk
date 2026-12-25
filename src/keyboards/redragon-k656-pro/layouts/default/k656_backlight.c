@@ -16,13 +16,13 @@
 // (k656_settings.c).
 
 #define HUE_STEP 17 // wheel index = hue x 17: 0, 85 and 170 are pure red, blue, green
-_Static_assert(LED_HUE_WHITE * HUE_STEP == 255, "the hues must split the colour wheel evenly");
+_Static_assert(K656_HUE_WHITE * HUE_STEP == 255, "the hues must split the colour wheel evenly");
 
 // Colour byte x level to PWM counts: byte x scale / 256, scale = level x 200.
 #define LEVEL_SCALE 200
 #define VALUE(x, scale) \
     (uint16_t)((uint16_t)((uint8_t)(x) * (uint8_t)((scale) >> 8)) + (uint8_t)(((uint16_t)((uint8_t)(x) * (uint8_t)(scale))) >> 8))
-_Static_assert(255 * (LED_LEVEL_MAX * LEVEL_SCALE / 256) + 255 * (LED_LEVEL_MAX * LEVEL_SCALE % 256) / 256 == LED_VALUE_MAX, "full level is not LED_VALUE_MAX");
+_Static_assert(255 * (K656_LEVEL_MAX * LEVEL_SCALE / 256) + 255 * (K656_LEVEL_MAX * LEVEL_SCALE % 256) / 256 == LED_VALUE_MAX, "full level is not LED_VALUE_MAX");
 
 #include LED_GEOMETRY_HEADER
 _Static_assert(LED_GEOMETRY_ROWS == MATRIX_ROWS && LED_GEOMETRY_COLS == LED_SLOTS, "generated LED geometry size does not match the key matrix");
@@ -81,7 +81,7 @@ static void val_set(void)
 
 static void hue_rgb(uint8_t hue, uint8_t *out)
 {
-    if (hue >= LED_HUE_WHITE) {
+    if (hue >= K656_HUE_WHITE) {
         out[0] = out[1] = out[2] = 255;
     } else {
         led_color_wheel((uint8_t)(hue * HUE_STEP), out);
@@ -95,9 +95,9 @@ static void fn_val_set(uint8_t f)
     if (f == FN_LED_DARK) {
         fn_rgb[0] = fn_rgb[1] = fn_rgb[2] = 0;
     } else if (f == FN_LED_HUE_UP) {
-        hue_rgb(hue >= LED_HUE_WHITE ? 0 : (uint8_t)(hue + 1), fn_rgb);
+        hue_rgb(hue >= K656_HUE_WHITE ? 0 : (uint8_t)(hue + 1), fn_rgb);
     } else if (f == FN_LED_HUE_DN) {
-        hue_rgb(hue ? (uint8_t)(hue - 1) : LED_HUE_WHITE, fn_rgb);
+        hue_rgb(hue ? (uint8_t)(hue - 1) : K656_HUE_WHITE, fn_rgb);
     } else {
         memcpy(fn_rgb, fn_palette[f - FN_LED_RED], 3);
     }
@@ -189,7 +189,7 @@ void k656_led_toggle(void)
 void k656_led_level(bool up)
 {
     if (up) {
-        if (user_settings.led_brightness < LED_LEVEL_MAX) {
+        if (user_settings.led_brightness < K656_LEVEL_MAX) {
             user_settings.led_brightness++;
         }
     } else if (user_settings.led_brightness) {
@@ -201,9 +201,9 @@ void k656_led_level(bool up)
 void k656_led_hue(bool up)
 {
     if (up) {
-        user_settings.led_color = user_settings.led_color >= LED_HUE_WHITE ? 0 : user_settings.led_color + 1;
+        user_settings.led_color = user_settings.led_color >= K656_HUE_WHITE ? 0 : user_settings.led_color + 1;
     } else {
-        user_settings.led_color = user_settings.led_color ? user_settings.led_color - 1 : LED_HUE_WHITE;
+        user_settings.led_color = user_settings.led_color ? user_settings.led_color - 1 : K656_HUE_WHITE;
     }
     k656_settings_changed();
 }
@@ -211,7 +211,7 @@ void k656_led_hue(bool up)
 void k656_led_speed(bool up)
 {
     if (up) {
-        if (user_settings.led_speed < LED_SPEED_MAX) {
+        if (user_settings.led_speed < K656_SPEED_MAX) {
             user_settings.led_speed++;
         }
     } else if (user_settings.led_speed) {
@@ -233,7 +233,7 @@ void k656_backlight_repaint(void)
     repaint = true;
 }
 
-void k656_backlight_effect_restored(void)
+void k656_backlight_set_toggle_effect(void)
 {
     effect_on = user_settings.led_effect < FX_OFF ? user_settings.led_effect : FX_SOLID;
 }

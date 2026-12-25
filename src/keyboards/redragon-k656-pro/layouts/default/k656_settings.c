@@ -12,8 +12,8 @@
 // save needs from the board. The save itself is in smk/settings.c: 5 s after the
 // last change (settings_changed(), smk/settings.h). Nothing else writes flash.
 
-#define LED_LEVEL_DEFAULT 4
-#define LED_SPEED_DEFAULT 2
+#define K656_LEVEL_DEFAULT 4
+#define K656_SPEED_DEFAULT 2
 
 // The record: sector 0x76, below the app marker sector of the bootloader.
 _Static_assert(FLASH_CFG_ADDR == 0xEC00 && FLASH_CFG_SIZE == 0x200 && FLASH_MARKER_ADDR == 0xEE00, "settings sector moved");
@@ -43,15 +43,15 @@ void indicators_apply_defaults()
 {
     memset(&user_settings, 0, sizeof(user_settings));
     user_settings.led_effect     = FX_SOLID;
-    user_settings.led_brightness = LED_LEVEL_DEFAULT;
-    user_settings.led_speed      = LED_SPEED_DEFAULT;
-    user_settings.led_color      = LED_HUE_WHITE;
+    user_settings.led_brightness = K656_LEVEL_DEFAULT;
+    user_settings.led_speed      = K656_SPEED_DEFAULT;
+    user_settings.led_color      = K656_HUE_WHITE;
 }
 
 void k656_settings_factory_reset(void)
 {
     indicators_apply_defaults();
-    k656_backlight_effect_restored();
+    k656_backlight_set_toggle_effect();
     k656_settings_changed();
 }
 
@@ -62,16 +62,16 @@ void indicators_validate_settings()
     if (user_settings.led_effect > FX_OFF) {
         user_settings.led_effect = FX_SOLID;
     }
-    if (user_settings.led_brightness > LED_LEVEL_MAX) {
-        user_settings.led_brightness = LED_LEVEL_MAX;
+    if (user_settings.led_brightness > K656_LEVEL_MAX) {
+        user_settings.led_brightness = K656_LEVEL_MAX;
     }
-    if (user_settings.led_speed > LED_SPEED_MAX) {
-        user_settings.led_speed = LED_SPEED_MAX;
+    if (user_settings.led_speed > K656_SPEED_MAX) {
+        user_settings.led_speed = K656_SPEED_MAX;
     }
-    if (user_settings.led_color > LED_HUE_WHITE) {
-        user_settings.led_color = LED_HUE_WHITE;
+    if (user_settings.led_color > K656_HUE_WHITE) {
+        user_settings.led_color = K656_HUE_WHITE;
     }
-    k656_backlight_effect_restored();
+    k656_backlight_set_toggle_effect();
 
     k656_backlight_paint_now();
 }

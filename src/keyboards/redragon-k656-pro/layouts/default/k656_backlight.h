@@ -7,10 +7,10 @@
 #include <stdbool.h>
 
 // Ranges of the settings (user_settings, from 0): led_brightness, led_speed and
-// led_color (below LED_HUE_WHITE a hue, LED_HUE_WHITE = white).
-#define LED_LEVEL_MAX 4
-#define LED_SPEED_MAX 4
-#define LED_HUE_WHITE 15
+// led_color (below K656_HUE_WHITE a hue, K656_HUE_WHITE = white).
+#define K656_LEVEL_MAX 4
+#define K656_SPEED_MAX 4
+#define K656_HUE_WHITE 15
 
 void k656_backlight_init(void); // from indicators_init()
 void k656_backlight_task(void); // main loop (kb_update()): paints a few keys
@@ -22,9 +22,9 @@ void k656_backlight_repaint(void);
 // starts only after the wait for the USB host.
 void k656_backlight_paint_now(void);
 
-// The settings were loaded or reset: Fn + numpad 0 turns their effect back on
-// (solid if they have none).
-void k656_backlight_effect_restored(void);
+// Sets the effect that Fn + numpad 0 turns back on to the one in user_settings
+// (solid if that is off). After the settings were loaded or reset.
+void k656_backlight_set_toggle_effect(void);
 
 // true = off whatever the settings say (low battery). The Fn colours stay.
 void k656_backlight_force_off(bool off);
