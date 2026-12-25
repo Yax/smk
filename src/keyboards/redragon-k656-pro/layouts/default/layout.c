@@ -15,9 +15,6 @@
 // Link keys (wireless.c): Fn + F1-F3 = Bluetooth slot 1-3, Fn + F4 = 2.4G,
 // Fn + Esc = USB, until the switch moves. Fn + F1-F4 held 3 s: pairing on that
 // link. Fn + Esc held 10 s: factory reset of the saved settings (layout_task()).
-//
-// The order matters: layout_process_record() tests the link keys and the LED keys
-// as two ranges. A new key goes inside its range; at the end of one, move _LAST.
 enum {
     K656_LINK_BT1 = QK_KB_0, // BT1-BT3 in a row: link_key() counts the slot from BT1
     K656_LINK_BT2,
@@ -36,14 +33,7 @@ enum {
     LED_HUE_UP, // *
     LED_SPD_DN, // .
     LED_SPD_UP, // Enter
-    KEYCODES_END,
-
-    LINK_KEY_FIRST = K656_LINK_BT1,
-    LINK_KEY_LAST  = K656_LINK_USB,
-    LED_KEY_FIRST  = LED_SOLID,
-    LED_KEY_LAST   = LED_SPD_UP,
 };
-_Static_assert(LINK_KEY_LAST + 1 == LED_KEY_FIRST && LED_KEY_LAST + 1 == KEYCODES_END, "a keycode is outside its range");
 
 #define FN MO(1)
 
@@ -201,17 +191,32 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
         fn_alone = false;
     }
 
-    if (keycode >= LINK_KEY_FIRST && keycode <= LINK_KEY_LAST) {
-        link_key(keycode, key_pressed);
-        return false;
+    switch (keycode) {
+        case K656_LINK_BT1:
+        case K656_LINK_BT2:
+        case K656_LINK_BT3:
+        case K656_LINK_24G:
+        case K656_LINK_USB:
+            link_key(keycode, key_pressed);
+            return false;
+        case LED_SOLID:
+        case LED_HORIZ:
+        case LED_VERT:
+        case LED_RADIAL:
+        case LED_TOGGLE:
+        case LED_BRI_DN:
+        case LED_BRI_UP:
+        case LED_HUE_DN:
+        case LED_HUE_UP:
+        case LED_SPD_DN:
+        case LED_SPD_UP:
+            if (key_pressed) {
+                led_key(keycode);
+            }
+            return false;
+        default:
+            return true;
     }
-    if (keycode >= LED_KEY_FIRST && keycode <= LED_KEY_LAST) {
-        if (key_pressed) {
-            led_key(keycode);
-        }
-        return false;
-    }
-    return true;
 }
 
 void layout_task(void)
