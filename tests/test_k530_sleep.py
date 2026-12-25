@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro wireless idle sleep (user_sleep.c, k530_sleep.h) of the
 `default` image (SMK_K530_FIRMWARE), driven through the patched uCsim: RF
-sleep after K530_SLEEP_IDLE_S (kbdef.h) in the wireless transport, never in
+sleep after SLEEP_IDLE_S (kbdef.h) in the wireless transport, never in
 USB.
 
 Run from tests/ (inside `nix develop`, after building firmware):
@@ -50,7 +50,8 @@ LINK_IN = {"P0": 0x40, "P4": 0x04}                # MISO, ACK
 # k530_sleep_state_t offsets
 COUNT, WAKE = range(2)
 
-# Wireless idle sleep of `default` (kbdef.h): the timeout in LED frames, as the firmware derives it.
+# Wireless idle sleep of `default` (kbdef.h): the timeout in seconds, and a second in ticks
+# of the clock (TIMER_TICKS(1000)), as the firmware derives it.
 KBDEF = Path(__file__).resolve().parent.parent / "src/keyboards/redragon-k530-pro/kbdef.h"
 
 
@@ -58,8 +59,10 @@ def kbdef_int(name):
     return int(re.search(r"^#define\s+%s\s+(\d+)" % name, KBDEF.read_text(), re.M).group(1))
 
 
-IDLE_S, FRAME_US = kbdef_int("K530_SLEEP_IDLE_S"), kbdef_int("K530_LED_FRAME_US")
-TIMEOUT_FRAMES = (IDLE_S * 1000000 + FRAME_US // 2) // FRAME_US
+TIMEOUT_S, FRAME_US = kbdef_int("SLEEP_IDLE_S"), kbdef_int("K530_LED_FRAME_US")
+FRAME_TICKS = 15
+TICK_US = (FRAME_US + 7) // FRAME_TICKS   # TIMER_TICK_US
+SECOND_TICKS = (1000000 + TICK_US // 2) // TICK_US
 FLASH_WRITES = ("flash_erase", "flash_program_byte", "flash_program_from", "nvm_save")
 LINK_CMDS = (0x01, 0x06, 0x0B, 0x0C)   # link, USB mode, wake, wake nudge
 MOT = 0x20                             # P0.5
@@ -113,9 +116,13 @@ class DefaultCase(unittest.TestCase):
     def tearDown(self):
         self.kb.close()
 
-    def set_inactivity(self, n):
+    def set_inactivity(self, n, left):
+        """n idle seconds counted, the next one is over in `left` ticks."""
         kb = self.kb
-        kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (kb.static("sleep", "inactivity"), n & 0xFF, n >> 8))
+        lo, hi = kb.get_xram(kb._a("timer_ticks"), 2)
+        mark = (lo | hi << 8) + left - SECOND_TICKS & 0xFFFF
+        for name, v in (("inactivity", n), ("second_mark", mark)):
+            kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (kb.static("sleep", name), v & 0xFF, v >> 8))
 
     def inactivity(self):
         lo, hi = self.kb.get_xram(self.kb.static("sleep", "inactivity"), 2)
@@ -125,7 +132,7 @@ class DefaultCase(unittest.TestCase):
         """One LED frame short of the timeout; run scans (keys held) to the halt.
         Returns the frames sent on the way."""
         kb = self.kb
-        self.set_inactivity(TIMEOUT_FRAMES - 1)
+        self.set_inactivity(TIMEOUT_S - 1, FRAME_TICKS)
         f = sent(run_scans(kb, scans, stop=kb.halt, forbid=FLASH_WRITES))
         self.assertEqual(kb.last_stop, kb.halt, "no sleep")
         return f
@@ -155,26 +162,26 @@ class TestDefaultImage(DefaultCase):
         """USB transport: no sleep, even with the timeout run out."""
         kb = self.kb
         self.assertEqual(kb.get_xram(kb.sym_("wl_transport"))[0], 1)
-        self.set_inactivity(TIMEOUT_FRAMES - 1)
+        self.set_inactivity(TIMEOUT_S - 1, FRAME_TICKS)
         kb.rf_request()
         run_scans(kb, 60, stop=kb.sym_("power_enter_powerdown"))
         self.assertIsNone(kb.last_stop, "power_enter_powerdown reached in USB")
-        self.assertLess(self.inactivity(), TIMEOUT_FRAMES)
+        self.assertLess(self.inactivity(), TIMEOUT_S)
 
 
 class TestDefaultWirelessSleep(DefaultCase):
     def test_timeout_53_s(self):
-        """TIMEOUT_FRAMES LED frames = 53 s at the frame period of kbdef.h, and the
+        """TIMEOUT_S seconds of the clock = 53 s at the frame period of kbdef.h, and the
         firmware sleeps at exactly that count."""
-        self.assertAlmostEqual(TIMEOUT_FRAMES * FRAME_US / 1e6, 53.0, delta=0.53)
+        self.assertAlmostEqual(TIMEOUT_S * SECOND_TICKS * FRAME_US / FRAME_TICKS / 1e6, 53.0, delta=0.53)
         kb = self.kb
-        self.set_inactivity(TIMEOUT_FRAMES - 3)
+        self.set_inactivity(TIMEOUT_S - 1, 3 * FRAME_TICKS)
         run_scans(kb, 15, stop=kb.halt)     # about one frame
         self.assertIsNone(kb.last_stop, "slept before the timeout")
-        self.assertLess(self.inactivity(), TIMEOUT_FRAMES)
+        self.assertLess(self.inactivity(), TIMEOUT_S)
         run_scans(kb, 90, stop=kb.halt)
         self.assertEqual(kb.last_stop, kb.halt, "no sleep at the timeout")
-        self.assertEqual(self.inactivity(), TIMEOUT_FRAMES)
+        self.assertEqual(self.inactivity(), TIMEOUT_S)
 
     def test_idle_sleep_sends_nothing(self):
         self.assertEqual(self.to_sleep(), [])

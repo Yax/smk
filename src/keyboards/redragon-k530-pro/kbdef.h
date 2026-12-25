@@ -45,10 +45,9 @@ extern volatile uint8_t k530_scan_count;
 #    define SETTINGS_SAVE_DELAY_MS 5000
 #endif
 
-// Wireless idle sleep (user_sleep.c): the MCU sleeps after K530_SLEEP_IDLE_S
-// seconds without a key change, as stock. smk/sleep.c counts LED frames.
-#define K530_SLEEP_IDLE_S 53
-#define SLEEP_TIMEOUT     ((uint16_t)(((uint32_t)K530_SLEEP_IDLE_S * 1000000UL + K530_LED_FRAME_US / 2) / K530_LED_FRAME_US))
+// Wireless idle sleep (user_sleep.c): seconds without a key change, as stock
+// (smk/sleep.c).
+#define SLEEP_IDLE_S 53
 
 // Row Pin Bits
 #define KB_R0_P7_1 _P7_1
