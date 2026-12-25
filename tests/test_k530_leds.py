@@ -31,6 +31,8 @@ from devices import K530Sim, P5, P7, power_on
 LEDWALK = find_board_firmware("redragon-k530-pro", "ledwalk")
 DEFAULT = find_board_firmware("redragon-k530-pro")
 
+SAVE_TICKS = 5336   # TIMER_TICKS(SETTINGS_SAVE_DELAY_MS), kbdef.h
+
 SP = 0x81
 P0, P4, P6 = 0x80, 0xB0, 0xC0
 
@@ -573,10 +575,13 @@ class TestRgb(unittest.TestCase):
 
     # --- defaults and flash ----------------------------------------------
     def save_now(self):
-        """End the wait after the last LED key (indicators.c LED_SAVE_TICKS)
+        """End the wait after the last LED key (kbdef.h SETTINGS_SAVE_DELAY_MS)
         and run until the main loop has saved; the flash commits."""
         kb = self.kb
-        kb.cmd("set mem xram 0x%x 0x01 0x00" % kb._a("led_save_ticks"))
+        ticks = kb._a("timer_ticks")
+        lo, hi = kb.get_xram(ticks, 2)
+        t = (lo | hi << 8) + SAVE_TICKS & 0xFFFF
+        kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (ticks, t & 0xFF, t >> 8))
         return flash_ops(drive(kb, scans=kb.SETTLE_SCANS + 3, before=flash_log(kb)))
 
     def test_led_keys_save_once_after_the_wait(self):

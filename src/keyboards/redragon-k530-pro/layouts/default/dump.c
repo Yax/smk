@@ -38,8 +38,6 @@
 #define ST_WAIT 1 // waiting for every key to be up
 #define ST_TYPE 2
 
-bool indicators_settings_saved(void);
-
 static __xdata char buf[DUMP_MAX];
 static uint8_t      len, pos;
 static uint8_t      state;
@@ -108,7 +106,7 @@ static void snapshot(void)
     put_hex(" bri=", user_settings.led_brightness);
     put_hex(" spd=", user_settings.led_speed);
     put_hex(" hue=", user_settings.led_color);
-    put_bit(" saved=", indicators_settings_saved());
+    put_bit(" saved=", settings_saved());
     put_str("\n#");
     put_hex(" sleeps=", k530_sleep_state.count);
     put_hex(" wake=", k530_sleep_state.wake);

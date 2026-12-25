@@ -28,6 +28,7 @@ FN2 = (12, 4)
 LGUI = (1, 4)
 KEY_A = (1, 2)
 KEY_Q = (1, 1)
+SAVE_TICKS = 5336   # TIMER_TICKS(SETTINGS_SAVE_DELAY_MS), kbdef.h
 
 # Row reads per full matrix scan: 14 columns x 2 samples. A few scans are
 # enough for a press or release to reach matrix_task().
@@ -446,8 +447,11 @@ class TestK530Stack(unittest.TestCase):
             kb.matrix.release(*FN2)
             kb.scan_for_report(max_hits=SCAN)
             if led_keys:
-                # the save waits for LED_SAVE_TICKS after the key (indicators.c): end the wait
-                kb.cmd("set mem xram 0x%x 0x01 0x00" % kb._a("led_save_ticks"))
+                # the save waits for SETTINGS_SAVE_DELAY_MS after the key (kbdef.h): end the wait
+                ticks = kb._a("timer_ticks")
+                lo, hi = kb.get_xram(ticks, 2)
+                t = (lo | hi << 8) + SAVE_TICKS & 0xFFFF
+                kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (ticks, t & 0xFF, t >> 8))
                 kb.scan_for_report(max_hits=SCAN)
             kb.nest_usb_descriptor()
             peak = kb.stack_highwater()

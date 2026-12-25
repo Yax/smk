@@ -39,6 +39,12 @@ extern volatile uint8_t k530_scan_count;
 #define K530_LED_FRAME_US 14050
 #define TIMER_TICK_US     ((K530_LED_FRAME_US + 7) / 15)
 
+// Wait after the last LED key before the flash write (smk/settings.h). Not in the
+// images without LED keys: they never write the settings.
+#ifdef K530_WIRELESS
+#    define SETTINGS_SAVE_DELAY_MS 5000
+#endif
+
 // Wireless idle sleep (user_sleep.c): the MCU sleeps after K530_SLEEP_IDLE_S
 // seconds without a key change, as stock. smk/sleep.c counts LED frames.
 #define K530_SLEEP_IDLE_S 53
