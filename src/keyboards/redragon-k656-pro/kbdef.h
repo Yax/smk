@@ -59,15 +59,15 @@ void early_isp_col_deselect(uint8_t col);
 #define EARLY_ISP_COL_DESELECT(col) early_isp_col_deselect(col)
 
 // Scan period. Timer 2 runs one key scan and one 400 us LED subframe in turn.
-// matrix_scan_full() takes 712 us in the release image and 735 us in the debug
+// matrix_scan_full() takes 688 us in the release image and 708 us in the debug
 // one (CPU cycles counted at 24 MHz, no key held; not measured on the board), so
-// a scan comes at least every 712 + 400 us, rounded down to 10 us.
+// a scan comes at least every 688 + 400 us, rounded down to 10 us.
 //
 // Key debounce (smk/matrix.c, QMK sym_defer_g): a change must be stable for
-// 5 ms. 5 scans of at least 1110 us = at least 5.5 ms.
+// 5 ms. 5 scans of at least 1080 us = at least 5.4 ms.
 #define MATRIX_DEBOUNCE_MS 5
 #ifndef K656_FULL_IMAGE
-#    define MATRIX_SCAN_PERIOD_US 1110
+#    define MATRIX_SCAN_PERIOD_US 1080
 #else
 
 // K656_FULL_IMAGE (meson.build): the `default` image, with radio, LED tick and

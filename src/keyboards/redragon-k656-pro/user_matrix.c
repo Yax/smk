@@ -78,67 +78,11 @@ void user_matrix_col_select(uint8_t col)
     }
 }
 
+// At most one column is low, so this may put all of them high.
 void user_matrix_col_deselect(uint8_t col)
 {
-    switch (col) {
-        case 0:
-            GPIO_HIGH(6, KB_C0_P6_0);
-            break;
-        case 1:
-            GPIO_HIGH(6, KB_C1_P6_1);
-            break;
-        case 2:
-            GPIO_HIGH(6, KB_C2_P6_2);
-            break;
-        case 3:
-            GPIO_HIGH(6, KB_C3_P6_3);
-            break;
-        case 4:
-            GPIO_HIGH(6, KB_C4_P6_4);
-            break;
-        case 5:
-            GPIO_HIGH(6, KB_C5_P6_5);
-            break;
-        case 6:
-            GPIO_HIGH(6, KB_C6_P6_6);
-            break;
-        case 7:
-            GPIO_HIGH(6, KB_C7_P6_7);
-            break;
-        case 8:
-            GPIO_HIGH(5, KB_C8_P5_0);
-            break;
-        case 9:
-            GPIO_HIGH(5, KB_C9_P5_1);
-            break;
-        case 10:
-            GPIO_HIGH(5, KB_C10_P5_2);
-            break;
-        case 11:
-            GPIO_HIGH(5, KB_C11_P5_7);
-            break;
-        case 12:
-            GPIO_HIGH(4, KB_C12_P4_0);
-            break;
-        case 13:
-            GPIO_HIGH(4, KB_C13_P4_2);
-            break;
-        case 14:
-            GPIO_HIGH(4, KB_C14_P4_3);
-            break;
-        case 15:
-            GPIO_HIGH(4, KB_C15_P4_5);
-            break;
-        case 16:
-            GPIO_HIGH(4, KB_C16_P4_6);
-            break;
-        case 17:
-            GPIO_HIGH(7, KB_C17_P7_4);
-            break;
-        case 18:
-            GPIO_HIGH(0, KB_C18_P0_5);
-            break;
-    }
+    (void)col;
+    KB_COLS_HIGH();
 }
 
 uint8_t user_matrix_read_rows(void)
