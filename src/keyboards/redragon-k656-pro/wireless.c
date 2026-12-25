@@ -5,15 +5,20 @@
 #include "user_matrix.h"
 #include "report.h"
 #include "usb.h"
+#include "settings.h"
 
 // Wireless of the `default` image. Stock sequences (re/k656/NOTES.md, 5a.3 to
 // 5a.9) with these simplifications:
 // - USB stays on in every switch position (stock turns it off in 2.4G and
 //   Bluetooth): the image is flashed over USB, and report 5 must always work.
 // - No Bluetooth names (cmd 08 / 04): the module keeps its names (NOTES 12).
-// - One Bluetooth slot (BT1). No cmd 03, no sleep (cmd 07 / 0B are never sent).
-// - Link keys (Fn + 1 / 4 / `) override the switch until it moves; pairing
-//   (Fn + 1 / 4 held 3 s) works in any position.
+// - Bluetooth slots 1-3: the slot is user_settings.rf_link, saved with the LED
+//   settings. No cmd 03 (its effect on the 2.4G bond is unknown), no sleep (cmd
+//   07 / 0B are never sent).
+// - Link keys (Fn + Esc / F1-F4) override the switch until it moves; pairing
+//   (Fn + F1-F4 held 3 s) works in any position.
+// - Fn + Esc held 10 s: factory reset of the saved settings (LEDs, slot 1). No
+//   frame goes to the module: bonds stay; a new pairing replaces a slot's bond.
 // - No modifier blanking after key frames (5a.8).
 // - The 6-key part of the key frame only; its bitmap stays 0 (as on the bench).
 // Blocking waits as stock: d(n) = delay_ms(n), the key scan runs meanwhile.
@@ -25,6 +30,7 @@
 #define TICKS_QUERY_RF    K656_TICKS(100)  // status query in 2.4G / Bluetooth
 #define TICKS_QUERY_USB   K656_TICKS(200)  // in USB
 #define TICKS_PAIR_HOLD   K656_TICKS(3000) // hold for pairing
+#define TICKS_RESET_HOLD  K656_TICKS(10000) // hold for the factory reset
 
 // conn_mode as stock: 0 USB, 1 2.4G, 2 Bluetooth.
 #define MODE_USB  K656_MODE_USB
@@ -58,12 +64,16 @@ static uint8_t link_state, link_num;
 static uint8_t battery_level = K656_BATTERY_UNKNOWN; // 0-15 after the first good reply
 static uint8_t rf_host_leds;                         // b3 bits 0-2: host Num, Caps, Scroll
 
-// Link key hold (Fn + 1 / Fn + 4). While set, the status read sends no
+// Link key hold (Fn + F1-F4). While set, the status read sends no
 // corrective cmd 01 (stock pair_request), up to the end of the pairing.
 static bool     pair_request;
 static bool     pair_done;
-static uint8_t  pair_mode;
+static uint8_t  pair_mode, pair_slot;
 static uint16_t pair_mark;
+
+static uint8_t  bt_applied; // slot of the last link_set() in Bluetooth
+static bool     reset_request; // Fn + Esc is down
+static uint16_t reset_mark;
 
 // Pending frames: the current state, sent at the next pass until an ACK.
 static bool             keys_pending, consumer_pending;
@@ -102,9 +112,15 @@ static void nudge(void)
     frame3(CMD_NUDGE, 0, 0);
 }
 
+static uint8_t bt_slot(void)
+{
+    const uint8_t s = user_settings.rf_link;
+    return (s >= 1 && s <= 3) ? s : LINK_BT1;
+}
+
 static uint8_t mode_link(uint8_t mode)
 {
-    return mode == MODE_BT ? LINK_BT1 : LINK_24G;
+    return mode == MODE_BT ? bt_slot() : LINK_24G;
 }
 
 // Status read after a query (stock rf_status_read, 5a.3): a good reply sets
@@ -317,6 +333,7 @@ static void mode_change(uint8_t to)
     }
     conn_mode = to;
     release_frames();
+    bt_applied = bt_slot();
     link_set(0, mode_link(to));
 }
 
@@ -330,7 +347,8 @@ static void start(void)
     if (target_mode() == MODE_USB) {
         frame3(CMD_USB_MODE, 1, 0);
     } else {
-        conn_mode = target_mode();
+        conn_mode  = target_mode();
+        bt_applied = bt_slot();
         link_set(0, mode_link(conn_mode));
     }
     query_mark = now();
@@ -338,29 +356,54 @@ static void start(void)
 
 // --- link keys ----------------------------------------------------------------
 
-void k656_wireless_link_press(uint8_t mode)
+static void select(uint8_t mode, uint8_t slot)
+{
+    sel_mode = mode;
+    if (mode == MODE_BT && slot != bt_slot()) {
+        user_settings.rf_link = slot;
+        k656_wireless_settings_changed();
+    }
+}
+
+void k656_wireless_link_press(uint8_t mode, uint8_t slot)
 {
     if (mode == MODE_USB) {
-        sel_mode = MODE_USB;
+        sel_mode      = MODE_USB;
+        reset_request = true;
+        reset_mark    = now();
         return;
     }
     if (!started) {
-        sel_mode = mode; // no pairing before the start
+        select(mode, slot); // no pairing before the start
         return;
     }
     pair_request = true;
     pair_done    = false;
     pair_mode    = mode;
+    pair_slot    = slot;
     pair_mark    = now();
 }
 
 // Released before 3 s: a tap, use that mode.
-void k656_wireless_link_release(uint8_t mode)
+void k656_wireless_link_release(uint8_t mode, uint8_t slot)
 {
-    if (pair_request && !pair_done && pair_mode == mode) {
-        sel_mode = mode;
+    if (mode == MODE_USB) {
+        reset_request = false;
+        return;
+    }
+    if (pair_request && !pair_done && pair_mode == mode && pair_slot == slot) {
+        select(mode, slot);
     }
     pair_request = false;
+}
+
+// Fn + Esc held 10 s: the saved settings go back to the defaults.
+static void reset_poll(void)
+{
+    if (reset_request && (uint16_t)(now() - reset_mark) >= TICKS_RESET_HOLD) {
+        reset_request = false;
+        k656_wireless_factory_reset();
+    }
 }
 
 // Held 3 s: that mode, then as stock: R, cmd 01 with the pairing flag.
@@ -370,11 +413,12 @@ static void pair_poll(void)
         return;
     }
     pair_done = true;
-    sel_mode  = pair_mode;
+    select(pair_mode, pair_slot);
     if (conn_mode != pair_mode) {
         mode_change(pair_mode);
     }
     release_frames();
+    bt_applied = bt_slot();
     link_set(1, mode_link(pair_mode));
     pair_request = false;
 }
@@ -389,6 +433,11 @@ bool k656_wireless_active(void)
 bool k656_wireless_keys_pending(void)
 {
     return keys_pending;
+}
+
+uint8_t k656_wireless_bt_slot(void)
+{
+    return bt_slot();
 }
 
 uint8_t k656_wireless_mode(void)
@@ -493,6 +542,14 @@ void k656_wireless_task(void)
     }
 
     pair_poll();
+    reset_poll();
+
+    // Another slot picked while in Bluetooth.
+    if (conn_mode == MODE_BT && bt_applied != bt_slot()) {
+        release_frames();
+        bt_applied = bt_slot();
+        link_set(0, bt_applied);
+    }
 
     if (conn_mode != MODE_USB) {
         send_pending();

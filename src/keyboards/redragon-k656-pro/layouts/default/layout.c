@@ -11,9 +11,9 @@
 #include "k656_leds.h"
 #include "led_effect.h"
 
-// Link keys (wireless.c): Fn + F1 = Bluetooth slot 1, Fn + F4 = 2.4G, Fn + Esc =
-// USB, until the switch moves. Fn + F1 / Fn + F4 held 3 s: pairing on that link.
-// (F2 and F3 are kept free for Bluetooth slots 2 and 3.)
+// Link keys (wireless.c): Fn + F1-F3 = Bluetooth slot 1-3, Fn + F4 = 2.4G,
+// Fn + Esc = USB, until the switch moves. Fn + F1-F4 held 3 s: pairing on that
+// link. Fn + Esc held 10 s: factory reset of the saved settings.
 enum {
     K656_LINK_BT  = QK_KB_0,
     K656_LINK_24G = QK_KB_1,
@@ -30,6 +30,8 @@ enum {
     LED_HUE_UP = QK_KB_11, // *
     LED_SPD_DN = QK_KB_12, // .
     LED_SPD_UP = QK_KB_13, // Enter
+    K656_LINK_BT2 = QK_KB_14,
+    K656_LINK_BT3 = QK_KB_15,
 };
 
 #define FN MO(1)
@@ -48,7 +50,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     // Fn: only these keys. Fn tapped alone = Menu (layout_process_record()).
     // While Fn is held each of them shows a colour (k656_fn_led()); KC_NO = dark.
     [1] = LAYOUT_100_ANSI(
-        K656_LINK_USB, K656_LINK_BT, _______, _______, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
+        K656_LINK_USB, K656_LINK_BT, K656_LINK_BT2, K656_LINK_BT3, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, LED_HUE_DN, LED_HUE_UP, LED_BRI_DN,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_NO,   KC_NO,   KC_NO,   LED_BRI_UP,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          LED_RADIAL, KC_NO, KC_NO,
@@ -69,16 +71,22 @@ uint8_t k656_fn_led(uint8_t col, uint8_t row)
     switch (keymaps[1][row][col]) {
         case KC_NO:
             return FN_LED_DARK;
+        // The link keys: the colour of the connection LED on that link.
         case K656_LINK_USB:
-        case LED_TOGGLE:
-            return FN_LED_WHITE;
+        case KC_MPLY:
+            return FN_LED_GREEN;
         case K656_LINK_BT:
         case KC_VOLU:
         case KC_VOLD:
             return FN_LED_BLUE;
+        case K656_LINK_BT2:
+            return FN_LED_CYAN;
+        case K656_LINK_BT3:
+            return FN_LED_MAGENTA;
         case K656_LINK_24G:
-        case KC_MPLY:
-            return FN_LED_GREEN;
+            return FN_LED_YELLOW;
+        case LED_TOGGLE:
+            return FN_LED_WHITE;
         case KC_MUTE:
             return FN_LED_RED;
         case KC_MPRV:
@@ -158,15 +166,18 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
 
     switch (keycode) {
         case K656_LINK_BT:
+        case K656_LINK_BT2:
+        case K656_LINK_BT3:
         case K656_LINK_24G:
         case K656_LINK_USB:
 #ifdef K656_WIRELESS
         {
-            const uint8_t mode = keycode == K656_LINK_BT ? K656_MODE_BT : keycode == K656_LINK_24G ? K656_MODE_24G : K656_MODE_USB;
+            const uint8_t slot = keycode == K656_LINK_BT ? 1 : keycode == K656_LINK_BT2 ? 2 : keycode == K656_LINK_BT3 ? 3 : 0;
+            const uint8_t mode = slot ? K656_MODE_BT : keycode == K656_LINK_24G ? K656_MODE_24G : K656_MODE_USB;
             if (key_pressed) {
-                k656_wireless_link_press(mode);
+                k656_wireless_link_press(mode, slot);
             } else {
-                k656_wireless_link_release(mode);
+                k656_wireless_link_release(mode, slot);
             }
         }
 #else

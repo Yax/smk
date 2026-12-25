@@ -1,7 +1,7 @@
 #pragma once
 
 // Wireless of the `default` image (wireless.c, K656_WIRELESS): the mode
-// switch picks USB (middle), 2.4G (left) or Bluetooth slot 1 (right). The
+// switch picks USB (middle), 2.4G (left) or Bluetooth (right; the slot last picked). The
 // sequences follow the stock firmware (re/k656/NOTES.md 5a.5-5a.9).
 
 #include "report.h"
@@ -21,11 +21,19 @@ void k656_wireless_send_extra(__xdata report_extra_t *report);
 // True while a key frame waits for its ACK (always false in USB).
 bool k656_wireless_keys_pending(void);
 
-// Link keys: Fn + 1 (K656_MODE_BT), Fn + 4 (K656_MODE_24G), Fn + `
-// (K656_MODE_USB). Tapped: use that mode until the switch moves. Fn + 1 /
-// Fn + 4 held 3 s: that mode, and pairing on its link. RAM only.
-void k656_wireless_link_press(uint8_t mode);
-void k656_wireless_link_release(uint8_t mode);
+// Link keys: Fn + F1-F3 (K656_MODE_BT, slot 1-3), Fn + F4 (K656_MODE_24G),
+// Fn + Esc (K656_MODE_USB); slot = 0 when not Bluetooth. Tapped: use that mode
+// until the switch moves. Fn + F1-F4 held 3 s: that mode, and pairing on its
+// link. Fn + Esc held 10 s: k656_wireless_factory_reset(). The mode is RAM only;
+// the slot is user_settings.rf_link.
+void k656_wireless_link_press(uint8_t mode, uint8_t slot);
+void k656_wireless_link_release(uint8_t mode, uint8_t slot);
+uint8_t k656_wireless_bt_slot(void); // 1-3
+
+// From the layout (k656_leds.c): the slot changed (start the delayed save); all
+// saved settings back to the defaults.
+void k656_wireless_settings_changed(void);
+void k656_wireless_factory_reset(void);
 
 // For the LEDs (main loop only): where reports go (K656_MODE_*), the link
 // state of the last good status reply (0-3, 3 = connected), the battery

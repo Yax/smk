@@ -265,6 +265,20 @@ static void backlight_task(void)
     }
 }
 
+void k656_wireless_settings_changed(void)
+{
+    settings_changed();
+}
+
+// Fn + Esc held 10 s: defaults (white, solid, level 4, Bluetooth slot 1), saved
+// after the usual wait.
+void k656_wireless_factory_reset(void)
+{
+    indicators_apply_defaults();
+    effect_on = FX_SOLID;
+    settings_changed();
+}
+
 void k656_led_fn(bool held)
 {
     fn_held = held;
@@ -488,7 +502,9 @@ static void pass(void)
     } else if (mode == K656_MODE_USB) {
         conn_bits = !cable ? 0 : charging ? R : G;
     } else {
-        const uint8_t colour_bits = mode == K656_MODE_24G ? (R | G) : B;
+        // Link colours as stock: 2.4G yellow, BT1 blue, BT2 cyan, BT3 pink.
+        const uint8_t slot        = k656_wireless_bt_slot();
+        const uint8_t colour_bits = mode == K656_MODE_24G ? (R | G) : slot == 2 ? (G | B) : slot == 3 ? (R | B) : B;
         switch (k656_wireless_link_state()) {
             case 1:
                 conn_bits = blink(BLINK_STATE_1) ? colour_bits : 0;
