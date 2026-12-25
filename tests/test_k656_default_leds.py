@@ -30,6 +30,7 @@ DUTY1L, DUTY1H, DUTY2L, DUTY2H = 0xFFA0, 0xFFB8, 0xFFD0, 0xFFE8
 FX_HORIZONTAL, FX_SOLID = 1, 3   # smk/led_effect.h
 PAINT_LOOPS = 80  # main loops for two whole frames of 114 positions, 4 per loop
 IEN1, EPWM0, RSTSTAT = 0xA9, 0x02, 0xB1
+IPH1, IPL1 = 0xB5, 0xB9
 
 COLUMNS = {**K656_COL_PIN, 19: (P0, 6), 20: (P0, 7)}
 REGS = "dump sfr 0x80 0xff;dump xram 0xff80 0xffff"
@@ -122,8 +123,9 @@ class TestK656DefaultLedCap(unittest.TestCase):
 class TestK656DefaultIspDark(unittest.TestCase):
     def test_isp_entry_dark(self):
         """Report 5 with a column low and the PWM running: at the bootloader
-        entry the PWM and its interrupt are off, every column is high and the
-        watchdog is back at its reset period (the bootloader kicks for that)."""
+        entry the PWM and its interrupt are off, every column is high, the
+        interrupt priorities are back at their reset value and so is the
+        watchdog period (the bootloader kicks for that)."""
         sim = Sim(firmware=FIRMWARE)
         out_data = [0x05, 0x75] + [0] * 6
         cmds = sim._boot_to_post_init() + [
@@ -139,6 +141,9 @@ class TestK656DefaultIspDark(unittest.TestCase):
             # a lit slot: column 0 low (P6.0), every PWM channel on
             "set mem sfr 0x%x 0xfe" % K656_COL_PIN[0][0],
             "set mem xram 0xff80 0xca 0x08 0x08 0x08 0x08 0x08 0x8a 0x08 0x08 0x08 0x08 0x08 0x8a 0x08 0x08 0x08 0x08 0x08",
+            # the running tick's priorities: PWM0 3 (USB 1 is not needed here)
+            f"set mem sfr 0x{IPH1:x} 0x{EPWM0:02x}",
+            f"set mem sfr 0x{IPL1:x} 0x{EPWM0:02x}",
             f"set mem rom 0x9000 0x12 0x{sim.USB_TASK >> 8:02x} 0x{sim.USB_TASK & 0xFF:02x}",
             "pc 0x9000",
             f"break 0x{sim.ISP_BOOTLOADER:x}",
@@ -154,6 +159,7 @@ class TestK656DefaultIspDark(unittest.TestCase):
         self.assertEqual(pwm_on(regs), [], "PWM on at the ISP entry")
         self.assertEqual(columns_low(regs), set(), "a column low at the ISP entry")
         self.assertEqual(regs[IEN1] & EPWM0, 0, "PWM0 interrupt on at the ISP entry")
+        self.assertEqual((regs[IPH1], regs[IPL1]), (0, 0), "interrupt priorities at the ISP entry")
         self.assertEqual(regs[RSTSTAT] & 0x07, 0, "watchdog period at the ISP entry")
 
 
