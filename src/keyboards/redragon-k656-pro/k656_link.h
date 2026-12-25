@@ -9,14 +9,15 @@
 #include <stdint.h>
 #include "bk3632_frame.h"
 
-// The frame, and the body in it, cmd first, then the data. k656_link_frame()
-// adds AA, n and the sum.
+// The frame, and the data bytes in it, without cmd (k656_link_frame() writes
+// it).
 extern __xdata uint8_t k656_link_buf[BK3632_FRAME_MAX];
-#define k656_link_body (&k656_link_buf[BK3632_FRAME_BODY])
+#define k656_link_data (&k656_link_buf[BK3632_FRAME_BODY + 1])
 
-// Sends AA, n, body[n], sum. True if the module answered on ACK (a level
-// change of P4.1) within the window after the release.
-bool k656_link_frame(uint8_t n);
+// Sends the frame with cmd and the first n bytes of k656_link_data (n <= 28).
+// True if the module answered on ACK (a level change of P4.1) within the window
+// after the release.
+bool k656_link_frame(uint8_t cmd, uint8_t n);
 
 // Reads the 4 status bytes (BB, sum, b2, b3) into out.
 void k656_link_status(__xdata uint8_t *out);

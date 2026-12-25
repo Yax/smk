@@ -103,18 +103,20 @@ static uint8_t rx_byte(void)
     return recv;
 }
 
-bool k656_link_frame(uint8_t n)
+bool k656_link_frame(uint8_t cmd, uint8_t n)
 {
-    bool acked = false;
+    const uint8_t body  = n + 1; // cmd and data
+    bool          acked = false;
 
-    bk3632_frame_finish(k656_link_buf, n);
+    k656_link_buf[BK3632_FRAME_BODY] = cmd;
+    bk3632_frame_finish(k656_link_buf, body);
 
     MOT_LOW();
     const uint8_t ref = RF_BB_SPI_ACK; // the ACK reference, just after MOT low
-    delay_us(6 + 2 * (uint16_t)n);     // stock: 7.1 us (n = 1) to 46.8 us (n = 29)
+    delay_us(6 + 2 * (uint16_t)body);  // stock: 7.1 us (body = 1) to 46.8 us (body = 29)
     CS_LOW();
     delay_us(3); // stock: 2.1 us to the first SCK fall
-    for (uint8_t i = 0; i < n + BK3632_FRAME_EXTRA; i++) {
+    for (uint8_t i = 0; i < body + BK3632_FRAME_EXTRA; i++) {
         watchdog_kick();
         k656_link_tx_byte(k656_link_buf[i]);
     }

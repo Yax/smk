@@ -143,9 +143,8 @@ class TestK656Frames(unittest.TestCase):
         try:
             for _ in range(limit):
                 self.assertEqual(kb.stopped_at(kb.run()), new)
-                n = kb.get_sfr(DPL)   # its argument: the body length
                 f = []
-                for _ in range(n + 3):
+                while len(f) < 2 or len(f) < f[1] + 3:   # f[1]: the length byte
                     self.assertEqual(kb.stopped_at(kb.run()), tx)
                     f.append(kb.get_sfr(DPL))
                 if f not in (QUERY, NUDGE):

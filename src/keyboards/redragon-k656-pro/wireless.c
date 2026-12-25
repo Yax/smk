@@ -47,9 +47,9 @@
 
 #define KEY_SLOTS 5 // key codes in the cmd 02 frame
 
-// Body lengths (n) of the long frames; every other one is cmd + 2 bytes (frame3()).
-#define KEYS_BODY     BK3632_FRAME_BODY_MAX
-#define CONSUMER_BODY 0x0B
+// Data bytes of the long frames; every other one has two (frame3()).
+#define KEY_DATA      28
+#define CONSUMER_DATA 10
 
 // Status reply (5a.3, 5a.9): BB, sum, b2, b3.
 #define STATUS_HEAD           0xBB
@@ -100,10 +100,9 @@ static __xdata uint8_t status[4];
 
 static bool frame3(uint8_t cmd, uint8_t d0, uint8_t d1)
 {
-    k656_link_body[0] = cmd;
-    k656_link_body[1] = d0;
-    k656_link_body[2] = d1;
-    return k656_link_frame(3);
+    k656_link_data[0] = d0;
+    k656_link_data[1] = d1;
+    return k656_link_frame(cmd, 2);
 }
 
 static bool nudge(void)
@@ -217,27 +216,25 @@ static void link_apply(uint8_t pair)
 // cmd 02: AA 1D 02 mods k1..k5 00 bitmap[16] 00 x5 sum.
 static bool send_keys(void)
 {
-    k656_link_body[0] = BK3632_CMD_KEYS;
-    k656_link_body[1] = keys_mods;
+    k656_link_data[0] = keys_mods;
     for (uint8_t i = 0; i < KEY_SLOTS; i++) {
-        k656_link_body[2 + i] = keys_codes[i];
+        k656_link_data[1 + i] = keys_codes[i];
     }
-    for (uint8_t i = 2 + KEY_SLOTS; i < KEYS_BODY; i++) {
-        k656_link_body[i] = 0; // byte 9 always 0, bitmap and tail 0
+    for (uint8_t i = 1 + KEY_SLOTS; i < KEY_DATA; i++) {
+        k656_link_data[i] = 0; // data byte 6 always 0, bitmap and tail 0
     }
-    return k656_link_frame(KEYS_BODY);
+    return k656_link_frame(BK3632_CMD_KEYS, KEY_DATA);
 }
 
 // cmd 05: AA 0B 05 00 x6 lo hi 00 00 sum.
 static bool send_consumer(void)
 {
-    k656_link_body[0] = BK3632_CMD_CONSUMER;
-    for (uint8_t i = 1; i < CONSUMER_BODY; i++) {
-        k656_link_body[i] = 0;
+    for (uint8_t i = 0; i < CONSUMER_DATA; i++) {
+        k656_link_data[i] = 0;
     }
-    k656_link_body[7] = (uint8_t)consumer_usage;
-    k656_link_body[8] = (uint8_t)(consumer_usage >> 8);
-    return k656_link_frame(CONSUMER_BODY);
+    k656_link_data[6] = (uint8_t)consumer_usage;
+    k656_link_data[7] = (uint8_t)(consumer_usage >> 8);
+    return k656_link_frame(BK3632_CMD_CONSUMER, CONSUMER_DATA);
 }
 
 // Release frames R (5a.6): an empty key frame and an empty consumer frame,
