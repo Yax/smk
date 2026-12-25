@@ -59,7 +59,7 @@ class SleepSim(Air60Sim):
     def static(self, module, name):
         """Address of a module-static symbol (code or xdata)."""
         try:
-            return self._xdata_static(module, name)
+            return self._a(f"{module}${name}")
         except KeyError:
             raise AssertionError("firmware has no static %s$%s" % (module, name))
 

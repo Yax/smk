@@ -88,6 +88,18 @@ def load_symbols(map_path):
     return syms
 
 
+def static_symbol(firmware, module, name):
+    """Address of a file-static symbol (code or data) of `<module>.c`. A release
+    `.map` has no statics, so this reads the module's listing with the linked
+    addresses (`.rst`), which every build leaves in `<image>.ihx.p/` next to the
+    `.hex`. Label lines look like: `      000009                        895 _slot_col:`"""
+    rst = Path(firmware).with_suffix(".ihx.p") / f"{module}.rst"
+    m = re.search(r"^\s+([0-9A-F]{6})\s+\d+ _%s::?$" % re.escape(name), rst.read_text(errors="replace"), re.M)
+    if m is None:
+        raise KeyError(f"{module}${name} not found in {rst}")
+    return int(m.group(1), 16)
+
+
 def load_lines(cdb_path):
     """Parse SDCC's `.cdb` C-line records into {(filename, lineno): [addr, ...]},
     the source-level breakpoint map. Records look like `L:C$main.c$102$1_0$75:2EC`

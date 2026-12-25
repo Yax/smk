@@ -22,7 +22,7 @@ import socket
 import subprocess
 import time
 
-from sim import find_board_firmware, find_firmware, find_sim, load_symbols
+from sim import find_board_firmware, find_firmware, find_sim, load_symbols, static_symbol
 from pathlib import Path
 
 # --- Air60 matrix wiring (src/keyboards/nuphy-air60/kbdef.h) ----------------
@@ -351,6 +351,12 @@ class Air60Sim(UcsimSession):
         self.stack_base = self._linker_sym("__start__stack") - 1
 
     def _a(self, name):
+        """Address of a symbol: "name", or "module$name" for a static of
+        <module>.c (KeyError if it does not exist)."""
+        if "$" in name:
+            if name not in self.sym:
+                self.sym[name] = static_symbol(self.firmware, *name.split("$"))
+            return self.sym[name]
         # Firmware built before this symbol exists cannot exercise the path that
         # needs it; skip rather than fail so the harness can land ahead of it.
         if name not in self.sym:
@@ -430,24 +436,12 @@ class Air60Sim(UcsimSession):
                 for m in re.findall(r"\[SIE\] EP1 IN \d+ bytes:((?: [0-9a-f]{2})*)",
                                     self.stderr_text())]
 
-    def _xdata_static(self, module, name):
-        """Address of a module-static __xdata symbol (SDCC mangles statics as
-        F<module>$<name>$..., which load_symbols' `_name` match skips)."""
-        pat = re.compile(r"^[A-Z]:\s+([0-9A-Fa-f]+)\s+F%s\$%s\$"
-                         % (re.escape(module), re.escape(name)))
-        with open(Path(self.firmware).with_suffix(".map")) as f:
-            for line in f:
-                m = pat.match(line)
-                if m:
-                    return int(m.group(1), 16)
-        raise KeyError("%s$%s not found in .map" % (module, name))
-
     def console_text(self):
         """Decode the console ring buffer to text. dprint_str() (the boot banner,
         key logs, ...) writes here; on hardware it is drained over USB EP2. Read
         at the main loop -- before console_task() first runs -- it still holds the
         boot banner."""
-        cb = self._xdata_static("console", "console_buf")
+        cb = self._a("console$console_buf")
         raw = self.get_xram(cb, 128)
         return "".join(chr(b) if 32 <= b < 127 else " " for b in raw)
 

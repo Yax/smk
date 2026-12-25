@@ -694,7 +694,7 @@ class TestRgb(unittest.TestCase):
             # A release build (no --debug, so no .cdb) has no static symbols
             # in its .map. In a debug build a missing led_fb fails below.
             self.skipTest("release image: the .map has no static symbols (led_fb); the debug run covers the map")
-        fb = kb._xdata_static("indicators", "led_fb")
+        fb = kb._a("indicators$led_fb")
         value = lambda r, p, c: 1 + r * 3 * COLS + p * COLS + c       # 1..210, all different
         self.set_settings(effect=FX_SOLID)
         render = kb._a("indicators_render")
@@ -912,7 +912,7 @@ class TestRgb(unittest.TestCase):
         if not Path(kb.firmware).with_suffix(".cdb").exists():
             # As test_led_map: a release .map has no static symbols (led_fb).
             self.skipTest("release image: the .map has no static symbols (led_fb); the debug run covers the layer colours")
-        fb = kb._xdata_static("indicators", "led_fb")
+        fb = kb._a("indicators$led_fb")
         raw = kb.get_xram(fb, LED_ROWS * COLOURS * COLS)
         return {(c, r): tuple(raw[(r * COLOURS + p) * COLS + c] for p in range(COLOURS))
                 for r in range(LED_ROWS) for c in range(COLS)}
