@@ -16,7 +16,7 @@ void k656_led_write(uint8_t col, uint8_t row, const __xdata uint16_t *val);
 void k656_leds_init(void); // from indicators_init()
 void k656_leds_task(void); // main loop (kb_update())
 
-// LED keys (Fn + numpad, layout.c).
+// LED keys (Fn + numpad, layout.c). Each one is saved to flash after 5 s.
 void k656_led_effect(uint8_t fx); // led_effect_t; also turns the LEDs on
 void k656_led_toggle(void);       // off / back to the last effect
 void k656_led_level(bool up);     // brightness 0-4

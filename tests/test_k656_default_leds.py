@@ -3,7 +3,7 @@
 
 Only the PWM duty limits the LED current on this keyboard (an LED is on while
 its column is low and its PWM pin is high). Checks: no pulse longer than the
-cap, and everything off at the bootloader entry. Colours, keys, debounce and
+cap, and everything off at the bootloader entry and at a flash write. Colours, keys, debounce and
 radio are checked on the board.
 
     meson compile -C build redragon-k656-pro_default_smk.hex
@@ -15,7 +15,7 @@ Override the image with SMK_K656_FIRMWARE.
 import os
 import unittest
 
-from sim import Sim, find_board_firmware, set_report_isp_setup
+from sim import Sim, find_board_firmware, read_intel_hex, set_report_isp_setup
 from devices import K656Sim, K656_COL_PIN, P0, P7, PORT_CR
 
 FIRMWARE = os.environ.get("SMK_K656_FIRMWARE") or find_board_firmware("redragon-k656-pro", "default")
@@ -153,6 +153,104 @@ class TestK656DefaultIspDark(unittest.TestCase):
         self.assertEqual(columns_low(regs), set(), "a column low at the ISP entry")
         self.assertEqual(regs[IEN1] & EPWM0, 0, "PWM0 interrupt on at the ISP entry")
         self.assertEqual(regs[RSTSTAT] & 0x07, 0, "watchdog period at the ISP entry")
+
+
+class TestK656DefaultSettingsSave(unittest.TestCase):
+    """The settings record: written only after an LED key and its wait, only in its
+    own sector, and with the LEDs off. (The simulator does not run the flash
+    operation, so save, power off, load is checked on the board.)"""
+
+    SECTOR = range(0xEC00, 0xEE00)
+    IB_CON1, IB_CON5, XPAGE, IB_OFFSET = 0xF2, 0xF6, 0xF7, 0xFB
+    ERASE, PROGRAM = 0xE6, 0x6E
+    SAVE_TICKS = 5208   # K656_TICKS(5000)
+
+    def commit_pc(self):
+        """Right after flash.c's ssp_run() has written the last key (mov
+        IB_CON5,#0x06): every erase and program passes here. One place only in
+        the whole image, or the test fails."""
+        code = read_intel_hex(FIRMWARE)
+        at = [a for a in code if [code.get(a + i) for i in range(3)] == [0x75, self.IB_CON5, 0x06]]
+        self.assertEqual(len(at), 1, "ssp_run commit")
+        return at[0] + 3
+
+    def commits(self, kb, loops):
+        """Run `loops` main loops; [(op, address)] of the flash commits, each
+        checked: inside the settings sector, columns high, PWM and tick off."""
+        commit, loop = self.commit_pc(), kb._a("kb_update_switches")
+        ops = []
+        kb.batch(["delete", "break 0x%x" % commit, "break 0x%x" % loop])
+        while loops:
+            pc = kb.stopped_at(kb.run())
+            if pc == loop:
+                loops -= 1
+                continue
+            self.assertEqual(pc, commit)
+            regs = read_regs(kb)
+            op, addr = regs[self.IB_CON1], regs[self.XPAGE] << 8 | regs[self.IB_OFFSET]
+            where = f"flash op {op:#x} at {addr:#x}"
+            self.assertIn(op, (self.ERASE, self.PROGRAM), where)
+            self.assertIn(addr, self.SECTOR, where)
+            self.assertEqual(columns_low(regs), set(), f"{where}: a column is low")
+            self.assertEqual(pwm_on(regs), [], f"{where}: PWM on")
+            self.assertEqual(regs[IEN1] & EPWM0, 0, f"{where}: tick interrupt on")
+            ops.append((op, addr))
+        kb.cmd("delete")
+        return ops
+
+    def advance(self, kb, ticks):
+        a = kb._a("k656_ticks")
+        lo, hi = kb.get_xram(a, 2)
+        t = (lo | hi << 8) + ticks & 0xFFFF
+        kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (a, t & 0xFF, t >> 8))
+
+    def test_no_write_at_boot(self):
+        """Empty settings sector: the defaults in RAM, and no flash operation from
+        reset on, nor 10 s later."""
+        kb = boot_default(self)
+        kb.cmd("set mem rom 0x%x 0xff 0xff 0xff 0xff" % self.SECTOR.start)
+        commit, loop = self.commit_pc(), kb._a("kb_update_switches")
+        out = kb.batch(["delete", "reset", "break 0x%x" % commit, "break 0x%x" % loop, "run"])[-1]
+        self.assertEqual(kb.stopped_at(out), loop, "flash operation at boot")
+        self.assertEqual(kb.get_xram(kb._a("user_settings"), 4), [FX_SOLID, 4, 2, 15], "defaults")
+        self.assertEqual(self.commits(kb, 50), [])
+        self.advance(kb, 2 * self.SAVE_TICKS)
+        self.assertEqual(self.commits(kb, 50), [])
+
+    def test_load(self):
+        """A record in flash is loaded and clamped; one with a wrong sum gives the
+        defaults. No flash operation in either case."""
+        kb = boot_default(self)
+        commit, loop = self.commit_pc(), kb._a("kb_update_switches")
+        for payload, bad_sum, want in (([1, 2, 0, 7], 0, [1, 2, 0, 7]),
+                                       ([0xFE, 0xFE, 0xFE, 0xFE], 0, [FX_SOLID, 4, 4, 15]),
+                                       ([1, 2, 0, 7], 1, [FX_SOLID, 4, 2, 15])):
+            payload = payload + [0] * 5   # sizeof(user_settings_t) = 9
+            rec = [0x5A, 0xA4, len(payload)] + payload + [sum(payload) + bad_sum & 0xFF]
+            kb.cmd("set mem rom 0x%x %s" % (self.SECTOR.start, " ".join("0x%02x" % b for b in rec)))
+            out = kb.batch(["delete", "reset", "break 0x%x" % commit, "break 0x%x" % loop, "run"])[-1]
+            self.assertEqual(kb.stopped_at(out), loop, "flash operation at boot")
+            self.assertEqual(kb.get_xram(kb._a("user_settings"), 4), want)
+
+    def test_save_after_led_key(self):
+        kb = boot_default(self)
+        call(kb, "k656_led_hue", 1)
+        self.assertEqual(self.commits(kb, 20), [], "flash operation before the wait is over")
+        self.advance(kb, self.SAVE_TICKS)
+        ops = self.commits(kb, 20)
+        self.assertEqual([a for op, a in ops if op == self.ERASE], [self.SECTOR.start], "one erase")
+        self.assertEqual([a for op, a in ops if op == self.PROGRAM],
+                         list(range(self.SECTOR.start, self.SECTOR.start + len(ops) - 1)), "one record")
+        self.assertGreater(len(ops), 5)
+        # the tick runs again; nothing is left to save; a change taken back saves nothing
+        self.assertEqual(len(pwm_on(read_regs(kb))), 18, "PWM after the save")
+        self.advance(kb, self.SAVE_TICKS)
+        self.assertEqual(self.commits(kb, 20), [])
+        for up in (1, 0):
+            call(kb, "k656_led_hue", up)
+            kb.run_main_loops(2)
+        self.advance(kb, self.SAVE_TICKS)
+        self.assertEqual(self.commits(kb, 20), [], "a change taken back")
 
 
 if __name__ == "__main__":
