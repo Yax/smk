@@ -1,47 +1,64 @@
-#include "kbdef.h"
-#include "gpio.h"
-#include "ldo.h"
-#include "clock.h"
-#include "isp.h"
-#include "user_matrix.h"
+#ifndef STARTUP_EARLY_HOOK
+typedef int early_isp_disabled_placeholder_t;
+#else
+
+#    include "kbdef.h"
+#    include "gpio.h"
+#    include "ldo.h"
+#    include "clock.h"
+#    include "isp.h"
+#    include "user_matrix.h"
 
 // Power-on ISP escape: the way back to the stock bootloader without a hardware
 // programmer. __sdcc_external_startup (sino51lib/startup.c) calls the hook as
 // its first instruction, so only the reset ljmp, crt0's `mov sp` and two lcalls
 // run before it. Nothing is initialised yet (no XINIT copy, RAM not cleared),
 // so this file uses only SFRs, registers, the stack and constant tables in
-// code memory: no static or __xdata variables, no initialised data. The
-// column select/deselect functions of user_matrix.c touch only SFRs too.
+// code memory: no static or __xdata variables, no initialised data. The same
+// rule holds for everything a board gives it in kbdef.h.
 //
 // Entry state from the stock bootloader: CLKCON = 0x0C (24 MHz RC), regulator
 // and PLL off, EA = 0. The stock ISP entry (0xFF00) needs the regulator on and
 // the PLL running, and starts neither, so a held key runs ldo_init() and
 // clock_init() before isp_jump().
 //
-// Only Esc or Enter (EARLY_ISP_KEY_COLS / _ROWS in kbdef.h) enter ISP, alone
-// or with other keys; any other key, or none, starts the application.
+// Only Esc or Enter (EARLY_ISP_KEY_COLS / _ROWS) enter ISP, alone or with other
+// keys; any other key, or none, starts the application.
+//
+// Built only with STARTUP_EARLY_HOOK (a cc_arg of the board). kbdef.h defines:
+//   EARLY_ISP_KEY_COLS, _KEY_ROWS  the escape keys, as initialiser lists
+//   KB_READ_ROWS()                 the row byte: bit n = row n, 0 = key down
+//   EARLY_ISP_PINS_PREPARE()       row pull-ups on, all columns inputs with
+//                                  their latches low
+//   EARLY_ISP_PINS_RESTORE()       back to the reset state: row pull-ups off
+//   EARLY_ISP_COL_SELECT(col)      this column (an escape key's) to output, low
+//   EARLY_ISP_COL_DESELECT(col)    and back to input
 
-#ifndef ISP_ENABLE
-#    error "redragon-k530-pro: the power-on ISP escape needs ISP_ENABLE (meson option isp=enabled)"
-#endif
+#    ifndef ISP_ENABLE
+#        error "the power-on ISP escape needs ISP_ENABLE (meson option isp=enabled)"
+#    endif
 
-#if !defined(EARLY_ISP_KEY_COLS) || !defined(EARLY_ISP_KEY_ROWS)
-#    error "redragon-k530-pro: define EARLY_ISP_KEY_COLS and EARLY_ISP_KEY_ROWS in kbdef.h"
-#endif
+#    if !defined(EARLY_ISP_KEY_COLS) || !defined(EARLY_ISP_KEY_ROWS)
+#        error "STARTUP_EARLY_HOOK: define EARLY_ISP_KEY_COLS and EARLY_ISP_KEY_ROWS in kbdef.h"
+#    endif
+
+#    if !defined(EARLY_ISP_PINS_PREPARE) || !defined(EARLY_ISP_PINS_RESTORE) || !defined(EARLY_ISP_COL_SELECT) || !defined(EARLY_ISP_COL_DESELECT) || !defined(KB_READ_ROWS)
+#        error "STARTUP_EARLY_HOOK: define KB_READ_ROWS and the EARLY_ISP_ pin macros in kbdef.h (see above)"
+#    endif
 
 // The escape keys (kbdef.h), in code memory: they need no data init.
 static const __code uint8_t early_key_cols[] = EARLY_ISP_KEY_COLS;
 static const __code uint8_t early_key_rows[] = EARLY_ISP_KEY_ROWS;
 
-#define EARLY_KEYS (sizeof(early_key_cols) / sizeof(early_key_cols[0]))
+#    define EARLY_KEYS (sizeof(early_key_cols) / sizeof(early_key_cols[0]))
 
 _Static_assert(sizeof(early_key_cols) == sizeof(early_key_rows), "EARLY_ISP_KEY_COLS and EARLY_ISP_KEY_ROWS differ in length");
 
-#define EARLY_SAMPLES      8
-#define EARLY_SETTLE_FIRST 200 // loop passes after the column goes low (~95 us at 24 MHz)
-#define EARLY_SETTLE       50  // loop passes between two samples (~26 us); whole check ~640 us
+#    define EARLY_SAMPLES      8
+#    define EARLY_SETTLE_FIRST 200 // loop passes after the column goes low (~95 us at 24 MHz)
+#    define EARLY_SETTLE       50  // loop passes between two samples (~26 us); whole check ~640 us
 
-#define EARLY_SETTLE_LOOP(n)                                \
+#    define EARLY_SETTLE_LOOP(n)                            \
     do {                                                    \
         for (uint8_t settle = (n); settle != 0; settle--) { \
             __asm__("nop");                                 \
@@ -61,15 +78,7 @@ void startup_early_hook(void)
 {
     uint8_t held = 0;
 
-    // Rows: pull-ups on (the pins are inputs after reset).
-    GPIO_PULLUP_ON(7, KB_ROWS_P7_MASK);
-    GPIO_PULLUP_ON(5, KB_ROWS_P5_MASK);
-
-    // Column latches low first (the columns stay inputs), so a column never
-    // drives high and every latch ends in the reset state, low.
-    GPIO_LOW(2, KB_C_P2_MASK);
-    GPIO_LOW(3, KB_C_P3_MASK);
-    GPIO_LOW(5, KB_C_P5_MASK);
+    EARLY_ISP_PINS_PREPARE();
 
     // One escape key at a time: only its column is driven and only its row
     // counts, so no other key, on that row or that column, can trigger the
@@ -77,7 +86,7 @@ void startup_early_hook(void)
     for (uint8_t k = 0; k < EARLY_KEYS; k++) {
         uint8_t rows_seen_high = 0;
 
-        user_matrix_col_select(early_key_cols[k]);
+        EARLY_ISP_COL_SELECT(early_key_cols[k]);
 
         EARLY_SETTLE_LOOP(EARLY_SETTLE_FIRST);
 
@@ -89,7 +98,7 @@ void startup_early_hook(void)
         }
 
         // Back to input (its latch is low).
-        user_matrix_col_deselect(early_key_cols[k]);
+        EARLY_ISP_COL_DESELECT(early_key_cols[k]);
 
         // Held = the key's row was low in every sample.
         if (!(rows_seen_high & (uint8_t)(1 << early_key_rows[k]))) {
@@ -97,9 +106,8 @@ void startup_early_hook(void)
         }
     }
 
-    // Always restore the reset state: the row pull-ups off again.
-    GPIO_PULLUP_OFF(7, KB_ROWS_P7_MASK);
-    GPIO_PULLUP_OFF(5, KB_ROWS_P5_MASK);
+    // Always, held or not.
+    EARLY_ISP_PINS_RESTORE();
 
     if (held) {
         ldo_init();
@@ -107,3 +115,5 @@ void startup_early_hook(void)
         isp_jump(); // never returns
     }
 }
+
+#endif

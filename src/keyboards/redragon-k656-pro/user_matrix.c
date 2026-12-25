@@ -4,7 +4,7 @@
 
 // As stock: every column is a push-pull output (user_init.c), idle high; the
 // selected one is low. Only the latch changes here. The power-on escape runs
-// while the columns are still inputs, so it has its own select (early_isp.c).
+// while the columns are still inputs, so it has its own select (at the end).
 //
 // A selected column is also the low side of its LEDs. `minimal`: they stay off
 // because the PWM pins are held low (user_init.c). `ledwalk` turns the PWM off
@@ -145,4 +145,35 @@ void user_matrix_col_deselect(uint8_t col)
 uint8_t user_matrix_read_rows(void)
 {
     return KB_READ_ROWS();
+}
+
+// Column select of the power-on escape (smk/early_isp.c), which runs before any
+// data init: only SFRs, registers and the stack here, no static or __xdata data.
+//
+// Esc's and Enter's columns only (EARLY_ISP_KEY_COLS in kbdef.h). The latch is
+// cleared again first, so the pin can never drive high.
+void early_isp_col_select(uint8_t col)
+{
+    switch (col) {
+        case 0:
+            GPIO_LOW(6, KB_C0_P6_0);
+            GPIO_OUTPUT(6, KB_C0_P6_0);
+            break;
+        case 13:
+            GPIO_LOW(4, KB_C13_P4_2);
+            GPIO_OUTPUT(4, KB_C13_P4_2);
+            break;
+    }
+}
+
+void early_isp_col_deselect(uint8_t col) // back to input
+{
+    switch (col) {
+        case 0:
+            GPIO_INPUT(6, KB_C0_P6_0);
+            break;
+        case 13:
+            GPIO_INPUT(4, KB_C13_P4_2);
+            break;
+    }
 }

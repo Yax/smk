@@ -9,7 +9,7 @@ keyboards += {
         'dir' : kb_dir,
         'platform' : 'sh68f90',
         'isp_device' : 'redragon-k530-draconic-pro',  # sinowisp's spec for 258a:0049
-        # startup.c calls startup_early_hook() (early_isp.c) before any data init.
+        # startup.c calls startup_early_hook() (smk/early_isp.c) before any data init.
         # NVM_RECORD_VERSION 1 (src/nvm/flash/nvm.c): a settings record of
         # version 0 is dropped once.
         # Sleep (sh68f90 power.c, extint.c): D+/D- driven low while USB is released,
@@ -22,7 +22,6 @@ keyboards += {
             '-DEXTINT4_WAKE_TRIG=EXTINT4_TRIG_BOTH',
         ],
         'src' : files(
-            'early_isp.c',
             'user_matrix.c',
             'user_init.c',
             'user_sleep.c',

@@ -16,11 +16,47 @@
 #define MATRIX_ROWS 6
 #define MATRIX_COLS 19
 
-// Power-on ISP escape (early_isp.c): hold Esc (column 0, row 0) or Enter
+// Power-on ISP escape (smk/early_isp.c): hold Esc (column 0, row 0) or Enter
 // (column 13, row 3) at power-on to enter the stock ISP bootloader.
-// early_isp.c drives only these two columns.
+// early_isp_col_select() (user_matrix.c) knows only these two columns.
 #define EARLY_ISP_KEY_COLS {0, 13}
 #define EARLY_ISP_KEY_ROWS {0, 3}
+
+// Its pins: only SFRs, registers and the stack (nothing is initialised yet).
+// Rows: pull-ups on (the pins are inputs after reset).
+// Columns to inputs: they are inputs after a reset, but not if the app is
+// entered again without one (a crash into the reset vector). The latches must
+// never pull all 21 columns low at once. Then the latches low (the columns stay
+// inputs), so a column never drives high and every latch ends in the reset
+// state, low.
+#define EARLY_ISP_PINS_PREPARE()            \
+    do {                                    \
+        GPIO_PULLUP_ON(7, KB_ROWS_P7_MASK); \
+        GPIO_PULLUP_ON(5, KB_ROWS_P5_MASK); \
+        GPIO_INPUT(0, KB_C_P0_MASK);        \
+        GPIO_INPUT(4, KB_C_P4_MASK);        \
+        GPIO_INPUT(5, KB_C_P5_MASK);        \
+        GPIO_INPUT(6, KB_C_P6_MASK);        \
+        GPIO_INPUT(7, KB_C_P7_MASK);        \
+        GPIO_LOW(0, KB_C_P0_MASK);          \
+        GPIO_LOW(4, KB_C_P4_MASK);          \
+        GPIO_LOW(5, KB_C_P5_MASK);          \
+        GPIO_LOW(6, KB_C_P6_MASK);          \
+        GPIO_LOW(7, KB_C_P7_MASK);          \
+    } while (0)
+#define EARLY_ISP_PINS_RESTORE()             \
+    do {                                     \
+        GPIO_PULLUP_OFF(7, KB_ROWS_P7_MASK); \
+        GPIO_PULLUP_OFF(5, KB_ROWS_P5_MASK); \
+    } while (0)
+
+// The columns stay inputs, but for the one that is checked: these make it an
+// output with its latch low. The normal select (user_matrix.c) only changes the
+// latch, so it would drive nothing.
+void early_isp_col_select(uint8_t col);
+void early_isp_col_deselect(uint8_t col);
+#define EARLY_ISP_COL_SELECT(col)   early_isp_col_select(col)
+#define EARLY_ISP_COL_DESELECT(col) early_isp_col_deselect(col)
 
 // Scan period. Timer 2 runs one key scan and one 400 us LED subframe in turn.
 // matrix_scan_full() takes 710 us in the release image and 732 us in the debug

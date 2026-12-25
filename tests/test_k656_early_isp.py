@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Redragon K656 Pro: the power-on ISP escape (src/keyboards/redragon-k656-pro/
-early_isp.c). Esc or Enter held at power-on (alone or with other keys) must
+"""Redragon K656 Pro: the power-on ISP escape (src/smk/early_isp.c).
+Esc or Enter held at power-on (alone or with other keys) must
 reach the stock bootloader's ISP entry (0xFF00) with A = 0x5A, B = 0xA5, the
 regulator on and the PLL running; with any other key, or none, the application
 starts with every column pin back to input.

@@ -11,10 +11,33 @@
 #define MATRIX_ROWS 5
 #define MATRIX_COLS 14
 
-// Power-on ISP escape (early_isp.c): hold Esc (column 0, row 0) or Enter
+// Power-on ISP escape (smk/early_isp.c): hold Esc (column 0, row 0) or Enter
 // (column 13, row 2) at power-on to enter the stock ISP bootloader.
 #define EARLY_ISP_KEY_COLS {0, 13}
 #define EARLY_ISP_KEY_ROWS {0, 2}
+
+// Its pins: only SFRs, registers and the stack (nothing is initialised yet).
+// Rows: pull-ups on (the pins are inputs after reset). Column latches low before
+// a column is driven (the columns stay inputs), so a column never drives high
+// and every latch ends in the reset state, low.
+#define EARLY_ISP_PINS_PREPARE()            \
+    do {                                    \
+        GPIO_PULLUP_ON(7, KB_ROWS_P7_MASK); \
+        GPIO_PULLUP_ON(5, KB_ROWS_P5_MASK); \
+        GPIO_LOW(2, KB_C_P2_MASK);          \
+        GPIO_LOW(3, KB_C_P3_MASK);          \
+        GPIO_LOW(5, KB_C_P5_MASK);          \
+    } while (0)
+#define EARLY_ISP_PINS_RESTORE()             \
+    do {                                     \
+        GPIO_PULLUP_OFF(7, KB_ROWS_P7_MASK); \
+        GPIO_PULLUP_OFF(5, KB_ROWS_P5_MASK); \
+    } while (0)
+
+// The normal column select (user_matrix.c) drives the pin itself and touches
+// only SFRs, so the escape uses it too.
+#define EARLY_ISP_COL_SELECT(col)   user_matrix_col_select(col)
+#define EARLY_ISP_COL_DESELECT(col) user_matrix_col_deselect(col)
 
 // Scan period. Timer 2 runs one key scan and one 400 us LED subframe in turn.
 // The key scan takes 478 us (cycle count at 24 MHz), so a scan comes at least

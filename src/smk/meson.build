@@ -14,4 +14,5 @@ src_smk += files(
     'sleep.c',
     'tick.c',
     'timer.c',
+    'early_isp.c',
 )
