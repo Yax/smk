@@ -4,7 +4,7 @@
 
 // Wake record of the wireless idle sleep (user_sleep.c), read by the state dump.
 typedef struct {
-    uint8_t count; // sleeps since boot, wraps; written last after a wake
+    uint8_t count; // sleeps since boot, wraps
     uint8_t wake;  // power_last_wake() of the last sleep
 } k530_sleep_state_t;
 

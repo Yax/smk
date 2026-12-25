@@ -90,7 +90,7 @@ void user_sleep_wake(void)
     battery_read_request();
 
     k530_sleep_state.wake = power_last_wake();
-    k530_sleep_state.count++; // last: a reader that sees the new count sees the rest
+    k530_sleep_state.count++;
 }
 
 #endif // SLEEP_ENABLE
