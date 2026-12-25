@@ -30,14 +30,25 @@
 //
 // Key debounce (smk/matrix.c, QMK sym_defer_g): a change must be stable for
 // 5 ms. 5 scans of at least 1110 us = at least 5.5 ms.
-#define MATRIX_DEBOUNCE_MS    5
-#define MATRIX_SCAN_PERIOD_US 1110
+#define MATRIX_DEBOUNCE_MS 5
+#ifndef K656_LEDS
+#    define MATRIX_SCAN_PERIOD_US 1110
+#endif
 
-// `default` image (layouts/default/indicators.c): two LED slots of one column
-// each between two key scans. The bound above still holds (the slots only add
-// time between scans).
+// `default` image (layouts/default/indicators.c): no Timer 2 pattern. One column
+// (LEDs and keys) per PWM period of 240 us, columns 0-18 = one frame of 4.56 ms
+// (219 Hz). Debounce: 5 ms = 2 frames.
 #ifdef K656_LEDS
-#    define LED_SUBFRAMES_PER_SCAN 2
+#    define LED_PERIOD            1440 // PWM counts of 1/6 us
+#    define LED_SLOT_US           (LED_PERIOD / 6)
+#    define LED_SLOTS             19 // columns 19 and 20 have no LED (NOTES 11)
+#    define MATRIX_SCAN_PERIOD_US (LED_SLOT_US * LED_SLOTS)
+
+// Time base (k656_ticks): one count each 4 slots = 0.96 ms.
+#    define TICK_SLOTS     4
+#    define TICK_US        (LED_SLOT_US * TICK_SLOTS)
+#    define K656_TICKS(ms) (uint16_t)(((ms) * 1000UL + TICK_US / 2) / TICK_US)
+extern volatile uint16_t k656_ticks; // 16 bit: read it with the interrupts off
 #endif
 
 // Row Pin Bits (input, pull-up, active low)
@@ -87,6 +98,16 @@
 #define KB_C_P5_MASK (uint8_t)(KB_C8_P5_0 | KB_C9_P5_1 | KB_C10_P5_2 | KB_C11_P5_7)
 #define KB_C_P6_MASK (uint8_t)(KB_C0_P6_0 | KB_C1_P6_1 | KB_C2_P6_2 | KB_C3_P6_3 | KB_C4_P6_4 | KB_C5_P6_5 | KB_C6_P6_6 | KB_C7_P6_7) // all of P6
 #define KB_C_P7_MASK (uint8_t)(KB_C17_P7_4)
+
+// All key and LED columns to idle (latch high).
+#define KB_COLS_HIGH()              \
+    do {                            \
+        GPIO_HIGH(0, KB_C_P0_MASK); \
+        GPIO_HIGH(4, KB_C_P4_MASK); \
+        GPIO_HIGH(5, KB_C_P5_MASK); \
+        GPIO_HIGH(6, KB_C_P6_MASK); \
+        GPIO_HIGH(7, KB_C_P7_MASK); \
+    } while (0)
 
 // LED PWM pins: PWM20-25 = P1.0-5, PWM10-15 = P2.0-5, PWM00-05 = P3.0-5.
 #define LED_PWM_PINS_MASK (uint8_t)0x3F // the same bits on P1, P2 and P3

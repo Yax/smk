@@ -6,7 +6,11 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// Values for the multiplex: keys R, G, B (0-1020); indicators, bit 0 R,
+// Longest pulse in PWM counts (1/6 us), for keys at full level and for the
+// indicators: 796 / (19 x 1440) = 2.91 % on-time, stock's maximum.
+#define LED_VALUE_MAX 796
+
+// Values for the multiplex: keys R, G, B (0-LED_VALUE_MAX); indicators, bit 0 R,
 // 1 G, 2 B. Write only with the interrupts off.
 extern volatile __xdata uint16_t k656_key_val[3];
 extern volatile uint8_t          k656_ind_c4r5;  // R Caps, G Num, B battery 4

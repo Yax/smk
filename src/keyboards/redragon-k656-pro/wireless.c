@@ -18,15 +18,13 @@
 // - The 6-key part of the key frame only; its bitmap stays 0 (as on the bench).
 // Blocking waits as stock: d(n) = delay_ms(n), the key scan runs meanwhile.
 
-// Time base: key scans (user_matrix_scan_post), at least 1.11 ms apart
-// (kbdef.h MATRIX_SCAN_PERIOD_US). Stock counts 1 ms ticks; these counts are
-// stock's times in scans, so the real times are a little longer.
-#define SCANS_SWITCH_POLL 9    // ~10 ms between two switch reads
-#define SWITCH_EQUAL      10   // equal reads for a switch change (stock)
-#define SCANS_BOOT        1080 // ~1.2 s, stock's 6 x d(200) on the board
-#define SCANS_QUERY_RF    90   // ~100 ms status query in 2.4G / Bluetooth
-#define SCANS_QUERY_USB   180  // ~200 ms in USB
-#define SCANS_PAIR_HOLD   2700 // ~3 s hold for pairing
+// Time base: k656_ticks, one count each 0.96 ms (kbdef.h).
+#define TICKS_SWITCH_POLL K656_TICKS(10)   // between two switch reads
+#define SWITCH_EQUAL      10               // equal reads for a switch change (stock)
+#define TICKS_BOOT        K656_TICKS(1200) // stock's 6 x d(200) on the board
+#define TICKS_QUERY_RF    K656_TICKS(100)  // status query in 2.4G / Bluetooth
+#define TICKS_QUERY_USB   K656_TICKS(200)  // in USB
+#define TICKS_PAIR_HOLD   K656_TICKS(3000) // hold for pairing
 
 // conn_mode as stock: 0 USB, 1 2.4G, 2 Bluetooth.
 #define MODE_USB  K656_MODE_USB
@@ -46,9 +44,6 @@
 #define CMD_NUDGE    0x0C
 
 #define KEY_SLOTS 5 // key codes in the cmd 02 frame
-
-// Not static: the simulator tests move it past the start delay.
-volatile uint16_t k656_scans;
 
 static uint8_t  conn_mode = MODE_USB; // where reports go; USB until the start is done
 static uint8_t  sw_mode   = MODE_USB; // the debounced switch
@@ -80,17 +75,12 @@ static __xdata uint8_t status[4];
 
 // --- time ---------------------------------------------------------------------
 
-void user_matrix_scan_post(void)
-{
-    k656_scans++;
-}
-
 static uint16_t now(void)
 {
     uint16_t t;
     __critical
     {
-        t = k656_scans;
+        t = k656_ticks;
     }
     return t;
 }
@@ -273,7 +263,7 @@ static uint8_t switch_read(void)
 // Stock mode_switch_poll: 10 equal reads, 10 ms apart.
 static void switch_poll(void)
 {
-    if ((uint16_t)(now() - sw_mark) < SCANS_SWITCH_POLL) {
+    if ((uint16_t)(now() - sw_mark) < TICKS_SWITCH_POLL) {
         return;
     }
     sw_mark = now();
@@ -376,7 +366,7 @@ void k656_wireless_link_release(uint8_t mode)
 // Held 3 s: that mode, then as stock: R, cmd 01 with the pairing flag.
 static void pair_poll(void)
 {
-    if (!pair_request || pair_done || (uint16_t)(now() - pair_mark) < SCANS_PAIR_HOLD) {
+    if (!pair_request || pair_done || (uint16_t)(now() - pair_mark) < TICKS_PAIR_HOLD) {
         return;
     }
     pair_done = true;
@@ -459,7 +449,7 @@ void k656_wireless_send_extra(__xdata report_extra_t *report)
     }
 }
 
-// One frame per pass, at most one per scan (stock: one per ms). Without ACK:
+// One frame per pass, at most one per tick (stock: one per ms). Without ACK:
 // recover, and the current state goes out again at a later pass.
 static void send_pending(void)
 {
@@ -492,7 +482,7 @@ void k656_wireless_task(void)
     switch_poll();
 
     if (!started) {
-        if (now() >= SCANS_BOOT) {
+        if (now() >= TICKS_BOOT) {
             start();
         }
         return;
@@ -508,7 +498,7 @@ void k656_wireless_task(void)
         send_pending();
     }
 
-    if ((uint16_t)(now() - query_mark) >= (conn_mode == MODE_USB ? SCANS_QUERY_USB : SCANS_QUERY_RF)) {
+    if ((uint16_t)(now() - query_mark) >= (conn_mode == MODE_USB ? TICKS_QUERY_USB : TICKS_QUERY_RF)) {
         status_exchange();
     }
 }

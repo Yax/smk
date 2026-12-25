@@ -23,6 +23,8 @@ keyboards += {
             # by the mode switch, the backlight in one colour and the
             # indicators (layouts/default/indicators.c), no sleep.
             # ISP_LEDS_OFF: smk/usb.c turns the LEDs off before the ISP jump.
+            # TICK_BOARD: the tick is the PWM0 interrupt in indicators.c.
+            # WATCHDOG_PERIOD 4: 64 ms (a hang leaves one column lit until then).
             'default' : {
                 'dir' : kb_dir / 'layouts/default',
                 'src' : files(
@@ -32,7 +34,13 @@ keyboards += {
                     'wireless.c',
                     'k656_link.c',
                 ),
-                'cc_args' : ['-DK656_WIRELESS=1', '-DK656_LEDS=1', '-DISP_LEDS_OFF=1'],
+                'cc_args' : [
+                    '-DK656_WIRELESS=1',
+                    '-DK656_LEDS=1',
+                    '-DISP_LEDS_OFF=1',
+                    '-DTICK_BOARD=1',
+                    '-DWATCHDOG_PERIOD=4',
+                ],
             },
             # Types over USB, all LEDs off, never writes the settings.
             'minimal' : {

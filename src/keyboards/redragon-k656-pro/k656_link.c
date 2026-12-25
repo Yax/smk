@@ -2,8 +2,6 @@
 #include "kbdef.h"
 #include "gpio.h"
 #include "delay.h"
-#include "tick.h"
-#include "indicators.h"
 #include "watchdog.h"
 
 // Modelled on rfb_link.c of the `rfbridge` image (branch k656-bench), which
@@ -12,10 +10,9 @@
 //   latch 1. Idle = all four released (user_init.c leaves them so). Only the
 //   status read drives MOT, SCK and CS high, for a few us, as stock.
 // - MISO and ACK: inputs without pull-up, always.
-// - Every wait is at least the stock time (5a). The key scan interrupt
-//   (timer 2, about 0.7 ms) is held off for one exchange, so no gap grows
-//   beyond what the bench used; the USB interrupt stays on. The LEDs are off
-//   while the tick is held off (layouts/default/indicators.c).
+// - Every wait is at least the stock time (5a). The tick interrupt (LEDs and
+//   keys, layouts/default/indicators.c) and the USB interrupt stay on, as in
+//   stock, which masks nothing here: they only stretch a wait or a clock phase.
 //
 // Every pin access names its own pin: the other bits of P0, P4 and P7 are key
 // columns, cable detect, boost and USB.
@@ -121,8 +118,6 @@ bool k656_link_frame(uint8_t n)
     }
     frame[2 + n] = 0x55 - sum;
 
-    tick_pause();
-    indicators_pwm_disable(); // the tick is off: no column may stay lit
     MOT_LOW();
     const uint8_t ref = RF_BB_SPI_ACK; // the ACK reference, just after MOT low
     delay_us(6 + 2 * (uint16_t)n);     // stock: 7.1 us (n = 1) to 46.8 us (n = 29)
@@ -145,14 +140,11 @@ bool k656_link_frame(uint8_t n)
         }
         delay_us(ACK_POLL_US);
     }
-    tick_resume();
     return acked;
 }
 
 void k656_link_status(__xdata uint8_t *out)
 {
-    tick_pause();
-    indicators_pwm_disable(); // the tick is off: no column may stay lit
     // MOT, SCK, CS driven high (latch 1, output) for 7 us: the only place
     // where the MCU drives a radio line high, as stock.
     RF_BB_SPI_MOT = 1;
@@ -171,5 +163,4 @@ void k656_link_status(__xdata uint8_t *out)
     }
     CS_RELEASE();
     MOT_RELEASE();
-    tick_resume();
 }

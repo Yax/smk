@@ -5,9 +5,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// Backlight: all key LEDs in one colour. Value = colour byte x level (0-4),
-// as stock (at most 255 x 4 = 1020). After reset: white, level 2. Nothing is
-// saved.
+// Backlight: all key LEDs in one colour. Value = colour byte x level (0-4), as
+// stock, scaled so that 255 x 4 gives LED_VALUE_MAX. After reset: white, level 4.
+// Nothing is saved.
 //
 // Indicators as stock (re/k656/NOTES.md 13), one pass each 10 ms. Left out:
 // the start animation, the Caps / Num acknowledge blinks, record mode, BT2 /
@@ -15,11 +15,16 @@
 // in the low-battery state).
 
 #define LEVEL_MAX     4
-#define LEVEL_DEFAULT 2
+#define LEVEL_DEFAULT 4
 
-// Time base: key scans (wireless.c), at least 1.11 ms apart, about 1.25 ms
-// with the LED slots. 8 scans = one pass of about 10 ms.
-#define SCANS_PER_PASS 8
+#define TICKS_PER_PASS K656_TICKS(10) // one pass: 10 counts = 9.6 ms
+
+// Byte x level (at most 1020) to PWM counts, in 16 bits: 1020 -> 796.
+#define VALUE_FULL 1020
+#define VALUE_CUT  56 // of 255
+#define VALUE(x)   (uint16_t)((x) - (uint16_t)((x) * VALUE_CUT) / 255)
+_Static_assert(VALUE_FULL * (unsigned long)VALUE_CUT <= 65535UL, "VALUE() overflows 16 bits");
+_Static_assert(VALUE_FULL - VALUE_FULL * (unsigned long)VALUE_CUT / 255 == LED_VALUE_MAX, "full level is not LED_VALUE_MAX");
 
 #define CABLE_EQUAL   20 // passes: 200 ms (stock 0x0181)
 #define CHARGE_EQUAL  30 // passes: 300 ms (stock 0x01CC)
@@ -46,8 +51,6 @@ static const uint8_t __code palette[9][3] = {
     {128, 0, 255},   // 9 purple
 };
 
-extern volatile uint16_t k656_scans; // wireless.c
-
 static uint8_t level, colour;
 static bool    dark; // backlight forced off (low battery)
 
@@ -62,12 +65,12 @@ static uint8_t  blink_count;
 static bool     blink_on;
 static uint8_t  conn_bits;
 
-static uint16_t scans_now(void)
+static uint16_t ticks_now(void)
 {
     uint16_t t;
     __critical
     {
-        t = k656_scans;
+        t = k656_ticks;
     }
     return t;
 }
@@ -77,7 +80,8 @@ static void backlight_apply(void)
     uint16_t v[3];
 
     for (uint8_t c = 0; c < 3; c++) {
-        v[c] = dark ? 0 : (uint16_t)palette[colour][c] * level;
+        const uint16_t x = (uint16_t)palette[colour][c] * level;
+        v[c]             = dark ? 0 : VALUE(x);
     }
     __critical
     {
@@ -252,9 +256,9 @@ static void pass(void)
 
 void k656_leds_task(void)
 {
-    const uint16_t t = scans_now();
+    const uint16_t t = ticks_now();
 
-    if ((uint16_t)(t - pass_mark) >= SCANS_PER_PASS) {
+    if ((uint16_t)(t - pass_mark) >= TICKS_PER_PASS) {
         pass_mark = t;
         pass();
     }

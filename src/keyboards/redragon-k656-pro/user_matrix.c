@@ -11,11 +11,7 @@
 
 void user_matrix_cols_deselect_all(void)
 {
-    GPIO_HIGH(0, KB_C_P0_MASK);
-    GPIO_HIGH(4, KB_C_P4_MASK);
-    GPIO_HIGH(5, KB_C_P5_MASK);
-    GPIO_HIGH(6, KB_C_P6_MASK);
-    GPIO_HIGH(7, KB_C_P7_MASK);
+    KB_COLS_HIGH();
 }
 
 void user_matrix_col_select(uint8_t col)

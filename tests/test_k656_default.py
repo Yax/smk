@@ -26,7 +26,7 @@ MISO_P0_3, ACK_P4_1 = 0x08, 0x02
 PWM_CON_XRAM, PWM_CON_SFR = (0xFF80, 22), (0xDA, 0xDB, 0xDC)
 PWM_SS = 0x08   # the pin is a PWM output
 
-SCANS_BOOT = 1080   # wireless.c: the start waits this many key scans
+TICKS_BOOT = 1250   # wireless.c: the start waits this many ticks (1.2 s)
 FRAMES = 40         # radio frames and status reads watched per position
 
 SWITCH = {"2.4G": (0, 1), "Bluetooth": (1, 0), "USB": (1, 1)}
@@ -51,9 +51,8 @@ class TestK656DefaultSafety(unittest.TestCase):
         cls.kb.close()
 
     def assert_safe(self, where):
-        # The LEDs run in this image: their safety during radio frames is in
-        # test_k656_default_leds (PWM off and columns high while the tick is
-        # held off).
+        # The LEDs stay on during radio frames (tick interrupt on); the pulse cap
+        # is in test_k656_default_leds.
         kb = self.kb
         self.assertEqual(kb.get_sfr(P0CR) & MISO_P0_3, 0, f"{where}: MISO is an output")
         self.assertEqual(kb.get_sfr(P4CR) & ACK_P4_1, 0, f"{where}: ACK is an output")
@@ -75,8 +74,8 @@ class TestK656DefaultSafety(unittest.TestCase):
             kb.set_sfr(a, 0)
         kb.boot()
         kb.mark_usb_configured()
-        scans = kb._a("k656_scans")
-        kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (scans, SCANS_BOOT & 0xFF, SCANS_BOOT >> 8))
+        ticks = kb._a("k656_ticks")
+        kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (ticks, TICKS_BOOT & 0xFF, TICKS_BOOT >> 8))
         stops = {kb._a("k656_link_frame"), kb._a("k656_link_status"), kb._a("kb_update_switches")}
         kb.cmd("delete")
         for a in stops:
