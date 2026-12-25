@@ -14,8 +14,8 @@ void user_init()
 {
     // First: the PWM pins must be plain GPIO before they become outputs. 0 = the
     // reset value: channel off, pin output (SS) off, MOD = 0. `minimal` never
-    // starts the PWM; `ledwalk` (leds.c) and `default`
-    // (layouts/default/indicators.c) start it later, with the tick.
+    // starts the PWM; `ledwalk` (k656_walk_leds.c) and `default` (k656_tick.c)
+    // start it later, with the tick.
     k656_pwm_all_off(PWM_CON_OFF);
     user_gpio_init();
 }

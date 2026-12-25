@@ -22,11 +22,11 @@ keyboards += {
         'layouts' : {
             # The full image: stock Windows layer, a small Fn layer, wireless
             # by the mode switch, the backlight effects and the
-            # indicators (layouts/default/indicators.c), idle sleep on battery
+            # indicators (k656_leds.c), idle sleep on battery
             # (user_sleep.c).
             # K656_FULL_IMAGE: the board code with radio, LED tick and sleep.
             # ISP_LEDS_OFF: smk/usb.c turns the LEDs off before the ISP jump.
-            # TICK_BOARD: the tick is the PWM0 interrupt in indicators.c.
+            # TICK_BOARD: the tick is the PWM0 interrupt in k656_tick.c.
             # WATCHDOG_PERIOD 4: 64 ms (a hang leaves one column lit until then).
             # Sleep, as the K530: D+/D- low while USB is off (stock), key wake on
             # both edges (a key held into the sleep wakes it by its release).
@@ -54,7 +54,7 @@ keyboards += {
                 'src' : files('layouts/minimal/layout.c'),
             },
             # LED wiring check: one LED position at a time, or all LEDs in one
-            # colour. Its own LED drive (leds.c).
+            # colour. Its own LED drive (k656_walk_leds.c).
             'ledwalk' : {
                 'dir' : kb_dir / 'layouts/ledwalk',
                 'src' : files('k656_walk_leds.c', 'layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),

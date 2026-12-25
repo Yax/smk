@@ -1,6 +1,6 @@
 // The full image: the stock Windows base layer and a small Fn layer.
 // Wireless by the mode switch (wireless.c). Backlight effects and the indicators
-// (indicators.c, k656_leds.c). Idle sleep on battery (user_sleep.c).
+// (k656_tick.c, k656_leds.c). Idle sleep on battery (user_sleep.c).
 #include "kbdef.h"
 #include "k656_keymap.h"
 #include "layout.h"

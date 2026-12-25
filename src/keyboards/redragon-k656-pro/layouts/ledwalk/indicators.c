@@ -12,7 +12,7 @@
 //
 // indicators_pwm_enable(), which the scan calls at its end, must start nothing:
 // the LED slot comes a few us later, and two PWM starts must be at least one
-// period (180 us) apart, because each start begins a new pulse (leds.c).
+// period (180 us) apart, because each start begins a new pulse (k656_walk_leds.c).
 
 // The main loop changes these (layout.c), the tick interrupt reads them: a
 // change is made with the interrupts off, so a slot never sees half of it.

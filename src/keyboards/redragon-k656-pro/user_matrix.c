@@ -8,8 +8,8 @@
 //
 // A selected column is also the low side of its LEDs. `minimal`: they stay off
 // because the PWM pins are held low (user_init.c). `ledwalk` turns the PWM off
-// before the key scan (leds.c). `default` lights and scans a column in the same
-// slot; there the PWM duties limit the LEDs (layouts/default/indicators.c).
+// before the key scan (k656_walk_leds.c). `default` lights and scans a column in
+// the same slot; there the PWM duties limit the LEDs (k656_tick.c).
 
 void user_matrix_cols_deselect_all(void)
 {

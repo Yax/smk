@@ -1,6 +1,6 @@
 #pragma once
 
-// LEDs of the `default` image: the multiplex (indicators.c), and the backlight
+// LEDs of the `default` image: the multiplex (k656_tick.c), and the backlight
 // effects and indicators (k656_leds.c).
 
 #include <stdint.h>

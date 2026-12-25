@@ -14,7 +14,7 @@
 #include <string.h>
 
 // Backlight: smk's effects (radial, horizontal, vertical, solid) and off, painted
-// into the frame of indicators.c a few keys per main loop pass. The settings are
+// into the frame of k656_tick.c a few keys per main loop pass. The settings are
 // in user_settings: led_effect (FX_OFF = off), led_brightness 0-4, led_speed 0-4,
 // led_color 0-14 = hue, 15 = white. Defaults: solid, white, level 4, speed 2.
 //

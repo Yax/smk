@@ -11,7 +11,7 @@
 //   status read drives MOT, SCK and CS high, for a few us, as stock.
 // - MISO and ACK: inputs without pull-up, always.
 // - Every wait is at least the stock time (5a). The tick interrupt (LEDs and
-//   keys, layouts/default/indicators.c) and the USB interrupt stay on, as in
+//   keys, k656_tick.c) and the USB interrupt stay on, as in
 //   stock, which masks nothing here: they only stretch a wait or a clock phase.
 //
 // Every pin access names its own pin: the other bits of P0, P4 and P7 are key
