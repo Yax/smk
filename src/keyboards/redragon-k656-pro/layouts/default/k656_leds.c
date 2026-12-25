@@ -423,6 +423,16 @@ static bool filter(bool now, bool *state, uint8_t *count, uint8_t equal)
     return true;
 }
 
+// Battery level (0-15) to LEDs 1-4. Stock has two tables that differ in the limit
+// of the third LED (NOTES 13), kept here as they are.
+
+// Without the cable: the LEDs that show the level (stock 0x2315-0x238F, 0x234E).
+static uint8_t level_leds(uint8_t lvl)
+{
+    return lvl < 3 ? 1 : lvl < 6 ? 2 : lvl < 8 ? 3 : 4;
+}
+
+// While charging: the first step of a fill cycle (stock 0x2227-0x225C, 0x2249).
 static uint8_t fill_start(uint8_t lvl)
 {
     return lvl < 3 ? 1 : lvl < 6 ? 2 : lvl < 9 ? 3 : 4;
@@ -475,7 +485,7 @@ static void pass(void)
     } else if (cable) {
         n = 4;
     } else if (lvl != K656_BATTERY_UNKNOWN) {
-        n = lvl < 3 ? 1 : lvl < 6 ? 2 : lvl < 8 ? 3 : 4;
+        n = level_leds(lvl);
     }
 
     // Low battery: latched until the cable is in.
