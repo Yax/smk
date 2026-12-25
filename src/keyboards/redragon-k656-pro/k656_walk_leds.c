@@ -27,16 +27,7 @@
 _Static_assert(WALK_PULSE * 1000UL / WALK_PERIOD <= 28, "LED pulse longer than 2.8 % of the period");
 _Static_assert(WALK_START + 17 + WALK_PULSE <= 255, "duty high bytes must be 0");
 
-// Dark = an empty pulse, DUTY2 = DUTY1. Never DUTY2 = 0: the pin would be high
-// up to DUTY1.
-#define LED_DUTY_INIT(pwm, start)           \
-    SET_PWM_DUTY_1(pwm, (uint16_t)(start)); \
-    SET_PWM_DUTY_2(pwm, (uint16_t)(start));
-#define LED_ROW_INIT(r, pr, pg, pb)                     \
-    LED_DUTY_INIT(pr, K656_PWM_START(WALK_START, r, 0)) \
-    LED_DUTY_INIT(pg, K656_PWM_START(WALK_START, r, 1)) \
-    LED_DUTY_INIT(pb, K656_PWM_START(WALK_START, r, 2))
-
+// Dark = an empty pulse, DUTY2 = DUTY1 (K656_PWM_EMPTY_PULSES).
 #define LED_DUTY_SET(pwm, r, c, start) \
     pwm##DUTY2H = 0;                   \
     pwm##DUTY2L = (color == (c) && (all_rows || row == (r))) ? (uint8_t)((start) + WALK_PULSE) : (uint8_t)(start);
@@ -93,7 +84,7 @@ void walk_leds_init(void)
     walk_leds_off();
 
     K656_PWM_PERIOD_SET(WALK_PERIOD);
-    K656_PWM_ROWS(LED_ROW_INIT)
+    K656_PWM_EMPTY_PULSES(WALK_START);
 }
 
 // All columns high first, then the PWM off: the order of the stock firmware.

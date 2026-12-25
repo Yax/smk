@@ -24,6 +24,20 @@
 // same time. `first` = DUTY1 of row 0, red; each driver has its own.
 #define K656_PWM_START(first, row, colour) ((first) + 3 * (row) + (colour))
 
+// Every channel gets an empty pulse (dark) at its start: DUTY2 = DUTY1. Never
+// DUTY2 = 0: the pin would be high up to DUTY1. `first` as in K656_PWM_START.
+#define K656_PWM_EMPTY_PULSE(pwm, row, colour) \
+    SET_PWM_DUTY(pwm, K656_PWM_START(pwm_first, row, colour), K656_PWM_START(pwm_first, row, colour));
+#define K656_PWM_EMPTY_ROW(row, pr, pg, pb) \
+    K656_PWM_EMPTY_PULSE(pr, row, 0)        \
+    K656_PWM_EMPTY_PULSE(pg, row, 1)        \
+    K656_PWM_EMPTY_PULSE(pb, row, 2)
+#define K656_PWM_EMPTY_PULSES(first)      \
+    do {                                  \
+        enum { pwm_first = (first) };     \
+        K656_PWM_ROWS(K656_PWM_EMPTY_ROW) \
+    } while (0)
+
 // Control bytes. Channel 0 of a group has the enable bit of the whole group.
 // MOD = 0 always when SS is set.
 #define LED_CON_GROUP (uint8_t)(PWM_MODE_ENABLE | PWM_SS | PWM_CLK_DIV_4)

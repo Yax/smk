@@ -52,12 +52,6 @@ _Static_assert(LED_VALUE_MAX * 10000UL <= 291UL * LED_SLOTS * LED_SLOT_PERIOD, "
 _Static_assert(LED_SLOT_START + 17 + LED_VALUE_MAX + 300 < LED_SLOT_PERIOD, "pulse too close to the period end");
 _Static_assert(LED_SLOT_START + 17 <= 255, "DUTY1 high byte must be 0");
 
-#define LED_INIT(pwm, start) SET_PWM_DUTY(pwm, (start), (start));
-#define LED_ROW_INIT(r, pr, pg, pb)                    \
-    LED_INIT(pr, K656_PWM_START(LED_SLOT_START, r, 0)) \
-    LED_INIT(pg, K656_PWM_START(LED_SLOT_START, r, 1)) \
-    LED_INIT(pb, K656_PWM_START(LED_SLOT_START, r, 2))
-
 // High byte first (datasheet).
 #define LED_COPY(pwm)      \
     pwm##DUTY2H = *duty++; \
@@ -207,7 +201,7 @@ static void tick_start(void)
         tick_leds_off();
 
         K656_PWM_PERIOD_SET(LED_SLOT_PERIOD);
-        K656_PWM_ROWS(LED_ROW_INIT)
+        K656_PWM_EMPTY_PULSES(LED_SLOT_START);
 
         slot_col  = LED_SLOTS - 1;
         slot_next = 0;
