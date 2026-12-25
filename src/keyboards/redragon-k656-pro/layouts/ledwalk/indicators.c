@@ -1,5 +1,5 @@
 #include "indicators.h"
-#include "leds.h"
+#include "k656_walk_leds.h"
 #include <stdint.h>
 #include <stdbool.h>
 

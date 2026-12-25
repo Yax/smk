@@ -34,7 +34,7 @@ keyboards += {
                 'dir' : kb_dir / 'layouts/default',
                 'src' : files(
                     'layouts/default/layout.c',
-                    'layouts/default/indicators.c',
+                    'k656_tick.c',
                     'layouts/default/k656_leds.c',
                     'wireless.c',
                     'k656_link.c',
@@ -57,7 +57,7 @@ keyboards += {
             # colour. Its own LED drive (leds.c).
             'ledwalk' : {
                 'dir' : kb_dir / 'layouts/ledwalk',
-                'src' : files('leds.c', 'layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),
+                'src' : files('k656_walk_leds.c', 'layouts/ledwalk/layout.c', 'layouts/ledwalk/indicators.c'),
             },
         },
         'options' : {

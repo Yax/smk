@@ -1,4 +1,4 @@
-#include "leds.h"
+#include "k656_walk_leds.h"
 #include "kbdef.h"
 #include "gpio.h"
 #include "k656_pwm.h"
