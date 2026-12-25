@@ -24,7 +24,7 @@
 // clang-format off
 
 enum layertest_keycodes {
-    BLK_ARM = KB_SAFE_RANGE, // held: layout_process_record() blocks TG(4)
+    BLK_ARM = QK_KB_0, // held: layout_process_record() blocks TG(4)
 };
 
 #define XXX KC_NO

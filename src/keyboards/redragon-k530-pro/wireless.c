@@ -23,8 +23,8 @@
 //   sends, because the module keeps its link across MCU resets.
 // - Wireless: key reports as cmd 0x02, consumer/system as cmd 0x05, at most one
 //   frame per slot. Nothing over USB then, and no key frame in USB.
-// - Fn2 + Esc (RF_PAIR): WL_PAIR_FRAMES x cmd 0x01 [1, link], WL_POLL_SLOTS apart.
-// - Fn2 + Z/X/C (RF_LINK_*): select 2.4G, BT1, BT2 (k530_wireless_select()).
+// - Fn2 + Esc (K530_PAIR): WL_PAIR_FRAMES x cmd 0x01 [1, link], WL_POLL_SLOTS apart.
+// - Fn2 + Z/X/C (K530_LINK_*): select 2.4G, BT1, BT2 (k530_wireless_select()).
 //
 // All of it runs in the main loop (kb_update() and the kb_send_* calls of the
 // key path). Frames go out through k530_link_send(), which keeps interrupts off

@@ -10,6 +10,25 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+enum {
+    K530_LINK_24G = QK_KB_0, // use this link until K1 moves
+    K530_LINK_BT1,
+    K530_LINK_BT2,
+    K530_PAIR, // BK3632 pairing for the active link
+    // LED keys (k530_backlight.h).
+    LED_FX_NEXT,
+    LED_FX_PREV,
+    LED_TOGGLE, // off / back on
+    LED_BRI_UP,
+    LED_BRI_DN,
+    LED_SPD_UP,
+    LED_SPD_DN,
+    LED_HUE_UP,
+    LED_HUE_DN,
+    BAT_LVL, // battery level on the number row for about 3 s
+    ST_DUMP, // type the keyboard's state as text (dump.c)
+};
+
 // clang-format off
 
 // Layers, bottom to top. _FN2 is on top so that its LED keys on the number
@@ -122,10 +141,10 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * usages, USB and wireless). Unmapped keys send nothing; the modifiers pass.
      */
     [_FN2] = LAYOUT_61_ANSI(
-        RF_PAIR, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   FX_PREV, FX_NEXT, LED_TOG, BRI_DN,  BRI_UP,  KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_MPLY, SPD_DN,  SPD_UP,  KC_NO,
-        KC_NO,   KC_NO,   KC_NO,   ST_DUMP, TG(_FROW), KC_NO, KC_NO,   KC_NO,   KC_NO,   KC_NO,   HUE_DN,  HUE_UP,           KC_NO,
-        _______, RF_LINK_24, RF_LINK_BT1, RF_LINK_BT2, KC_NO, BAT_LVL, KC_NO,   KC_MUTE, KC_VOLD, KC_VOLU, KC_NO,                     _______,
+        K530_PAIR, KC_NO, KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_FX_PREV, LED_FX_NEXT, LED_TOGGLE, LED_BRI_DN, LED_BRI_UP, KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_NO,   KC_MPLY, LED_SPD_DN, LED_SPD_UP, KC_NO,
+        KC_NO,   KC_NO,   KC_NO,   ST_DUMP, TG(_FROW), KC_NO, KC_NO,   KC_NO,   KC_NO,   KC_NO,   LED_HUE_DN, LED_HUE_UP,          KC_NO,
+        _______, K530_LINK_24G, K530_LINK_BT1, K530_LINK_BT2, KC_NO, BAT_LVL, KC_NO, KC_MUTE, KC_VOLD, KC_VOLU, KC_NO,             _______,
         _______, _______, _______,                            KC_MPLY,                   _______, _______,          _______, _______
     ),
 };
@@ -149,18 +168,34 @@ _Static_assert(sizeof(keymaps) / sizeof(keymaps[0]) <= MAX_LAYER, "at most MAX_L
 
 const uint8_t layer_led_layers = sizeof(keymaps) / sizeof(keymaps[0]);
 
-// Keys with their own colour on a shown layer (indicators.c): the keycode, then
-// R, G, B in place of the layer colour, scaled the same way.
-const uint16_t key_led_keycode[] = {KC_MUTE, KC_VOLD, KC_VOLU, KC_MPLY};
-const uint8_t  key_led_color[][3] = {
-    {255, 0, 0}, // Mute: red
-    {0, 255, 0}, // Vol-: green
-    {0, 255, 0}, // Vol+: green
-    {0, 0, 255}, // Play/pause: blue
-};
-_Static_assert(sizeof(key_led_keycode) / sizeof(key_led_keycode[0]) == sizeof(key_led_color) / sizeof(key_led_color[0]),
-               "key_led_color needs one entry per key_led_keycode");
-const uint8_t key_led_count = sizeof(key_led_keycode) / sizeof(key_led_keycode[0]);
+static uint8_t link_color(uint8_t link)
+{
+    return k530_wireless_link() == link ? FN_LED_LINK_ACTIVE : FN_LED_LINK;
+}
+
+// The colour that shows the function of a key on a shown layer.
+uint8_t k530_fn_key_color(uint16_t keycode)
+{
+    switch (keycode) {
+        case KC_NO:
+            return FN_LED_DARK;
+        case K530_LINK_24G:
+            return link_color(BK3632_LINK_24G);
+        case K530_LINK_BT1:
+            return link_color(BK3632_LINK_BT1);
+        case K530_LINK_BT2:
+            return link_color(BK3632_LINK_BT2);
+        case KC_MUTE:
+            return FN_LED_RED;
+        case KC_VOLD:
+        case KC_VOLU:
+            return FN_LED_GREEN;
+        case KC_MPLY:
+            return FN_LED_BLUE;
+        default:
+            return FN_LED_NONE;
+    }
+}
 
 // _FNUM follows _FROW + _FN1 (replaces the no-op default of user.lib).
 uint8_t layout_layer_state_set(uint8_t state)
@@ -229,39 +264,39 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
     }
 
     switch (keycode) {
-        case RF_PAIR:
+        case K530_PAIR:
             k530_wireless_pair();
             return false;
-        case RF_LINK_24:
+        case K530_LINK_24G:
             k530_wireless_select(BK3632_LINK_24G);
             return false;
-        case RF_LINK_BT1:
+        case K530_LINK_BT1:
             k530_wireless_select(BK3632_LINK_BT1);
             return false;
-        case RF_LINK_BT2:
+        case K530_LINK_BT2:
             k530_wireless_select(BK3632_LINK_BT2);
             return false;
         case ST_DUMP:
             k530_dump_start();
             return false;
-        case FX_NEXT:
-        case FX_PREV:
-            k530_backlight_effect_step(keycode == FX_NEXT);
+        case LED_FX_NEXT:
+        case LED_FX_PREV:
+            k530_backlight_effect_step(keycode == LED_FX_NEXT);
             return false;
-        case LED_TOG:
+        case LED_TOGGLE:
             k530_backlight_toggle();
             return false;
-        case BRI_UP:
-        case BRI_DN:
-            k530_backlight_level(keycode == BRI_UP);
+        case LED_BRI_UP:
+        case LED_BRI_DN:
+            k530_backlight_level(keycode == LED_BRI_UP);
             return false;
-        case SPD_UP:
-        case SPD_DN:
-            k530_backlight_speed(keycode == SPD_UP);
+        case LED_SPD_UP:
+        case LED_SPD_DN:
+            k530_backlight_speed(keycode == LED_SPD_UP);
             return false;
-        case HUE_UP:
-        case HUE_DN:
-            k530_backlight_hue(keycode == HUE_UP);
+        case LED_HUE_UP:
+        case LED_HUE_DN:
+            k530_backlight_hue(keycode == LED_HUE_UP);
             return false;
         case BAT_LVL:
             indicators_battery_show();

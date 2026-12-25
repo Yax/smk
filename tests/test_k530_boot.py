@@ -436,7 +436,7 @@ class TestK530Stack(unittest.TestCase):
             reps = kb.scan_for_report()
             kb.matrix.release(*KEY_A)
             kb.scan_for_report()
-            # Fn2 + 9: FX_NEXT; settings_task() writes the flash after the wait below
+            # Fn2 + 9: LED_FX_NEXT; settings_task() writes the flash after the wait below
             # (without the LED keys: the same keys, no LED key path)
             kb.matrix.press(*FN2)
             kb.scan_for_report(max_hits=SCAN)
@@ -462,7 +462,7 @@ class TestK530Stack(unittest.TestCase):
         self.assertNotIn("Stack overflow", serr)
         self.assertTrue(reps and reps[-1][2] == 0x04, f"the key path must have run: {reps}")
         if led_keys:
-            # default effect FX_SOLID (3, the last): FX_NEXT wraps to FX_RADIAL (0)
+            # default effect FX_SOLID (3, the last): LED_FX_NEXT wraps to FX_RADIAL (0)
             self.assertEqual(effect, (effect0 + 1) % 4, f"Fn2+9 must have run (led_effect {effect0} -> next)")
         self.assertIn("EP0 IN", serr, "the deep USB ISR must have run")
         self.assertGreater(peak, 0)

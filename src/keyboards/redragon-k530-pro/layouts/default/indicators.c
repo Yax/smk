@@ -10,8 +10,6 @@
 #include "keycodes.h"
 #include "battery.h"
 #include "k530_backlight.h"
-#include "k530_wireless.h"
-#include "bk3632_frame.h" // BK3632_LINK_*
 #include <string.h>
 
 // RGB matrix, derived from nuphy-air60's: no underglow, no RF status. LED
@@ -64,7 +62,7 @@ static uint8_t anim_ctr;
 
 static volatile bool render_dirty;
 
-static uint8_t led_effect_on; // the effect LED_TOG turns back on
+static uint8_t led_effect_on; // the effect LED_TOGGLE turns back on
 
 // Layer indication. layout.c: one R, G, B per layer of keymaps[]; {0, 0, 0} =
 // the layer shows nothing.
@@ -78,12 +76,14 @@ static uint8_t       layer_rgb[MAX_LAYER][3]; // the layer colours at the bright
 static uint8_t       regen_rgb[3];            // R, G, B of the key led_regen_one() paints
 static uint8_t       layer_scale;             // brightness of the layer colours in this paint
 
-// Keys with their own colour on a shown layer (layout.c).
-extern const uint16_t key_led_keycode[];
-extern const uint8_t  key_led_color[][3];
-extern const uint8_t  key_led_count;
-_Static_assert(RF_LINK_BT1 - RF_LINK_24 == BK3632_LINK_BT1 && RF_LINK_BT2 - RF_LINK_24 == BK3632_LINK_BT2 && BK3632_LINK_24G == 0,
-               "RF_LINK_* must follow the order of BK3632_LINK_*");
+// Keys with their own colour on a shown layer (k530_fn_key_color()): R, G, B in
+// place of the layer colour, scaled the same way.
+static const uint8_t __code fn_palette[][3] = {
+    {255, 0, 0}, // FN_LED_RED
+    {0, 255, 0}, // FN_LED_GREEN
+    {0, 0, 255}, // FN_LED_BLUE
+};
+_Static_assert(sizeof(fn_palette) / 3 == FN_LED_BLUE - FN_LED_RED + 1, "one colour per FN_LED_ name");
 
 static void led_regen_one();
 static void led_white(uint8_t scale);
@@ -169,8 +169,8 @@ void indicators_start()
 // The LED keys below are the only callers of settings_changed(): the settings
 // sector is written only after an LED key press, SETTINGS_SAVE_DELAY_MS later.
 
-// FX_NEXT / FX_PREV step through the effects (FX_OFF is LED_TOG's), wrapping.
-// With the LEDs off they step from the effect LED_TOG would restore.
+// LED_FX_NEXT / LED_FX_PREV step through the effects (FX_OFF is LED_TOGGLE's),
+// wrapping. With the LEDs off they step from the effect LED_TOGGLE would restore.
 void k530_backlight_effect_step(bool up)
 {
     uint8_t fx = (user_settings.led_effect < FX_OFF) ? user_settings.led_effect : led_effect_on;
@@ -223,8 +223,8 @@ void k530_backlight_speed(bool up)
     settings_changed();
 }
 
-// HUE_UP / HUE_DN step the Solid colour (user_settings.led_color): 0..15 = hues,
-// LED_SOLID_WHITE (16) = white, wrapping. Only FX_SOLID shows it.
+// LED_HUE_UP / LED_HUE_DN step the Solid colour (user_settings.led_color):
+// 0..15 = hues, LED_SOLID_WHITE (16) = white, wrapping. Only FX_SOLID shows it.
 void k530_backlight_hue(bool up)
 {
     if (up) {
@@ -392,10 +392,9 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
 
 // The colour of key (regen_row, regen_col) with layers shown: the highest
 // shown layer whose keycode there is not transparent decides. KC_NO = off
-// (the key does nothing now), a link key (Fn2 + Z/X/C) = blue if its link is
-// active, else green, a keycode in key_led_keycode = its own colour,
-// any other keycode = the layer colour. No layer decides: the effect colour in
-// regen_rgb, dimmed (>> 2).
+// (the key does nothing now), a key with its own colour (k530_fn_key_color())
+// shows it, any other keycode = the layer colour. No layer decides: the effect
+// colour in regen_rgb, dimmed (>> 2).
 static void led_layer_rgb()
 {
     uint8_t                i   = layer_led_layers;
@@ -404,26 +403,27 @@ static void led_layer_rgb()
 
     while (i--) {
         if ((layers_shown & bit) && *kc != KC_TRANSPARENT) {
-            if (*kc >= RF_LINK_24 && *kc <= RF_LINK_BT2) {
-                // RF_LINK_24/BT1/BT2 - RF_LINK_24 = BK3632_LINK_24G/BT1/BT2
-                const bool active = (uint8_t)(*kc - RF_LINK_24) == k530_wireless_link();
-                regen_rgb[0] = 0;
-                regen_rgb[1] = active ? 0 : layer_scale;
-                regen_rgb[2] = active ? layer_scale : 0;
-                return;
-            }
-            for (uint8_t k = 0; k < key_led_count; k++) {
-                if (*kc == key_led_keycode[k]) {
+            const uint8_t f = k530_fn_key_color(*kc);
+
+            regen_rgb[0] = regen_rgb[1] = regen_rgb[2] = 0;
+            switch (f) {
+                case FN_LED_DARK:
+                    break;
+                case FN_LED_NONE:
+                    memcpy(regen_rgb, layer_rgb[i], sizeof(regen_rgb));
+                    break;
+                case FN_LED_LINK:
+                    regen_rgb[1] = layer_scale;
+                    break;
+                case FN_LED_LINK_ACTIVE:
+                    regen_rgb[2] = layer_scale;
+                    break;
+                default:
                     for (uint8_t p = 0; p < 3; p++) {
-                        regen_rgb[p] = (uint8_t)(((uint16_t)key_led_color[k][p] * layer_scale) >> 8);
+                        regen_rgb[p] = (uint8_t)(((uint16_t)fn_palette[f - FN_LED_RED][p] * layer_scale) >> 8);
                     }
-                    return;
-                }
+                    break;
             }
-            const bool off = *kc == KC_NO;
-            regen_rgb[0]   = off ? 0 : layer_rgb[i][0];
-            regen_rgb[1]   = off ? 0 : layer_rgb[i][1];
-            regen_rgb[2]   = off ? 0 : layer_rgb[i][2];
             return;
         }
         bit >>= 1;

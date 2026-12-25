@@ -243,27 +243,6 @@ extern volatile uint8_t k530_scan_count;
 #define RF_BB_SPI_MOT_P0_5  _P0_5
 #define RF_BB_SPI_ACK_P4_2  _P4_2
 
-enum custom_keycodes {
-    FX_NEXT = SAFE_RANGE, // cycle to the next RGB animation
-    FX_PREV,              // cycle to the previous RGB animation
-    LED_TOG,              // backlight off / on
-    BRI_UP,               // backlight brightness up
-    BRI_DN,               // backlight brightness down
-    SPD_UP,               // animation speed up
-    SPD_DN,               // animation speed down
-    HUE_UP,               // Solid effect colour: next hue step (wraps; 16 = white)
-    HUE_DN,               // Solid effect colour: previous hue step (wraps)
-    BAT_LVL,              // show the battery level on the number row for about 3 s
-    ST_DUMP,              // type the keyboard's state as text (layout `default`)
-
-    RF_PAIR,     // wireless (layout `default`): BK3632 pairing for the active link
-    RF_LINK_24,  // wireless (layout `default`): use 2.4G until K1 moves
-    RF_LINK_BT1, // wireless (layout `default`): use BT1 until K1 moves
-    RF_LINK_BT2, // wireless (layout `default`): use BT2 until K1 moves
-
-    KB_SAFE_RANGE,
-};
-
 // clang-format off
 
 // 61-key ANSI. Kcc_r = column cc, smk row r. Positions without a switch are KC_NO.
