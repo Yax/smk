@@ -19,7 +19,8 @@
 //
 //   - One column is low per PWM period, and each period has one pulse of at most
 //     LED_VALUE_MAX counts: 796 / (19 x 1440) = 2.91 % per LED, stock's maximum.
-//     DUTY2 is DUTY1 + value and the value is clamped where it is written.
+//     DUTY2 is DUTY1 + value; the value is clamped in k656_led_write(), the only
+//     writer of led_frame[], and the interrupt only copies led_frame[].
 //   - The pulse starts LED_START counts (12 us) after the period start. The
 //     interrupt changes the column in that dark gap. It has the highest
 //     priority, so only short critical sections delay it.
@@ -34,6 +35,9 @@
 // Order in the interrupt: the rows of the column that is still low are read
 // first (its pulses are over, the next ones have not started), then the columns
 // change.
+//
+// Length (release image, cycles counted at 24 MHz, not measured): 65-68 us, 107 us
+// when column 18 ends the frame in which the debounce accepts a key change.
 
 #define LED_START 72 // DUTY1 of the first channel, PWM counts of 1/6 us (12 us)
 
@@ -44,55 +48,32 @@ _Static_assert(LED_VALUE_MAX * 10000UL <= 291UL * LED_SLOTS * LED_PERIOD, "LED o
 _Static_assert(LED_START + 17 + LED_VALUE_MAX + 300 < LED_PERIOD, "pulse too close to the period end");
 _Static_assert(LED_START + 17 <= 255, "DUTY1 high byte must be 0");
 
-// Rows and their channels: X(row, R, G, B, DUTY1 of R). Each channel starts one
-// count after the one before, as stock.
-#define LED_ROWS(X)                           \
-    X(0, PWM20, PWM21, PWM22, LED_START)      \
-    X(1, PWM23, PWM24, PWM25, LED_START + 3)  \
-    X(2, PWM10, PWM11, PWM12, LED_START + 6)  \
-    X(3, PWM13, PWM14, PWM15, LED_START + 9)  \
-    X(4, PWM03, PWM04, PWM05, LED_START + 12) \
-    X(5, PWM00, PWM01, PWM02, LED_START + 15)
+// Rows and their channels: X(row, R, G, B). Each channel starts one count after
+// the one before, as stock.
+#define LED_ROWS(X)            \
+    X(0, PWM20, PWM21, PWM22)  \
+    X(1, PWM23, PWM24, PWM25)  \
+    X(2, PWM10, PWM11, PWM12)  \
+    X(3, PWM13, PWM14, PWM15)  \
+    X(4, PWM03, PWM04, PWM05)  \
+    X(5, PWM00, PWM01, PWM02)
 
-#define LED_ROW_INIT(r, pr, pg, pb, start)      \
-    SET_PWM_DUTY(pr, (start), (start));         \
-    SET_PWM_DUTY(pg, (start) + 1, (start) + 1); \
-    SET_PWM_DUTY(pb, (start) + 2, (start) + 2);
+#define LED_START_OF(row, c) (LED_START + 3 * (row) + (c))
+
+#define LED_INIT(pwm, start) SET_PWM_DUTY(pwm, (start), (start));
+#define LED_ROW_INIT(r, pr, pg, pb)  \
+    LED_INIT(pr, LED_START_OF(r, 0)) \
+    LED_INIT(pg, LED_START_OF(r, 1)) \
+    LED_INIT(pb, LED_START_OF(r, 2))
 
 // High byte first (datasheet).
-#define LED_ON(pwm, start, value)                   \
-    do {                                            \
-        const uint16_t duty = (start) + (value);    \
-        pwm##DUTY2H         = (uint8_t)(duty >> 8); \
-        pwm##DUTY2L         = (uint8_t)duty;        \
-    } while (0)
-#define LED_OFF(pwm, start)             \
-    do {                                \
-        pwm##DUTY2H = 0;                \
-        pwm##DUTY2L = (uint8_t)(start); \
-    } while (0)
-
-#define LED_ROW_KEYS(r, pr, pg, pb, start) \
-    if (rows & (1 << (r))) {               \
-        LED_ON(pr, (start), val_r);        \
-        LED_ON(pg, (start) + 1, val_g);    \
-        LED_ON(pb, (start) + 2, val_b);    \
-    } else {                               \
-        LED_OFF(pr, (start));              \
-        LED_OFF(pg, (start) + 1);          \
-        LED_OFF(pb, (start) + 2);          \
-    }
-
-#define LED_IND(pwm, start, on)              \
-    if (on) {                                \
-        LED_ON(pwm, (start), LED_VALUE_MAX); \
-    } else {                                 \
-        LED_OFF(pwm, (start));               \
-    }
-#define LED_ROW_IND(pr, pg, pb, start, bits) \
-    LED_IND(pr, (start), (bits) & 1)         \
-    LED_IND(pg, (start) + 1, (bits) & 2)     \
-    LED_IND(pb, (start) + 2, (bits) & 4)
+#define LED_COPY(pwm)      \
+    pwm##DUTY2H = *duty++; \
+    pwm##DUTY2L = *duty++;
+#define LED_ROW_COPY(r, pr, pg, pb) \
+    LED_COPY(pr)                    \
+    LED_COPY(pg)                    \
+    LED_COPY(pb)
 
 // As stock (0xC4E1 / 0xC6B5): MOD = 0 always when SS is set.
 #define LED_CON_GROUP (uint8_t)(PWM_MODE_ENABLE | PWM_SS | PWM_CLK_DIV_4)
@@ -105,26 +86,16 @@ _Static_assert(LED_START + 17 <= 255, "DUTY1 high byte must be 0");
 #define IPH1_TICK (uint8_t)(_EPWM0)
 #define IPL1_TICK (uint8_t)(_EPWM0 | _EUSB)
 
-// Key LEDs per column, bit n = row n (NOTES 11; indicators not included).
-static const uint8_t __code key_rows[LED_SLOTS] = {
-    0x3F, 0x3F, 0x3F, 0x1F, 0x1F, 0x3F, 0x1F, 0x1F, 0x3F, 0x3F, // c0-c9
-    0x3F, 0x0F, 0x07, 0x3F, 0x31, 0x3F, 0x3F, 0x3F, 0x17,       // c10-c18
-};
-
-// Written by the main loop (k656_leds.c) with the interrupts off; read by the
-// interrupt. Key values R, G, B; indicator bits 0 R, 1 G, 2 B per position.
-volatile __xdata uint16_t k656_key_val[3];
-volatile uint8_t          k656_ind_c4r5;
-volatile uint8_t          k656_ind_c14r2;
-volatile uint8_t          k656_ind_c14r3;
+// DUTY2 of every channel, high byte first: [column][row][R, G, B]. Written by
+// k656_led_write() only, read by the interrupt. Not static: a test hook.
+__xdata uint8_t led_frame[LED_SLOTS][MATRIX_ROWS][3][2];
 
 volatile uint16_t k656_ticks;
 
 // For the interrupt only, at direct addresses for speed.
-static __data uint8_t  slot_col;            // the column that is low
-static __data uint8_t  slot_next;           // the one after it
-static __data uint8_t  slot_div;            // slots since the last tick count
-static __data uint16_t val_r, val_g, val_b; // key values of the slot
+static __data uint8_t slot_col;  // the column that is low
+static __data uint8_t slot_next; // the one after it
+static __data uint8_t slot_div;  // slots since the last tick count
 
 static void pwm_off(void)
 {
@@ -188,32 +159,34 @@ static void pwm_start(void)
 // The 18 duties of column `col`: they count from the next period start on.
 static inline void duties_write(uint8_t col)
 {
-    const uint8_t rows = key_rows[col];
+    const __xdata uint8_t *duty = &led_frame[col][0][0][0];
 
-    val_r = k656_key_val[0];
-    val_g = k656_key_val[1];
-    val_b = k656_key_val[2];
-    if (val_r > LED_VALUE_MAX) {
-        val_r = LED_VALUE_MAX;
-    }
-    if (val_g > LED_VALUE_MAX) {
-        val_g = LED_VALUE_MAX;
-    }
-    if (val_b > LED_VALUE_MAX) {
-        val_b = LED_VALUE_MAX;
-    }
+    LED_ROWS(LED_ROW_COPY)
+}
 
-    LED_ROWS(LED_ROW_KEYS)
+// Main loop only. The interrupt must not see half a duty (0x02FF -> 0x0300 could
+// read as 0x03FF, above the cap), and it may be late by less than 4 us (the
+// column change comes before the pulse): one short critical section per duty.
+void k656_led_write(uint8_t col, uint8_t row, const __xdata uint16_t *val)
+{
+    __xdata uint8_t *duty  = &led_frame[col][row][0][0];
+    uint8_t          start = (uint8_t)LED_START_OF(row, 0);
 
-    // The indicator positions are not in key_rows[]: written off above.
-    if (col == 4) {
-        const uint8_t c4r5 = k656_ind_c4r5;
-        LED_ROW_IND(PWM00, PWM01, PWM02, LED_START + 15, c4r5)
-    } else if (col == 14) {
-        const uint8_t c14r2 = k656_ind_c14r2;
-        const uint8_t c14r3 = k656_ind_c14r3;
-        LED_ROW_IND(PWM10, PWM11, PWM12, LED_START + 6, c14r2)
-        LED_ROW_IND(PWM13, PWM14, PWM15, LED_START + 9, c14r3)
+    for (uint8_t c = 0; c < 3; c++) {
+        uint16_t v = *val++;
+        if (v > LED_VALUE_MAX) {
+            v = LED_VALUE_MAX;
+        }
+        v += start++;
+
+        const uint8_t high = (uint8_t)(v >> 8);
+        const uint8_t low  = (uint8_t)v;
+        __critical
+        {
+            duty[0] = high;
+            duty[1] = low;
+        }
+        duty += 2;
     }
 }
 
@@ -247,16 +220,10 @@ void pwm_interrupt_handler(void) __interrupt(PWM_VECTOR)
 
 void indicators_init()
 {
-    k656_key_val[0] = 0;
-    k656_key_val[1] = 0;
-    k656_key_val[2] = 0;
-    k656_ind_c4r5   = 0;
-    k656_ind_c14r2  = 0;
-    k656_ind_c14r3  = 0;
-    k656_ticks      = 0;
+    k656_ticks = 0;
 
     leds_off();
-    k656_leds_init();
+    k656_leds_init(); // fills led_frame[] (all off) before the tick starts
 }
 
 // Starts dark: all columns high, all duties off. The first interrupt reads idle

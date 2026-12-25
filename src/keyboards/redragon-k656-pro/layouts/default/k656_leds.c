@@ -2,12 +2,17 @@
 #include "k656_wireless.h"
 #include "kbdef.h"
 #include "keyboard.h"
+#include "led_effect.h"
+#include "indicators.h"
+#include "settings.h"
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
 
-// Backlight: all key LEDs in one colour. Value = colour byte x level (0-4), as
-// stock, scaled so that 255 x 4 gives LED_VALUE_MAX. After reset: white, level 4.
-// Nothing is saved.
+// Backlight: smk's effects (radial, horizontal, vertical, solid) and off, painted
+// into the frame of indicators.c a few keys per main loop pass. The settings are
+// in user_settings: led_effect (FX_OFF = off), led_brightness 0-4, led_speed 0-4,
+// led_color 0-14 = hue, 15 = white. Defaults: solid, white, level 4, speed 2.
 //
 // Indicators as stock (re/k656/NOTES.md 13), one pass each 10 ms. Left out:
 // the start animation, the Caps / Num acknowledge blinks, record mode, BT2 /
@@ -19,12 +24,28 @@
 
 #define TICKS_PER_PASS K656_TICKS(10) // one pass: 10 counts = 9.6 ms
 
-// Byte x level (at most 1020) to PWM counts, in 16 bits: 1020 -> 796.
-#define VALUE_FULL 1020
-#define VALUE_CUT  56 // of 255
-#define VALUE(x)   (uint16_t)((x) - (uint16_t)((x) * VALUE_CUT) / 255)
-_Static_assert(VALUE_FULL * (unsigned long)VALUE_CUT <= 65535UL, "VALUE() overflows 16 bits");
-_Static_assert(VALUE_FULL - VALUE_FULL * (unsigned long)VALUE_CUT / 255 == LED_VALUE_MAX, "full level is not LED_VALUE_MAX");
+#define SPEED_MAX     4
+#define SPEED_DEFAULT 2
+#define HUES          15 // wheel index = hue x 17: 0, 85 and 170 are pure red, blue, green
+#define HUE_STEP      17
+#define HUE_WHITE     HUES
+_Static_assert(HUES * HUE_STEP == 255, "the hues must split the colour wheel evenly");
+
+// Colour byte x level to PWM counts: byte x scale / 256, scale = level x 200.
+#define LEVEL_SCALE 200
+#define VALUE(x, scale) \
+    (uint16_t)((uint16_t)((uint8_t)(x) * (uint8_t)((scale) >> 8)) + (uint8_t)(((uint16_t)((uint8_t)(x) * (uint8_t)(scale))) >> 8))
+_Static_assert(255 * (LEVEL_MAX * LEVEL_SCALE / 256) + 255 * (LEVEL_MAX * LEVEL_SCALE % 256) / 256 == LED_VALUE_MAX, "full level is not LED_VALUE_MAX");
+
+#include LED_GEOMETRY_HEADER
+_Static_assert(LED_GEOMETRY_ROWS == MATRIX_ROWS && LED_GEOMETRY_COLS == LED_SLOTS, "generated LED geometry size does not match the key matrix");
+
+#define FRAME_TICKS K656_TICKS(16) // an animated frame starts at most each 16 ms
+#define PAINT_KEYS  4              // positions per main loop pass
+
+// Added to the 1/256 phase steps per tick: speed 0-4 = one turn of the wheel in
+// about 16, 8, 4, 2, 1 s.
+#define PHASE_INC(speed) (uint8_t)(4 << (speed))
 
 #define CABLE_EQUAL   20 // passes: 200 ms (stock 0x0181)
 #define CHARGE_EQUAL  30 // passes: 300 ms (stock 0x01CC)
@@ -38,21 +59,24 @@ _Static_assert(VALUE_FULL - VALUE_FULL * (unsigned long)VALUE_CUT / 255 == LED_V
 #define G 2
 #define B 4
 
-// Fn + numpad 1-9 (stock-like palette plus orange and purple).
-static const uint8_t __code palette[9][3] = {
-    {255, 0, 0},     // 1 red
-    {0, 255, 0},     // 2 green
-    {0, 0, 255},     // 3 blue
-    {255, 255, 0},   // 4 yellow
-    {0, 255, 255},   // 5 cyan
-    {255, 0, 255},   // 6 magenta
-    {255, 255, 255}, // 7 white
-    {255, 128, 0},   // 8 orange
-    {128, 0, 255},   // 9 purple
+// Key LEDs per column, bit n = row n (NOTES 11; indicators not included).
+static const uint8_t __code key_rows[LED_SLOTS] = {
+    0x3F, 0x3F, 0x3F, 0x1F, 0x1F, 0x3F, 0x1F, 0x1F, 0x3F, 0x3F, // c0-c9
+    0x3F, 0x0F, 0x07, 0x3F, 0x31, 0x3F, 0x3F, 0x3F, 0x17,       // c10-c18
 };
 
-static uint8_t level, colour;
-static bool    dark; // backlight forced off (low battery)
+static bool dark; // backlight forced off (low battery)
+
+static bool     repaint;              // a setting changed: paint a new frame
+static uint8_t  paint_col, paint_row; // next position; paint_col = LED_SLOTS: frame done
+static uint8_t  paint_fx;             // effect of this frame
+static uint16_t paint_scale;          // LEVEL_SCALE x level of this frame
+static uint16_t phase;                // high byte: added to the wheel index
+static uint16_t frame_mark;
+static uint8_t  effect_on; // the effect Fn + numpad 0 turns back on
+
+static uint8_t          rgb[3];
+static __xdata uint16_t val[3];
 
 static uint16_t pass_mark;
 static bool     cable, charging;
@@ -75,47 +99,162 @@ static uint16_t ticks_now(void)
     return t;
 }
 
-static void backlight_apply(void)
+// Each LED key ends here.
+static void settings_changed(void)
 {
-    uint16_t v[3];
+    repaint = true;
+}
 
+static void val_set(void)
+{
     for (uint8_t c = 0; c < 3; c++) {
-        const uint16_t x = (uint16_t)palette[colour][c] * level;
-        v[c]             = dark ? 0 : VALUE(x);
-    }
-    __critical
-    {
-        k656_key_val[0] = v[0];
-        k656_key_val[1] = v[1];
-        k656_key_val[2] = v[2];
+        val[c] = VALUE(rgb[c], paint_scale);
     }
 }
 
-void k656_backlight_colour(uint8_t n)
+static void paint_start(void)
 {
-    if (n < 9) {
-        colour = n;
-        backlight_apply();
+    const uint16_t t = ticks_now();
+
+    phase += (uint16_t)(t - frame_mark) * PHASE_INC(user_settings.led_speed);
+    frame_mark = t;
+
+    repaint     = false;
+    paint_col   = 0;
+    paint_row   = 0;
+    paint_fx    = dark ? FX_OFF : user_settings.led_effect;
+    paint_scale = (uint16_t)user_settings.led_brightness * LEVEL_SCALE;
+
+    if (paint_fx >= FX_SOLID) { // one colour for all keys
+        if (paint_fx != FX_SOLID) {
+            rgb[0] = rgb[1] = rgb[2] = 0;
+        } else if (user_settings.led_color >= HUE_WHITE) {
+            rgb[0] = rgb[1] = rgb[2] = 255;
+        } else {
+            led_color_wheel((uint8_t)(user_settings.led_color * HUE_STEP), rgb);
+        }
+        val_set();
     }
 }
 
-void k656_backlight_step(bool up)
+static void paint_one(void)
+{
+    if (key_rows[paint_col] & (uint8_t)(1 << paint_row)) {
+        if (paint_fx < FX_SOLID) {
+            led_color_wheel(led_effect_index((led_effect_t)paint_fx, paint_row, paint_col, (uint8_t)(phase >> 8)), rgb);
+            val_set();
+        }
+        k656_led_write(paint_col, paint_row, val);
+    }
+    if (++paint_row >= MATRIX_ROWS) {
+        paint_row = 0;
+        paint_col++;
+    }
+}
+_Static_assert(FX_SOLID == FX_COUNT - 1 && FX_OFF == FX_COUNT, "paint_start() needs the animated effects first");
+
+static void backlight_task(void)
+{
+    if (paint_col >= LED_SLOTS) {
+        if (!repaint && (paint_fx >= FX_SOLID || (uint16_t)(ticks_now() - frame_mark) < FRAME_TICKS)) {
+            return;
+        }
+        paint_start();
+    }
+    for (uint8_t i = 0; i < PAINT_KEYS && paint_col < LED_SLOTS; i++) {
+        paint_one();
+    }
+}
+
+void k656_led_effect(uint8_t fx)
+{
+    user_settings.led_effect = fx;
+    effect_on                = fx;
+    settings_changed();
+}
+
+void k656_led_toggle(void)
+{
+    user_settings.led_effect = user_settings.led_effect < FX_OFF ? FX_OFF : effect_on;
+    settings_changed();
+}
+
+void k656_led_level(bool up)
 {
     if (up) {
-        if (level < LEVEL_MAX) {
-            level++;
+        if (user_settings.led_brightness < LEVEL_MAX) {
+            user_settings.led_brightness++;
         }
-    } else if (level) {
-        level--;
+    } else if (user_settings.led_brightness) {
+        user_settings.led_brightness--;
     }
-    backlight_apply();
+    settings_changed();
+}
+
+void k656_led_hue(bool up)
+{
+    if (up) {
+        user_settings.led_color = user_settings.led_color >= HUE_WHITE ? 0 : user_settings.led_color + 1;
+    } else {
+        user_settings.led_color = user_settings.led_color ? user_settings.led_color - 1 : HUE_WHITE;
+    }
+    settings_changed();
+}
+
+void k656_led_speed(bool up)
+{
+    if (up) {
+        if (user_settings.led_speed < SPEED_MAX) {
+            user_settings.led_speed++;
+        }
+    } else if (user_settings.led_speed) {
+        user_settings.led_speed--;
+    }
+    settings_changed();
+}
+
+// main.c, once at boot, when flash has no valid settings record.
+void indicators_apply_defaults()
+{
+    memset(&user_settings, 0, sizeof(user_settings));
+    user_settings.led_effect     = FX_SOLID;
+    user_settings.led_brightness = LEVEL_DEFAULT;
+    user_settings.led_speed      = SPEED_DEFAULT;
+    user_settings.led_color      = HUE_WHITE;
+}
+
+// main.c, once at boot, always. Then the first whole frame: the main loop starts
+// only after the wait for the USB host.
+void indicators_validate_settings()
+{
+    if (user_settings.led_effect > FX_OFF) {
+        user_settings.led_effect = FX_SOLID;
+    }
+    if (user_settings.led_brightness > LEVEL_MAX) {
+        user_settings.led_brightness = LEVEL_MAX;
+    }
+    if (user_settings.led_speed > SPEED_MAX) {
+        user_settings.led_speed = SPEED_MAX;
+    }
+    if (user_settings.led_color > HUE_WHITE) {
+        user_settings.led_color = HUE_WHITE;
+    }
+    effect_on = user_settings.led_effect < FX_OFF ? user_settings.led_effect : FX_SOLID;
+
+    paint_start();
+    while (paint_col < LED_SLOTS) {
+        paint_one();
+    }
 }
 
 void k656_leds_init(void)
 {
-    level        = LEVEL_DEFAULT;
-    colour       = 6; // white
     dark         = false;
+    repaint      = false;
+    paint_col    = LED_SLOTS;
+    paint_fx     = FX_OFF;
+    phase        = 0;
+    frame_mark   = 0;
     pass_mark    = 0;
     cable        = P4 & CABLE_DETECT_P4_4;
     charging     = !(P7 & CHARGE_STATUS_P7_7);
@@ -129,7 +268,24 @@ void k656_leds_init(void)
     blink_count  = 0;
     blink_on     = false;
     conn_bits    = 0;
-    backlight_apply();
+
+    val[0] = val[1] = val[2] = 0;
+    for (uint8_t col = 0; col < LED_SLOTS; col++) {
+        for (uint8_t row = 0; row < MATRIX_ROWS; row++) {
+            k656_led_write(col, row, val);
+        }
+    }
+}
+
+// An indicator position: each colour off or at the full value.
+static void indicator_write(uint8_t col, uint8_t row, uint8_t bits)
+{
+    static __xdata uint16_t v[3];
+
+    v[0] = bits & R ? LED_VALUE_MAX : 0;
+    v[1] = bits & G ? LED_VALUE_MAX : 0;
+    v[2] = bits & B ? LED_VALUE_MAX : 0;
+    k656_led_write(col, row, v);
 }
 
 // A new level after `equal` equal passes (both directions).
@@ -214,8 +370,8 @@ static void pass(void)
         low_count = 0;
     }
     if (dark != battery_low) {
-        dark = battery_low;
-        backlight_apply();
+        dark    = battery_low;
+        repaint = true;
     }
 
     // Connection LED.
@@ -246,12 +402,9 @@ static void pass(void)
     battery_show(n, &c14r3, &c4r5);
     c4r5 |= (host & 2 ? R : 0) | (host & 1 ? G : 0);
 
-    __critical
-    {
-        k656_ind_c4r5  = c4r5;
-        k656_ind_c14r2 = conn_bits;
-        k656_ind_c14r3 = c14r3;
-    }
+    indicator_write(4, 5, c4r5);
+    indicator_write(14, 2, conn_bits);
+    indicator_write(14, 3, c14r3);
 }
 
 void k656_leds_task(void)
@@ -262,4 +415,5 @@ void k656_leds_task(void)
         pass_mark = t;
         pass();
     }
+    backlight_task();
 }

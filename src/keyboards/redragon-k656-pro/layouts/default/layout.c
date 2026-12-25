@@ -1,6 +1,6 @@
 // The full image: the stock Windows base layer and a small Fn layer.
-// Wireless by the mode switch (wireless.c). Backlight in one colour and the
-// indicators (indicators.c, k656_leds.c). No sleep, no settings write.
+// Wireless by the mode switch (wireless.c). Backlight effects and the indicators
+// (indicators.c, k656_leds.c). No sleep.
 #include "kbdef.h"
 #include "layout.h"
 #include "report.h"
@@ -9,6 +9,7 @@
 #    include "k656_wireless.h"
 #endif
 #include "k656_leds.h"
+#include "led_effect.h"
 
 // Link keys (wireless.c): Fn + 1 = Bluetooth slot 1, Fn + 4 = 2.4G, Fn + ` =
 // USB, until the switch moves. Fn + 1 / Fn + 4 held 3 s: pairing on that link.
@@ -16,21 +17,19 @@ enum {
     K656_LINK_BT  = QK_KB_0,
     K656_LINK_24G = QK_KB_1,
     K656_LINK_USB = QK_KB_2,
-    // Fn + numpad 1-9: backlight colour; Fn + numpad + / -: brightness.
-    K656_BL_1     = QK_KB_3, // ... K656_BL_1 + 8 = QK_KB_11
-    K656_BL_UP    = QK_KB_12,
-    K656_BL_DOWN  = QK_KB_13,
+    // Fn + numpad: LED keys (k656_leds.h).
+    LED_SOLID  = QK_KB_3,  // 1
+    LED_HORIZ  = QK_KB_4,  // 2
+    LED_VERT   = QK_KB_5,  // 3
+    LED_RADIAL = QK_KB_6,  // 4
+    LED_TOGGLE = QK_KB_7,  // 0: off / back on
+    LED_BRI_DN = QK_KB_8,  // -
+    LED_BRI_UP = QK_KB_9,  // +
+    LED_HUE_DN = QK_KB_10, // /
+    LED_HUE_UP = QK_KB_11, // *
+    LED_SPD_DN = QK_KB_12, // .
+    LED_SPD_UP = QK_KB_13, // Enter
 };
-
-#define BL1 K656_BL_1
-#define BL2 (K656_BL_1 + 1)
-#define BL3 (K656_BL_1 + 2)
-#define BL4 (K656_BL_1 + 3)
-#define BL5 (K656_BL_1 + 4)
-#define BL6 (K656_BL_1 + 5)
-#define BL7 (K656_BL_1 + 6)
-#define BL8 (K656_BL_1 + 7)
-#define BL9 (K656_BL_1 + 8)
 
 #define FN MO(1)
 
@@ -48,11 +47,11 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     // Fn: only these keys. Fn tapped alone = Menu (layout_process_record()).
     [1] = LAYOUT_100_ANSI(
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
-        K656_LINK_USB, K656_LINK_BT, _______, _______, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, _______, _______, K656_BL_DOWN,
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          BL7,     BL8,     BL9,     K656_BL_UP,
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          BL4,     BL5,     BL6,
-        _______, _______, _______, _______, _______, _______, _______, KC_MUTE, _______, _______, _______,                   _______, _______, BL1,     BL2,     BL3,     _______,
-        _______, _______, _______,                   KC_MPLY,                   _______, _______, _______,                   _______, _______, _______, _______, _______
+        K656_LINK_USB, K656_LINK_BT, _______, _______, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, LED_HUE_DN, LED_HUE_UP, LED_BRI_DN,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_NO,   KC_NO,   KC_NO,   LED_BRI_UP,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          LED_RADIAL, KC_NO, KC_NO,
+        _______, _______, _______, _______, _______, _______, _______, KC_MUTE, _______, _______, _______,                   _______, KC_VOLU, LED_SOLID, LED_HORIZ, LED_VERT, LED_SPD_UP,
+        _______, _______, _______,                   KC_MPLY,                   _______, _______, _______,                   KC_MPRV, KC_VOLD, KC_MNXT, LED_TOGGLE, LED_SPD_DN
     ),
 };
 
@@ -61,6 +60,39 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 // Fn tapped alone: Menu, pressed here and released by layout_task() once the
 // press has gone out (wireless: its key frame got an ACK or was dropped).
 static bool fn_alone, menu_down;
+
+static void led_key(uint16_t keycode)
+{
+    switch (keycode) {
+        case LED_SOLID:
+            k656_led_effect(FX_SOLID);
+            break;
+        case LED_HORIZ:
+            k656_led_effect(FX_HORIZONTAL);
+            break;
+        case LED_VERT:
+            k656_led_effect(FX_VERTICAL);
+            break;
+        case LED_RADIAL:
+            k656_led_effect(FX_RADIAL);
+            break;
+        case LED_TOGGLE:
+            k656_led_toggle();
+            break;
+        case LED_BRI_DN:
+        case LED_BRI_UP:
+            k656_led_level(keycode == LED_BRI_UP);
+            break;
+        case LED_HUE_DN:
+        case LED_HUE_UP:
+            k656_led_hue(keycode == LED_HUE_UP);
+            break;
+        case LED_SPD_DN:
+        case LED_SPD_UP:
+            k656_led_speed(keycode == LED_SPD_UP);
+            break;
+    }
+}
 
 bool layout_process_record(uint16_t keycode, bool key_pressed)
 {
@@ -96,19 +128,22 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
             (void)key_pressed;
 #endif
             return false;
-        case K656_BL_UP:
-        case K656_BL_DOWN:
+        case LED_SOLID:
+        case LED_HORIZ:
+        case LED_VERT:
+        case LED_RADIAL:
+        case LED_TOGGLE:
+        case LED_BRI_DN:
+        case LED_BRI_UP:
+        case LED_HUE_DN:
+        case LED_HUE_UP:
+        case LED_SPD_DN:
+        case LED_SPD_UP:
             if (key_pressed) {
-                k656_backlight_step(keycode == K656_BL_UP);
+                led_key(keycode);
             }
             return false;
         default:
-            if (keycode >= K656_BL_1 && keycode <= K656_BL_1 + 8) {
-                if (key_pressed) {
-                    k656_backlight_colour((uint8_t)(keycode - K656_BL_1));
-                }
-                return false;
-            }
             return true;
     }
 }

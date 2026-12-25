@@ -2,7 +2,7 @@
 """Redragon K656 Pro, `default` image: LED current safety of the multiplex.
 
 Only the PWM duty limits the LED current on this keyboard (an LED is on while
-its column is low and its PWM pin is high). Two checks: no pulse longer than the
+its column is low and its PWM pin is high). Checks: no pulse longer than the
 cap, and everything off at the bootloader entry. Colours, keys, debounce and
 radio are checked on the board.
 
@@ -27,6 +27,8 @@ START_MAX = 89    # DUTY1 of the last channel
 PWM_EN, PWM_MOD, PWM_SS = 0x80, 0x10, 0x08
 CON, PERDL, PERDH = 0xFF80, 0xFF98, 0xFF9C
 DUTY1L, DUTY1H, DUTY2L, DUTY2H = 0xFFA0, 0xFFB8, 0xFFD0, 0xFFE8
+FX_HORIZONTAL, FX_SOLID = 1, 3   # smk/led_effect.h
+PAINT_LOOPS = 80  # main loops for two whole frames of 114 positions, 4 per loop
 IEN1, EPWM0, RSTSTAT = 0xA9, 0x02, 0xB1
 
 COLUMNS = {**K656_COL_PIN, 19: (P0, 6), 20: (P0, 7)}
@@ -50,34 +52,56 @@ def pwm_on(regs):
     return [i for i in range(18) if regs[CON + i] & (PWM_EN | PWM_SS)]
 
 
+def boot_default(case):
+    """The image at the main loop: switch in the middle, cable in, radio task off
+    (the silent radio of the simulator would block the main loop)."""
+    kb = K656Sim(firmware=FIRMWARE)
+    case.addCleanup(kb.close)
+    kb.matrix = kb.new_matrix()
+    kb.set_pin(P7, 0xFF)
+    kb.set_cable(True)
+    kb.set_switch(1, 1)
+    kb.cmd("set mem rom 0x%x 0x22" % kb._a("k656_wireless_task"))   # RET
+    kb.boot()
+    kb.mark_usb_configured()
+    return kb
+
+
+def call(kb, name, arg):
+    """From a stop at kb_update_switches (main loop): run `name`(arg), then go on
+    there. Stands in for an LED key."""
+    f, back = kb._a(name), kb._a("kb_update_switches")
+    kb.cmd("set mem rom 0x9000 0x75 0x82 0x%02x 0x12 0x%02x 0x%02x 0x02 0x%02x 0x%02x"
+           % (arg, f >> 8, f & 0xFF, back >> 8, back & 0xFF))   # MOV DPL,#arg; LCALL; LJMP
+    kb.cmd("pc 0x9000")
+
+
+def read_regs(kb):
+    return kb.parse_dump("".join(kb.cmd(c) for c in REGS.split(";")))
+
+
 class TestK656DefaultLedCap(unittest.TestCase):
     def test_duty_cap(self):
-        """White at level 4 (the start value) and all indicators on, then key
-        values out of range: at each PWM0 interrupt the 18 pulses in the
+        """White at level 4 (the start value), an animated effect at level 4, then
+        a brightness out of range: at each PWM0 interrupt the 18 pulses in the
         registers are at most CAP counts of PERIOD and one column at most is
         low. Every column comes once per frame, and the cap is reached."""
-        kb = K656Sim(firmware=FIRMWARE)
-        self.addCleanup(kb.close)
-        kb.matrix = kb.new_matrix()
-        kb.set_pin(P7, 0xFF)
-        kb.set_cable(True)
-        kb.set_switch(1, 1)
-        kb.boot()
-        kb.mark_usb_configured()
+        kb = boot_default(self)
         isr = kb._a("pwm_interrupt_handler")
-        ind = [kb._a(n) for n in ("k656_ind_c4r5", "k656_ind_c14r2", "k656_ind_c14r3")]
-        kb.batch(["delete", "break 0x%x" % isr])
+        level = kb._a("user_settings") + 1   # led_brightness
 
-        for name, keys in (("level 4", None), ("out of range", "0xff 0xff 0x1d 0x03 0x00 0x40")):
+        for name, fx, brightness in (("white, level 4", None, None),
+                                     ("horizontal, level 4", FX_HORIZONTAL, 4),
+                                     ("solid, level 255", FX_SOLID, 255)):
+            if fx is not None:
+                kb.cmd("set mem xram 0x%x 0x%02x" % (level, brightness))
+                call(kb, "k656_led_effect", fx)
+                kb.run_main_loops(PAINT_LOOPS)
+            kb.batch(["delete", "break 0x%x" % isr])
             cols, longest = [], 0
             for i in range(2 * SLOTS + 2):
-                # the main loop writes the indicators too: set them at each slot
-                for a in ind:
-                    kb.cmd("set mem xram 0x%x 0x07" % a)
-                if keys:
-                    kb.cmd("set mem xram 0x%x %s" % (kb._a("k656_key_val"), keys))
                 self.assertEqual(kb.stopped_at(kb.run()), isr)
-                regs = kb.parse_dump("".join(kb.cmd(c) for c in REGS.split(";")))
+                regs = read_regs(kb)
                 where = f"{name}, slot {i}"
                 self.assertEqual([regs[PERDL + g] | regs[PERDH + g] << 8 for g in range(3)], [PERIOD] * 3, where)
                 self.assertEqual([c for c in range(18) if regs[CON + c] & PWM_MOD], [], f"{where}: inverted output")
@@ -92,6 +116,7 @@ class TestK656DefaultLedCap(unittest.TestCase):
                     longest = max(longest, d2 - d1)
             self.assertEqual(set(cols[-SLOTS:]), set(range(SLOTS)), name)
             self.assertEqual(longest, CAP, name)
+            kb.run_main_loops(1)   # back to the main loop for the next call()
 
 
 class TestK656DefaultIspDark(unittest.TestCase):
