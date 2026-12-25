@@ -7,6 +7,7 @@
 #include "indicators.h"
 #include "settings.h"
 #include "tick.h"
+#include "timer.h"
 #include "watchdog.h"
 #include <stdint.h>
 #include <stdbool.h>
@@ -30,7 +31,7 @@
 #define LEVEL_MAX     4
 #define LEVEL_DEFAULT 4
 
-#define TICKS_PER_PASS K656_TICKS(10) // one pass: 10 counts = 9.6 ms
+#define TICKS_PER_PASS TIMER_TICKS(10) // one pass: 10 counts = 9.6 ms
 
 #define SPEED_MAX     4
 #define SPEED_DEFAULT 2
@@ -48,15 +49,15 @@ _Static_assert(255 * (LEVEL_MAX * LEVEL_SCALE / 256) + 255 * (LEVEL_MAX * LEVEL_
 #include LED_GEOMETRY_HEADER
 _Static_assert(LED_GEOMETRY_ROWS == MATRIX_ROWS && LED_GEOMETRY_COLS == LED_SLOTS, "generated LED geometry size does not match the key matrix");
 
-#define FRAME_TICKS K656_TICKS(16) // an animated frame starts at most each 16 ms
-#define PAINT_KEYS  4              // positions per main loop pass
+#define FRAME_TICKS TIMER_TICKS(16) // an animated frame starts at most each 16 ms
+#define PAINT_KEYS  4               // positions per main loop pass
 
 // Added to the 1/256 phase steps per tick: speed 0-4 = one turn of the wheel in
 // about 16, 8, 4, 2, 1 s.
 #define PHASE_INC(speed) (uint8_t)(4 << (speed))
 
-#define SAVE_TICKS K656_TICKS(5000)
-_Static_assert(5000 * 1000UL / TICK_US < 0x8000, "the save wait must stay well inside the 16-bit time base");
+#define SAVE_TICKS TIMER_TICKS(5000)
+_Static_assert(5000 * 1000UL / TIMER_TICK_US < 0x8000, "the save wait must stay well inside the 16-bit time base");
 // The record: sector 0x76, below the app marker sector of the bootloader.
 _Static_assert(FLASH_CFG_ADDR == 0xEC00 && FLASH_CFG_SIZE == 0x200 && FLASH_MARKER_ADDR == 0xEE00, "settings sector moved");
 
@@ -125,27 +126,17 @@ static uint8_t  blink_count;
 static bool     blink_on;
 static uint8_t  conn_bits;
 
-static uint16_t ticks_now(void)
-{
-    uint16_t t;
-    __critical
-    {
-        t = k656_ticks;
-    }
-    return t;
-}
-
 // Each LED key ends here, and a new Bluetooth slot (wireless.c).
 void k656_settings_changed(void)
 {
     repaint   = true;
-    save_mark = ticks_now();
+    save_mark = timer_read();
     save_wait = true;
 }
 
 static void save_task(void)
 {
-    if (save_wait && (uint16_t)(ticks_now() - save_mark) >= SAVE_TICKS) {
+    if (save_wait && timer_elapsed(save_mark) >= SAVE_TICKS) {
         save_wait = false;
         if (memcmp(&user_settings, &saved, sizeof(saved)) != 0) {
             memcpy(&saved, &user_settings, sizeof(saved));
@@ -203,7 +194,7 @@ static void fn_val_set(uint8_t f)
 
 static void paint_start(void)
 {
-    const uint16_t t = ticks_now();
+    const uint16_t t = timer_read();
 
     phase += (uint16_t)(t - frame_mark) * PHASE_INC(user_settings.led_speed);
     frame_mark = t;
@@ -252,7 +243,7 @@ _Static_assert(FX_SOLID == FX_COUNT - 1 && FX_OFF == FX_COUNT, "paint_start() ne
 static void backlight_task(void)
 {
     if (paint_col >= LED_SLOTS) {
-        if (!repaint && (paint_fx >= FX_SOLID || (uint16_t)(ticks_now() - frame_mark) < FRAME_TICKS)) {
+        if (!repaint && (paint_fx >= FX_SOLID || timer_elapsed(frame_mark) < FRAME_TICKS)) {
             return;
         }
         paint_start();
@@ -540,7 +531,7 @@ static void pass(void)
 
 void k656_leds_task(void)
 {
-    const uint16_t t = ticks_now();
+    const uint16_t t = timer_read();
 
     if ((uint16_t)(t - pass_mark) >= TICKS_PER_PASS) {
         pass_mark = t;

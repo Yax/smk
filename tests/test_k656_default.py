@@ -74,7 +74,7 @@ class TestK656DefaultSafety(unittest.TestCase):
             kb.set_sfr(a, 0)
         kb.boot()
         kb.mark_usb_configured()
-        ticks = kb._a("k656_ticks")
+        ticks = kb._a("timer_ticks")
         kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (ticks, TICKS_BOOT & 0xFF, TICKS_BOOT >> 8))
         stops = {kb._a("k656_link_frame"), kb._a("k656_link_status"), kb._a("kb_update_switches")}
         kb.cmd("delete")

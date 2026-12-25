@@ -6,6 +6,7 @@
 #include "interrupts.h"
 #include "matrix.h"
 #include "tick.h"
+#include "timer.h"
 #include "user_matrix.h"
 #include <stdint.h>
 #include <stdbool.h>
@@ -41,7 +42,7 @@
 
 #define LED_START 72 // DUTY1 of the first channel, PWM counts of 1/6 us (12 us)
 
-_Static_assert(LED_PERIOD == 1440 && LED_SLOTS == 19, "check TICK_US, MATRIX_SCAN_PERIOD_US and LED_VALUE_MAX");
+_Static_assert(LED_PERIOD == 1440 && LED_SLOTS == 19, "check TIMER_TICK_US, MATRIX_SCAN_PERIOD_US and LED_VALUE_MAX");
 // Not above stock: 1020 of 1080 counts, once per 5849 us frame = 2.91 %.
 _Static_assert(LED_VALUE_MAX * 10000UL <= 291UL * LED_SLOTS * LED_PERIOD, "LED on-time above 2.91 %");
 // The last pulse ends well before the period does; every DUTY1 fits in a byte.
@@ -89,8 +90,6 @@ _Static_assert(LED_START + 17 <= 255, "DUTY1 high byte must be 0");
 // DUTY2 of every channel, high byte first: [column][row][R, G, B]. Written by
 // k656_led_write() only, read by the interrupt. Not static: a test hook.
 __xdata uint8_t led_frame[LED_SLOTS][MATRIX_ROWS][3][2];
-
-volatile uint16_t k656_ticks;
 
 // For the interrupt only, at direct addresses for speed.
 static __data uint8_t slot_col;  // the column that is low
@@ -214,14 +213,12 @@ void pwm_interrupt_handler(void) __interrupt(PWM_VECTOR)
 
     if (++slot_div >= TICK_SLOTS) {
         slot_div = 0;
-        k656_ticks++;
+        timer_tick();
     }
 }
 
 void indicators_init()
 {
-    k656_ticks = 0;
-
     leds_off();
     k656_leds_init(); // fills led_frame[] (all off) before the tick starts
 }

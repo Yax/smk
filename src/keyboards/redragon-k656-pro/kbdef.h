@@ -46,15 +46,13 @@
 #    define LED_SLOTS             19 // columns 19 and 20 have no LED (NOTES 11)
 #    define MATRIX_SCAN_PERIOD_US (LED_SLOT_US * LED_SLOTS)
 
-// Time base (k656_ticks): one count each 4 slots = 0.96 ms.
-#    define TICK_SLOTS     4
-#    define TICK_US        (LED_SLOT_US * TICK_SLOTS)
-#    define K656_TICKS(ms) (uint16_t)(((ms) * 1000UL + TICK_US / 2) / TICK_US)
-extern volatile uint16_t k656_ticks; // 16 bit: read it with the interrupts off
+// Clock (smk/timer.h): one count each 4 slots = 0.96 ms.
+#    define TICK_SLOTS    4
+#    define TIMER_TICK_US (LED_SLOT_US * TICK_SLOTS)
 
 // Idle sleep (user_sleep.c): seconds without a key change, counted in the main
 // loop. smk/sleep.c counts "frames": here one per second.
-#    define SLEEP_STEP_TICKS K656_TICKS(1000)
+#    define SLEEP_STEP_TICKS TIMER_TICKS(1000)
 #    define SLEEP_TIMEOUT    180
 #endif
 

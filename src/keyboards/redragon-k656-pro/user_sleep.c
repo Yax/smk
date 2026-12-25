@@ -21,6 +21,7 @@ void user_sleep_wake(void) {}
 #        include "extint.h"
 #        include "gpio.h"
 #        include "sleep.h"
+#        include "timer.h"
 
 // Idle sleep of the `default` image: only while reports go to the radio and there
 // is no cable, after SLEEP_TIMEOUT seconds without a key change. Pins as stock
@@ -36,18 +37,12 @@ static uint16_t idle_mark;
 // with the cable in or after a key.
 user_sleep_mode_t user_sleep_supported(void)
 {
-    uint16_t t;
-
     if (!k656_wireless_active() || (P4 & CABLE_DETECT_P4_4)) {
         return USER_SLEEP_NONE; // sleep_task() restarts the idle time
     }
 
-    __critical
-    {
-        t = k656_ticks;
-    }
-    if ((uint16_t)(t - idle_mark) >= SLEEP_STEP_TICKS) {
-        idle_mark = t;
+    if (timer_elapsed(idle_mark) >= SLEEP_STEP_TICKS) {
+        idle_mark = timer_read();
         sleep_note_frame(true);
     }
     return USER_SLEEP_RF;

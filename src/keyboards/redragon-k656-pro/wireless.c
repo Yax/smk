@@ -7,6 +7,7 @@
 #include "report.h"
 #include "usb.h"
 #include "settings.h"
+#include "timer.h"
 
 // Wireless of the `default` image. Stock sequences (re/k656/NOTES.md, 5a.3 to
 // 5a.9) with these simplifications:
@@ -26,15 +27,15 @@
 // - The 6-key part of the key frame only; its bitmap stays 0 (as on the bench).
 // Blocking waits as stock (its d(n) is delay_ms(n)): the key scan runs meanwhile.
 
-// Time base: k656_ticks, one count each 0.96 ms (kbdef.h).
-#define TICKS_SWITCH_POLL K656_TICKS(10)   // between two switch reads
-#define SWITCH_EQUAL      10               // equal reads for a switch change (stock)
-#define TICKS_BOOT        K656_TICKS(1200) // stock's 6 x 200 ms on the board
-#define TICKS_QUERY_RF    K656_TICKS(100)  // status query in 2.4G / Bluetooth
-#define TICKS_QUERY_USB   K656_TICKS(200)  // in USB
-#define TICKS_DOZE        K656_TICKS(5000) // Bluetooth: no key frame for this long, a nudge first
-#define TICKS_PAIR_HOLD   K656_TICKS(3000) // hold for pairing
-#define TICKS_RESET_HOLD  K656_TICKS(10000) // hold for the factory reset
+// Times in ticks of the clock (smk/timer.h).
+#define TICKS_SWITCH_POLL TIMER_TICKS(10)   // between two switch reads
+#define SWITCH_EQUAL      10                // equal reads for a switch change (stock)
+#define TICKS_BOOT        TIMER_TICKS(1200) // stock's 6 x 200 ms on the board
+#define TICKS_QUERY_RF    TIMER_TICKS(100)  // status query in 2.4G / Bluetooth
+#define TICKS_QUERY_USB   TIMER_TICKS(200)  // in USB
+#define TICKS_DOZE        TIMER_TICKS(5000) // Bluetooth: no key frame for this long, a nudge first
+#define TICKS_PAIR_HOLD   TIMER_TICKS(3000) // hold for pairing
+#define TICKS_RESET_HOLD  TIMER_TICKS(10000) // hold for the factory reset
 
 // At the start, between rf_wait_ready and the first mode frame: stock's d(5) and
 // d(30) in one (5a.5 steps 5 and 6, without the name frames between them).
@@ -108,18 +109,6 @@ static __xdata uint16_t consumer_usage;
 
 static __xdata uint8_t status[4];
 
-// --- time ---------------------------------------------------------------------
-
-static uint16_t now(void)
-{
-    uint16_t t;
-    __critical
-    {
-        t = k656_ticks;
-    }
-    return t;
-}
-
 // --- frames -------------------------------------------------------------------
 
 static bool frame3(uint8_t cmd, uint8_t d0, uint8_t d1)
@@ -151,7 +140,7 @@ static uint8_t mode_link(uint8_t mode)
 static void status_read(void)
 {
     k656_link_status(status);
-    query_mark = now();
+    query_mark = timer_read();
 
     if (status[0] == STATUS_HEAD && status[1] == STATUS_SUM(status)) {
         rf_ready   = STATUS_READY(status);
@@ -312,7 +301,7 @@ static bool keys_down(void)
 }
 
 // Stock 0x9571: release frames, then cmd 0B, its ACK not checked. Runs with the
-// tick off: delays only, no wait on k656_ticks.
+// tick off: delays only, no wait on the clock.
 void k656_wireless_sleep_prepare(void)
 {
     if (keys_down()) {
@@ -323,11 +312,11 @@ void k656_wireless_sleep_prepare(void)
 }
 
 // The nudge goes out at the next pass, before the debounce lets a key through.
-// k656_ticks stood still: the query count starts again.
+// The clock stood still: the query count starts again.
 void k656_wireless_wake(void)
 {
     wake_nudge = true;
-    query_mark = now();
+    query_mark = timer_read();
 }
 
 // --- switch and mode changes --------------------------------------------------
@@ -348,10 +337,10 @@ static uint8_t switch_read(void)
 // Stock mode_switch_poll: 10 equal reads, 10 ms apart.
 static void switch_poll(void)
 {
-    if ((uint16_t)(now() - sw_mark) < TICKS_SWITCH_POLL) {
+    if (timer_elapsed(sw_mark) < TICKS_SWITCH_POLL) {
         return;
     }
-    sw_mark = now();
+    sw_mark = timer_read();
 
     const uint8_t raw = switch_read();
     if (raw != sw_raw) {
@@ -418,7 +407,7 @@ static void start(void)
         conn_mode = target_mode();
         link_apply(0);
     }
-    query_mark = now();
+    query_mark = timer_read();
 }
 
 // --- link keys ----------------------------------------------------------------
@@ -437,7 +426,7 @@ void k656_wireless_link_press(uint8_t mode, uint8_t slot)
     if (mode == K656_MODE_USB) {
         sel_mode      = K656_MODE_USB;
         reset_request = true;
-        reset_mark    = now();
+        reset_mark    = timer_read();
         return;
     }
     if (!started) {
@@ -448,7 +437,7 @@ void k656_wireless_link_press(uint8_t mode, uint8_t slot)
     pair_done    = false;
     pair_mode    = mode;
     pair_slot    = slot;
-    pair_mark    = now();
+    pair_mark    = timer_read();
 }
 
 // Released before 3 s: a tap, use that mode.
@@ -467,7 +456,7 @@ void k656_wireless_link_release(uint8_t mode, uint8_t slot)
 // Fn + Esc held 10 s: the saved settings go back to the defaults.
 static void reset_poll(void)
 {
-    if (reset_request && (uint16_t)(now() - reset_mark) >= TICKS_RESET_HOLD) {
+    if (reset_request && timer_elapsed(reset_mark) >= TICKS_RESET_HOLD) {
         reset_request = false;
         k656_settings_factory_reset();
     }
@@ -476,7 +465,7 @@ static void reset_poll(void)
 // Held 3 s: that mode, then as stock: R, cmd 01 with the pairing flag.
 static void pair_poll(void)
 {
-    if (!pair_request || pair_done || (uint16_t)(now() - pair_mark) < TICKS_PAIR_HOLD) {
+    if (!pair_request || pair_done || timer_elapsed(pair_mark) < TICKS_PAIR_HOLD) {
         return;
     }
     pair_done = true;
@@ -576,10 +565,10 @@ static void send_pending(void)
     if (!keys_pending && !consumer_pending) {
         return;
     }
-    if (now() == send_mark) {
+    if (timer_read() == send_mark) {
         return;
     }
-    send_mark  = now();
+    send_mark  = timer_read();
     query_mark = send_mark; // a frame restarts the query count, as stock
 
     if (dozing && conn_mode == K656_MODE_BT) {
@@ -587,7 +576,7 @@ static void send_pending(void)
         delay_ms(10); // stock's gap after a nudge; an ACK does not show that the module is awake
     }
     dozing     = false;
-    frame_mark = now();
+    frame_mark = timer_read();
 
     if (keys_pending) {
         if (send_keys()) {
@@ -609,7 +598,7 @@ void k656_wireless_task(void)
     switch_poll();
 
     if (!started) {
-        if (now() >= TICKS_BOOT) {
+        if (timer_read() >= TICKS_BOOT) {
             start();
         }
         return;
@@ -619,11 +608,11 @@ void k656_wireless_task(void)
         wake_nudge = false;
         nudge();
         dozing     = false; // that was the nudge
-        frame_mark = now();
+        frame_mark = timer_read();
     }
 
-    // Latched: the 16-bit time base wraps after 63 s.
-    if ((uint16_t)(now() - frame_mark) >= TICKS_DOZE) {
+    // Latched: the clock wraps after 63 s.
+    if (timer_elapsed(frame_mark) >= TICKS_DOZE) {
         dozing = true;
     }
 
@@ -644,7 +633,7 @@ void k656_wireless_task(void)
         send_pending();
     }
 
-    if ((uint16_t)(now() - query_mark) >= (conn_mode == K656_MODE_USB ? TICKS_QUERY_USB : TICKS_QUERY_RF)) {
+    if (timer_elapsed(query_mark) >= (conn_mode == K656_MODE_USB ? TICKS_QUERY_USB : TICKS_QUERY_RF)) {
         status_exchange();
     }
 }

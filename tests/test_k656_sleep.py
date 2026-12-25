@@ -28,7 +28,7 @@ setUpModule = leds.setUpModule
 
 P6 = 0xC0
 MODE_USB, MODE_24G, MODE_BT = 0, 1, 2
-TIMEOUT_S, STEP_TICKS = 180, 1042   # kbdef.h SLEEP_TIMEOUT, K656_TICKS(1000)
+TIMEOUT_S, STEP_TICKS = 180, 1042   # kbdef.h SLEEP_TIMEOUT, TIMER_TICKS(1000)
 IEN0, EX4, EXF0, EXF1, IENC = 0xA8, 0x02, 0xB6, 0xE8, 0xBA
 PCR = {P0: 0xE9, P1: 0xEA, P2: 0xEB, P3: 0xEC, P4: 0xED, P5: 0xEE, P6: 0xEF, P7: 0xD9}
 CR = {P0: 0xE1, P1: 0xE2, P2: 0xE3, P3: 0xE4, P4: 0xE5, P5: 0xE6, P6: 0xE7, P7: 0xD1}
@@ -67,7 +67,7 @@ class SleepCase(unittest.TestCase):
     def idle(self, seconds, stop):
         """`seconds` idle seconds: the time base jumps 1 s per main loop. True if
         `stop` was reached."""
-        kb, loop, ticks = self.kb, self.kb._a("kb_update_switches"), self.kb._a("k656_ticks")
+        kb, loop, ticks = self.kb, self.kb._a("kb_update_switches"), self.kb._a("timer_ticks")
         kb.batch(["delete", "break 0x%x" % stop, "break 0x%x" % loop])
         for _ in range(seconds):
             lo, hi = kb.get_xram(ticks, 2)

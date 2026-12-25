@@ -165,7 +165,7 @@ class TestK656DefaultSettingsSave(unittest.TestCase):
     SECTOR = range(0xEC00, 0xEE00)
     IB_CON1, IB_CON5, XPAGE, IB_OFFSET = 0xF2, 0xF6, 0xF7, 0xFB
     ERASE, PROGRAM = 0xE6, 0x6E
-    SAVE_TICKS = 5208   # K656_TICKS(5000)
+    SAVE_TICKS = 5208   # TIMER_TICKS(5000)
 
     def commit_pc(self):
         """Right after flash.c's ssp_run() has written the last key (mov
@@ -201,7 +201,7 @@ class TestK656DefaultSettingsSave(unittest.TestCase):
         return ops
 
     def advance(self, kb, ticks):
-        a = kb._a("k656_ticks")
+        a = kb._a("timer_ticks")
         lo, hi = kb.get_xram(a, 2)
         t = (lo | hi << 8) + ticks & 0xFFFF
         kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (a, t & 0xFF, t >> 8))

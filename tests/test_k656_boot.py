@@ -370,7 +370,7 @@ class TestK656PwmPins(K656Case):
         self.assert_pwm_pins_not_high("after user_init()")
         for port in (P1, P2, P3):
             self.assertEqual(kb.get_sfr(PORT_CR[port]) & 0x3F, 0x3F, "the PWM pins must be outputs")
-        if "k656_ticks" in kb.sym:
+        if "timer_ticks" in kb.sym:
             return   # `default`: the PWM runs free from here on (test_k656_default_leds)
         self.scans(3, lambda i: self.assert_pwm_pins_not_high(f"scan, row read {i}"))
 
