@@ -1,9 +1,12 @@
 #include "tick.h"
 
 #ifdef TICK_BOARD
+
 // The image drives its key scan and LEDs from its own interrupt: it defines
-// tick_init(), tick_dispatch(), tick_pause() and tick_resume() itself.
-typedef int tick_board_placeholder_t;
+// tick_init(), tick_pause() and tick_resume() itself. The Timer 2 handler
+// (systick.c) is still linked and calls this, but Timer 2 is never enabled.
+void tick_dispatch(void) {}
+
 #else
 
 #include "systick.h"

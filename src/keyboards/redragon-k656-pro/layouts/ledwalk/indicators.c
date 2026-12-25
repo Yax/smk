@@ -13,6 +13,7 @@
 // indicators_pwm_enable(), which the scan calls at its end, must start nothing:
 // the LED slot comes a few us later, and two PWM starts must be at least one
 // period (180 us) apart, because each start begins a new pulse (k656_walk_leds.c).
+// So this file does not define it: the default in src/user/ is empty.
 
 // The main loop changes these (layout.c), the tick interrupt reads them: a
 // change is made with the interrupts off, so a slot never sees half of it.
@@ -107,9 +108,4 @@ bool indicators_update_step(keyboard_state_t *keyboard, uint8_t current_step)
 void indicators_pwm_disable()
 {
     walk_leds_off();
-}
-
-void indicators_pwm_enable()
-{
-    // Nothing: see above.
 }

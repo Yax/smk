@@ -228,17 +228,9 @@ void tick_resume(void)
     tick_start();
 }
 
-void tick_dispatch(void)
-{
-    // Timer 2 is never enabled in this image.
-}
-
+// Its counterpart indicators_pwm_enable() stays the empty default (src/user/):
+// only tick_resume() starts the PWM.
 void indicators_pwm_disable()
 {
     tick_leds_off();
-}
-
-void indicators_pwm_enable()
-{
-    // Nothing: only tick_resume() starts the PWM.
 }
