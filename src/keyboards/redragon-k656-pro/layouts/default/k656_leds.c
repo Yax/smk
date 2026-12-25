@@ -1,4 +1,5 @@
 #include "k656_leds.h"
+#include "k656_settings.h"
 #include "k656_wireless.h"
 #include "kbdef.h"
 #include "keyboard.h"
@@ -135,8 +136,8 @@ static uint16_t ticks_now(void)
     return t;
 }
 
-// Each LED key ends here.
-static void settings_changed(void)
+// Each LED key ends here, and a new Bluetooth slot (wireless.c).
+void k656_settings_changed(void)
 {
     repaint   = true;
     save_mark = ticks_now();
@@ -262,18 +263,11 @@ static void backlight_task(void)
     }
 }
 
-void k656_wireless_settings_changed(void)
-{
-    settings_changed();
-}
-
-// Fn + Esc held 10 s: defaults (white, solid, level 4, Bluetooth slot 1), saved
-// after the usual wait.
-void k656_wireless_factory_reset(void)
+void k656_settings_factory_reset(void)
 {
     indicators_apply_defaults();
     effect_on = FX_SOLID;
-    settings_changed();
+    k656_settings_changed();
 }
 
 void k656_led_fn(bool held)
@@ -286,13 +280,13 @@ void k656_led_effect(uint8_t fx)
 {
     user_settings.led_effect = fx;
     effect_on                = fx;
-    settings_changed();
+    k656_settings_changed();
 }
 
 void k656_led_toggle(void)
 {
     user_settings.led_effect = user_settings.led_effect < FX_OFF ? FX_OFF : effect_on;
-    settings_changed();
+    k656_settings_changed();
 }
 
 void k656_led_level(bool up)
@@ -304,7 +298,7 @@ void k656_led_level(bool up)
     } else if (user_settings.led_brightness) {
         user_settings.led_brightness--;
     }
-    settings_changed();
+    k656_settings_changed();
 }
 
 void k656_led_hue(bool up)
@@ -314,7 +308,7 @@ void k656_led_hue(bool up)
     } else {
         user_settings.led_color = user_settings.led_color ? user_settings.led_color - 1 : HUE_WHITE;
     }
-    settings_changed();
+    k656_settings_changed();
 }
 
 void k656_led_speed(bool up)
@@ -326,7 +320,7 @@ void k656_led_speed(bool up)
     } else if (user_settings.led_speed) {
         user_settings.led_speed--;
     }
-    settings_changed();
+    k656_settings_changed();
 }
 
 // main.c, once at boot, when flash has no valid settings record.
@@ -339,8 +333,18 @@ void indicators_apply_defaults()
     user_settings.led_color      = HUE_WHITE;
 }
 
-// main.c, once at boot, always. Then the first whole frame: the main loop starts
-// only after the wait for the USB host.
+// The first whole frame, all keys in one go: at boot the main loop, which paints
+// the later ones, starts only after the wait for the USB host.
+static void paint_first_frame(void)
+{
+    paint_start();
+    while (paint_col < LED_SLOTS) {
+        paint_one();
+    }
+}
+
+// main.c, once at boot, always. This is the first point where the settings are
+// known, so it also lights the backlight (paint_first_frame()).
 void indicators_validate_settings()
 {
     if (user_settings.led_effect > FX_OFF) {
@@ -358,10 +362,7 @@ void indicators_validate_settings()
     memcpy(&saved, &user_settings, sizeof(saved));
     effect_on = user_settings.led_effect < FX_OFF ? user_settings.led_effect : FX_SOLID;
 
-    paint_start();
-    while (paint_col < LED_SLOTS) {
-        paint_one();
-    }
+    paint_first_frame();
 }
 
 void k656_leds_init(void)

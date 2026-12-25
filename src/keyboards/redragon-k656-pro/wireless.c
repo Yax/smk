@@ -1,5 +1,6 @@
 #include "k656_wireless.h"
 #include "k656_link.h"
+#include "k656_settings.h"
 #include "kbdef.h"
 #include "delay.h"
 #include "user_matrix.h"
@@ -417,7 +418,7 @@ static void select(uint8_t mode, uint8_t slot)
     sel_mode = mode;
     if (mode == K656_MODE_BT && slot != bt_slot()) {
         user_settings.rf_link = slot;
-        k656_wireless_settings_changed();
+        k656_settings_changed();
     }
 }
 
@@ -458,7 +459,7 @@ static void reset_poll(void)
 {
     if (reset_request && (uint16_t)(now() - reset_mark) >= TICKS_RESET_HOLD) {
         reset_request = false;
-        k656_wireless_factory_reset();
+        k656_settings_factory_reset();
     }
 }
 
