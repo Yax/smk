@@ -130,20 +130,21 @@ class cl_sh68f90_sie : public cl_hw
         class cl_address_space *bas = uc->address_space("bits");
         if (bas) {
             // The firmware reads some pins bit-wise (P5: rows R3/R4 b3/b4, CONN_MODE
-            // b5, OS switch b6; P7: rows R0-R2 b1-b3; P0: BK3632 MOT b5, MISO b6,
-            // MOSI b7; P4: BK3632 ACK b2, SCK b7). Hook those bit cells so bit reads
-            // see the pin level too. (Bit addr of Px.i = Px + i.) A hooked bit reads
-            // like the byte: its latch while PxCR makes it an output, the staged pin
-            // level while it is an input. Bit writes (SETB/CLR/MOV bit,C) are not
-            // hooked: they set the latch, as on the chip.
-            int p5in[] = {3, 4, 5, 6}, p7in[] = {1, 2, 3}, p0in[] = {5, 6, 7}, p4in[] = {2, 7};
+            // b5, OS switch b6; P7: rows R0-R2 b1-b3, cable detect b5 and charge
+            // status b7; P0: BK3632 MOT b5, MISO b6, MOSI b7; P4: BK3632 ACK b2,
+            // cable detect b4, SCK b7). Hook those bit cells so bit reads see the pin
+            // level too. (Bit addr of Px.i = Px + i.) A hooked bit reads like the
+            // byte: its latch while PxCR makes it an output, the staged pin level
+            // while it is an input. Bit writes (SETB/CLR/MOV bit,C) are not hooked:
+            // they set the latch, as on the chip.
+            int p5in[] = {3, 4, 5, 6}, p7in[] = {1, 2, 3, 5, 7}, p0in[] = {5, 6, 7}, p4in[] = {2, 4, 7};
             for (int k = 0; k < 3; k++)
                 p0_bit[p0in[k]] = register_cell(bas, 0x80 + p0in[k]);
-            for (int k = 0; k < 2; k++)
+            for (int k = 0; k < 3; k++)
                 p4_bit[p4in[k]] = register_cell(bas, 0xb0 + p4in[k]);
             for (int k = 0; k < 4; k++)
                 p5_bit[p5in[k]] = register_cell(bas, 0x88 + p5in[k]);
-            for (int k = 0; k < 3; k++)
+            for (int k = 0; k < 5; k++)
                 p7_bit[p7in[k]] = register_cell(bas, 0xf8 + p7in[k]);
         }
         return 0;
