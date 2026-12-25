@@ -20,18 +20,61 @@ typedef int sleep_disabled_placeholder_t;
 
 #    include "kbdef.h"
 
+static volatile uint16_t inactivity;
+static volatile uint8_t  activity_seen;
+static volatile uint8_t  sleep_requested;
+
+#    ifdef SLEEP_IDLE_S
+
+#        include "timer.h"
+
+#        ifndef TIMER_TICK_US
+#            error "SLEEP_IDLE_S needs the clock (TIMER_TICK_US in kbdef.h)"
+#        endif
+
+// `inactivity` counts seconds here; everything runs in the main loop.
+static uint16_t second_mark;
+
+void sleep_init(void)
+{
+    inactivity      = 0;
+    activity_seen   = 0;
+    sleep_requested = 0;
+    second_mark     = timer_read();
+}
+
+// Each pass while an RF sleep is possible, and only then: the timeout always meets
+// the sleep in the same pass, never later with the cable in or after a key. In any
+// other mode sleep_task() notes activity, so the count starts again.
+static void count_idle_seconds(void)
+{
+    if (activity_seen) {
+        activity_seen   = 0;
+        inactivity      = 0;
+        sleep_requested = 0;
+        second_mark     = timer_read();
+        return;
+    }
+
+    if (timer_elapsed(second_mark) >= TIMER_TICKS(1000)) {
+        second_mark += TIMER_TICKS(1000);
+        if (++inactivity >= SLEEP_IDLE_S) {
+            sleep_requested = 1;
+        }
+    }
+}
+
+#    else
+
 // LED frames without a key change before an RF sleep; a board may set its own (kbdef.h).
-#    ifndef SLEEP_TIMEOUT
-#        define SLEEP_TIMEOUT 21000
-#    endif
+#        ifndef SLEEP_TIMEOUT
+#            define SLEEP_TIMEOUT 21000
+#        endif
 
 // `inactivity` is owned by sleep_note_frame(); the main loop only ever reads it
 // indirectly via `sleep_requested`. Activity reaches the tick through the
 // single-byte `activity_seen` flag, so there is no read-modify-write race on the
 // 16-bit counter across contexts.
-static volatile uint16_t inactivity;
-static volatile uint8_t  activity_seen;
-static volatile uint8_t  sleep_requested;
 
 void sleep_init(void)
 {
@@ -59,6 +102,8 @@ void sleep_note_frame(bool frame_completed)
         }
     }
 }
+
+#    endif // SLEEP_IDLE_S
 
 void sleep_note_activity(void)
 {
@@ -98,6 +143,12 @@ static void rf_resync_after_wake(void)
 void sleep_task(void)
 {
     const user_sleep_mode_t mode = user_sleep_supported(); // tracks the conn slider live
+
+#    ifdef SLEEP_IDLE_S
+    if (mode == USER_SLEEP_RF) {
+        count_idle_seconds();
+    }
+#    endif
 
     if (!sleep_due(mode)) {
         if (mode != USER_SLEEP_RF) {
