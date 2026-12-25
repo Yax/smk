@@ -3,6 +3,8 @@
 #include "kbdef.h"
 #include "delay.h"
 #include "user_matrix.h"
+#include "report.h"
+#include "usb.h"
 
 // Wireless of the `default` image. Stock sequences (re/k656/NOTES.md, 5a.3 to
 // 5a.9) with these simplifications:
@@ -289,6 +291,22 @@ static uint8_t target_mode(void)
     return sel_mode != MODE_NONE ? sel_mode : sw_mode;
 }
 
+// Empty reports for the USB host, sent before reports go to the radio: a key
+// held during the change would stay down on that host (stock does the same,
+// 5a.6).
+static __xdata report_keyboard_t usb_rel_keys;
+static __xdata report_nkro_t     usb_rel_nkro;
+static __xdata report_extra_t    usb_rel_extra;
+
+static void usb_release(void)
+{
+    usb_rel_nkro.report_id  = REPORT_ID_NKRO;
+    usb_rel_extra.report_id = REPORT_ID_CONSUMER;
+    usb_send_report(&usb_rel_keys);
+    usb_send_nkro(&usb_rel_nkro);
+    usb_send_extra(&usb_rel_extra);
+}
+
 // Stock mode change (5a.6), without turning USB off or on.
 static void mode_change(uint8_t to)
 {
@@ -299,6 +317,7 @@ static void mode_change(uint8_t to)
         return;
     }
     if (conn_mode == MODE_USB) {
+        usb_release();
         frame3(CMD_USB_MODE, 0, 0);
         d(30);
     }
