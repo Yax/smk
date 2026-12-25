@@ -165,7 +165,7 @@ How it works (`src/smk/early_isp.c`, the pins in `kbdef.h`): the stock bootloade
 
 The hardware showed 1 ms bounces (Z and Right Ctrl: press, release, press, then the real release). `MATRIX_DEBOUNCE_MS 5` in `kbdef.h` turns on the debounce in `smk/matrix.c`, the same algorithm as QMK's default `sym_defer_g`: a change reaches the keymap only after the whole matrix has been stable for 5 ms, and any change restarts the one board-wide timer. It runs in the key scan (Timer2 interrupt).
 
-The time is counted in scans. A scan comes once per Timer2 cycle: the key scan (478 us at 24 MHz) and one 400 us LED subframe, so at least 870 us apart (`MATRIX_SCAN_PERIOD_US`); on the board a scan comes about every 0.94 ms. 6 scans = at least 5.2 ms, about 5.6 ms in practice. If the scan or the subframe timing changes, measure the scan again and update `MATRIX_SCAN_PERIOD_US`.
+The time is counted in scans. A scan comes once per Timer2 cycle: the key scan (520 us at 24 MHz) and one 400 us LED subframe, so about 920 us apart; `MATRIX_SCAN_PERIOD_US` is 870, a safe lower bound. On the board a scan comes about every 0.94 ms. 6 scans = at least 5.2 ms, about 5.6 ms in practice. If the scan or the subframe timing changes, measure the scan again and update `MATRIX_SCAN_PERIOD_US`.
 
 ## Simulator tests
 

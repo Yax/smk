@@ -544,7 +544,7 @@ class KeyMatrix:
         self.col_pin = col_pin
         self.row_pin = row_pin
         self.p7_idle = 0xFF
-        self.p5_idle = 0xFF   # P5 pins that are not rows (the K530 K1 switch, P5.6)
+        self.p5_idle = 0xFF   # P5 pins that are not rows (K530: K1 switch, P5.6; K656: mode switch, P5.5 / P5.6)
 
     def levels(self, col):
         """(P7, P5) external pin levels while column `col` is the one driven
@@ -652,7 +652,7 @@ class RedragonSim(Air60Sim):
         Sets `early_reads` (the number of row samples) and `first_stop`,
         `first_sp`, `first_stack` (PC, SP and the stack bytes above the
         stack base at the first stop after reset)."""
-        # Fail, never skip: a K530 image without the escape must not pass.
+        # Fail, never skip: an image without the escape must not pass.
         missing = [n for n in ("early_isp_read_rows", "main") if n not in self.sym]
         if missing:
             raise AssertionError("firmware has no %s: power-on ISP escape missing" % ", ".join(missing))

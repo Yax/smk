@@ -38,7 +38,7 @@
 // first (its pulses are over, the next ones have not started), then the columns
 // change.
 //
-// Length (release image, cycles counted at 24 MHz, not measured): 65-68 us, 107 us
+// Length (release image, cycles counted at 24 MHz, not measured): 65-70 us, 109 us
 // when column 18 ends the frame in which the debounce accepts a key change.
 
 #define LED_SLOT_START 72 // DUTY1 of the first channel, PWM counts of 1/6 us (12 us)

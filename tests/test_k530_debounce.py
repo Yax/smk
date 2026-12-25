@@ -4,8 +4,8 @@ MATRIX_DEBOUNCE_MS 5). A change reaches the keymap only once the raw matrix
 has not changed for 5 ms; any raw change restarts one board-wide timer.
 
 The firmware counts the time in scans: DEBOUNCE_SCANS scans of the shortest
-scan period (SCAN_PERIOD_US, measured on the hardware image: 400 us LED
-subframe + 469 us key scan at 24 MHz). The simulator's time does not match
+scan period (SCAN_PERIOD_US: kbdef.h MATRIX_SCAN_PERIOD_US, a lower bound of
+one key scan plus one 400 us LED subframe). The simulator's time does not match
 the hardware's (12T core at 11.0592 MHz, the delay_us busy loops skipped), so
 these tests step the firmware one scan at a time and convert scans to
 hardware time with SCAN_PERIOD_US. The hardware bounce seen on Z and Right

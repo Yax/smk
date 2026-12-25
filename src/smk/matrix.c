@@ -171,7 +171,7 @@ static void process_key_event(uint8_t row, uint8_t col, bool pressed)
 // matrix_task() picks up every accepted change (see its comment).
 #ifdef DEBOUNCE_SCANS
 
-static bool scan_changed; // a column of the running scan differs from the scan before
+static bool scan_changed; // a column of this scan differs from matrix_raw[]
 
 static void scan_store_column(uint8_t col, matrix_col_t rows)
 {
