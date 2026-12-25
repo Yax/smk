@@ -27,12 +27,24 @@ typedef int early_isp_disabled_placeholder_t;
 //
 // Built only with STARTUP_EARLY_HOOK (a cc_arg of the board). kbdef.h defines:
 //   EARLY_ISP_KEY_COLS, _KEY_ROWS  the escape keys, as initialiser lists
+//                                  (rows 0-7: one row byte)
 //   KB_READ_ROWS()                 the row byte: bit n = row n, 0 = key down
 //   EARLY_ISP_PINS_PREPARE()       row pull-ups on, all columns inputs with
 //                                  their latches low
 //   EARLY_ISP_PINS_RESTORE()       back to the reset state: row pull-ups off
 //   EARLY_ISP_COL_SELECT(col)      this column (an escape key's) to output, low
 //   EARLY_ISP_COL_DESELECT(col)    and back to input
+//
+// Rules for these macros:
+// - A column never drives high, and the columns never drive low all at once.
+//   PREPARE: when the columns can be outputs at this point (the application
+//   entered again without a reset, e.g. a crash into the reset vector), first
+//   make them inputs, then clear their latches. A board that relies on the
+//   reset state (columns are inputs) clears the latches only.
+// - COL_SELECT clears the latch before it makes the pin an output, and handles
+//   every column of EARLY_ISP_KEY_COLS: a column it does not know leaves that
+//   escape key dead, without a build error.
+// - The settle times below are loop counts at the 24 MHz boot clock.
 
 #    ifndef ISP_ENABLE
 #        error "the power-on ISP escape needs ISP_ENABLE (meson option isp=enabled)"

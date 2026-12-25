@@ -1,7 +1,7 @@
 #include <stdint.h>
 
 #ifdef STARTUP_EARLY_HOOK
-// Board code that must run before anything else (e.g. a power-on ISP escape).
+// The power-on ISP escape (smk/early_isp.c), which must run before anything else.
 // Called by the first instruction below, and crt0 calls this function right after
 // its `mov sp`, so the hook runs before the XINIT copy and the RAM clear: it may
 // use only SFRs, registers and the stack.

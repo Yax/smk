@@ -19,7 +19,8 @@
 // Its pins: only SFRs, registers and the stack (nothing is initialised yet).
 // Rows: pull-ups on (the pins are inputs after reset). Column latches low before
 // a column is driven (the columns stay inputs), so a column never drives high
-// and every latch ends in the reset state, low.
+// and every latch ends in the reset state, low. The column directions are not
+// written: this relies on the reset state (inputs).
 #define EARLY_ISP_PINS_PREPARE()            \
     do {                                    \
         GPIO_PULLUP_ON(7, KB_ROWS_P7_MASK); \
