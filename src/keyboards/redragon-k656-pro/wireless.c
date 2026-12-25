@@ -31,6 +31,7 @@
 #define TICKS_BOOT        K656_TICKS(1200) // stock's 6 x d(200) on the board
 #define TICKS_QUERY_RF    K656_TICKS(100)  // status query in 2.4G / Bluetooth
 #define TICKS_QUERY_USB   K656_TICKS(200)  // in USB
+#define TICKS_DOZE        K656_TICKS(5000) // Bluetooth: no key frame for this long, a nudge first
 #define TICKS_PAIR_HOLD   K656_TICKS(3000) // hold for pairing
 #define TICKS_RESET_HOLD  K656_TICKS(10000) // hold for the factory reset
 
@@ -76,6 +77,10 @@ static uint16_t pair_mark;
 
 static bool wake_nudge; // back from the sleep: the module sleeps until the next frame
 
+// Bluetooth: the first frame after a pause can be lost (NOTES 16).
+static bool     dozing;
+static uint16_t frame_mark; // last key or consumer frame
+
 static uint8_t  bt_applied; // slot of the last link_set() in Bluetooth
 static bool     reset_request; // Fn + Esc is down
 static uint16_t reset_mark;
@@ -112,9 +117,9 @@ static bool frame3(uint8_t cmd, uint8_t d0, uint8_t d1)
     return k656_link_frame(3);
 }
 
-static void nudge(void)
+static bool nudge(void)
 {
-    frame3(CMD_NUDGE, 0, 0);
+    return frame3(CMD_NUDGE, 0, 0);
 }
 
 static uint8_t bt_slot(void)
@@ -549,6 +554,12 @@ static void send_pending(void)
     send_mark  = now();
     query_mark = send_mark; // a frame restarts the query count, as stock
 
+    if (dozing && conn_mode == MODE_BT && !nudge()) {
+        d(10); // no ACK: the module is waking up (stock's gap after a nudge)
+    }
+    dozing     = false;
+    frame_mark = now();
+
     if (keys_pending) {
         if (send_keys()) {
             keys_pending = false;
@@ -578,6 +589,13 @@ void k656_wireless_task(void)
     if (wake_nudge) {
         wake_nudge = false;
         nudge();
+        dozing     = false; // that was the nudge
+        frame_mark = now();
+    }
+
+    // Latched: the 16-bit time base wraps after 63 s.
+    if ((uint16_t)(now() - frame_mark) >= TICKS_DOZE) {
+        dozing = true;
     }
 
     if (target_mode() != conn_mode) {
