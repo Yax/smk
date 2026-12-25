@@ -168,7 +168,7 @@ The time is counted in scans. A scan comes once per Timer2 cycle: the key scan (
 
 ## Simulator tests
 
-The K530 tests run the images in the patched uCsim (`nix develop`). The standard suite (each test module is its own meson test, selected with `--suite`):
+The K530 tests run the images in the patched uCsim (`nix develop`). They cover only what a look at the board cannot protect: the way back to the bootloader, the LED current, the flash writes, the sleep and the power pins. Keys, layers, wireless and LED effects are checked on the board. The standard suite (each test module is its own meson test, selected with `--suite`):
 
 ```
 meson compile -C build redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwalk_smk.hex
@@ -183,20 +183,17 @@ ninja -C build-release redragon-k530-pro_default_smk.hex redragon-k530-pro_ledwa
 SMK_STOCK_BOOTLOADER=/path/to/k530pro_bootloader.hex tests/run_k530_images.sh build-release
 ```
 
-It runs each image with the modules that apply to it (`default`: boot, early ISP, stock boot, debounce, `TestRgb`, host LEDs, wireless; `ledwalk`: `TestLedWalk`, early ISP, stock boot, debounce and the identity, ISP, stack and P7.6 tests), prints one `PASS`/`FAIL` line per image and exits non-zero on any failure. Both images must be built, or the run stops with `FAIL <image>: … not built`. Only flash an image whose line is `PASS` with `SMK_STOCK_BOOTLOADER` set.
+It runs each image with the modules that apply to it (boot, early ISP and stock boot; `TestRgb` for `default`, `TestLedWalk` for `ledwalk`), prints one `PASS`/`FAIL` line per image and exits non-zero on any failure. Both images must be built, or the run stops with `FAIL <image>: … not built`. Only flash an image whose line is `PASS` with `SMK_STOCK_BOOTLOADER` set.
 
 | Module | Covers |
 | --- | --- |
-| `test_k530_boot.py` | USB identity, keymap, Fn1/Fn2, F-row swap (Fn2 + F), Win passes through Fn1, report-5 ISP jump (and no jump on a wrong payload), stack headroom, P7.6 |
-| `test_k530_debounce.py` | key debounce: bouncing press and release give one report, a pulse under 5 ms gives none, press timing, two keys in one scan or 2 ms apart |
+| `test_k530_boot.py` | USB identity, report-5 ISP jump (and no jump on a wrong payload), stack headroom, P7.6, mode switch pins |
 | `test_k530_early_isp.py` | power-on escape: Esc and Enter enter ISP (alone or with other keys), every other key starts the app, release and late press, pins restored, clock state at the jump |
 | `test_k530_stock_boot.py` | the real stock bootloader image (not part of this repository) on the cold boot and both ISP paths; skips without `SMK_STOCK_BOOTLOADER`, fails if it is set and the image is missing |
-| `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default` (one sink at a time, blank during the key scan, LED map, LED keys, layer colours, battery bar, low-battery mode, state dump, settings sector; `ledwalk` never writes flash) |
-| `test_k530_host_leds.py` | `default`: the host LEDs go to the BK3632 (cmd 0x06 once in USB mode, cmd 0x07 on each change), checked byte by byte and bit by bit on MOSI |
-| `test_k530_wireless.py` | `default`: transport decision, K1 links, link keys, key and consumer frames, frame slots, release resend, pairing |
+| `test_k530_leds.py` | `ledwalk` and the RGB matrix of `default`: one sink at a time, blank during the key scan, PWM outputs and duty, settings save (own sector only, after the wait, never at boot; `ledwalk` never writes flash) |
 | `test_k530_sleep.py` | `default`: idle sleep in wireless only, the 53 s timeout, pins and registers at the halt, key wake, battery reading after a wake |
 
-Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`. A release image has no `.cdb`, no debug console and no static symbols in its `.map`: the banner test, the LED map test and the five layer colour tests (they read `led_fb`) then skip with that reason, everything else runs.
+Each image can be selected with an environment variable: `SMK_K530_FIRMWARE` (default; point it at another layout to run the non-LED modules on that image), `SMK_K530_LEDWALK_FIRMWARE`. A release image has no `.cdb` and no debug console: the banner test then skips with that reason, everything else runs.
 
 ## Not supported yet
 

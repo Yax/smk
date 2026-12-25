@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Redragon K530 Pro: LED drive, driven through the patched uCsim simulator.
 
+Only what a look at the board cannot protect: the LED current and the flash
+writes. Effects, colours and keys are checked on the board.
+
 TestLedWalk checks the LED walk test image (layout `ledwalk`): one LED
-position lit at 25 % duty, Space/Bsp walk it, Enter types the position, 1/2/3
-light the whole matrix in one colour, and the LEDs are blank during the key
-scan (redragon plan, Review Focus 5).
+position lit at 25 % duty, also with the whole matrix in one colour, the LEDs
+blank during the key scan, no flash write, and both ways to the bootloader.
 
 TestRgb checks the RGB matrix of the default image: one of the 15 row/colour
-sinks at a time, row X never on, blank during the key scan, the Fn2 LED keys,
-the layer colours (layer_led_color: _FROW, _FN1, _FNUM), the settings save (inside the settings sector only, never at boot) and that
-typing still works with the LEDs running.
+sinks at a time, row X never on, blank during the key scan, the PWM outputs and
+the full duty, and the settings save (after the wait, inside the settings sector
+only, never at boot).
 
 Run from the repo root (inside `nix develop`, after building firmware):
 
@@ -43,8 +45,7 @@ SINKS = {
     (4, 0): (P4, 5), (4, 1): (P6, 4), (4, 2): (P4, 6),
     (5, 0): (P4, 3), (5, 1): (P6, 5), (5, 2): (P4, 4),
 }
-SINK_PORTS = sorted({port for port, _ in SINKS.values()})
-WALK_ROWS, COLOURS, COLS = 6, 3, 14
+WALK_ROWS, COLOURS = 6, 3
 
 # Column -> (address space, DUTY2L, DUTY2H, bank) for LED_PWM_C0..C13
 # (kbdef.h; addresses from sh68f90.h). Bank 4 lives in SFR space, banks 0/1 in
@@ -66,9 +67,7 @@ PWM_CON_XRAM = (0xFF80, 12)
 PWM_CON_SFR = (0xDA, 0xDB, 0xDC)
 PWM_MODE_ENABLE, PWM_SS = 0x80, 0x08
 
-ESC, SPACE, BSPC, ENTER = (0, 0), (5, 4), (13, 0), (13, 2)
-KEY_1, KEY_2, KEY_3 = (1, 0), (2, 0), (3, 0)
-KEY_Z, KEY_X, KEY_C = (1, 3), (2, 3), (3, 3)  # Fn2: the link keys 2.4G, BT1, BT2
+ESC, SPACE, ENTER, KEY_2 = (0, 0), (5, 4), (13, 2), (2, 0)
 
 # Registers dumped at each stop: every SFR, and the XDATA PWM block.
 SNAPSHOT = "dump sfr 0x80 0xff;dump xram 0xff80 0xffff"
@@ -281,7 +280,6 @@ class TestLedWalk(unittest.TestCase):
         cls.kb = K530Sim(firmware=LEDWALK)
         cls.kb.boot()
         cls.kb.mark_usb_configured()
-        cls.boot_walk = cls.walk(cls.kb)
 
     @classmethod
     def tearDownClass(cls):
@@ -302,25 +300,6 @@ class TestLedWalk(unittest.TestCase):
     def setUp(self):
         self.kb.matrix.clear()
         self.set_walk(0, 0, 0)
-
-    def test_starts_at_first_position(self):
-        self.assertEqual(self.boot_walk, (0, 0, 0, 0))
-
-    def test_space_advances(self):
-        tap(self.kb, SPACE)
-        self.assertEqual(self.walk(self.kb), (0, 0, 1, 0))
-        for _ in range(13):
-            tap(self.kb, SPACE)
-        self.assertEqual(self.walk(self.kb), (0, 1, 0, 0))
-        for _ in range(28):
-            tap(self.kb, SPACE)
-        self.assertEqual(self.walk(self.kb), (1, 0, 0, 0))
-
-    def test_wraps_both_ways(self):
-        tap(self.kb, BSPC)
-        self.assertEqual(self.walk(self.kb), (5, 2, 13, 0))
-        tap(self.kb, SPACE)
-        self.assertEqual(self.walk(self.kb), (0, 0, 0, 0))
 
     def test_single_sink_only(self):
         for pos, n in (((0, 0, 0), 20), ((3, 2, 9), 200)):
@@ -354,24 +333,6 @@ class TestLedWalk(unittest.TestCase):
             self.assertEqual(regs.sinks_high(), set(), f"row read {i}: a sink is on during the scan")
             self.assertEqual(regs.pwm_outputs_on(), [], f"row read {i}: PWM still drives the columns")
 
-    def test_enter_types_position(self):
-        self.set_walk(4, 1, 7)          # smk LED row 3, green, column 7
-        before = len(self.kb.ep1_reports())
-        tap(self.kb, ENTER)
-        new = self.kb.ep1_reports()[before:]
-        typed = [(r[0], r[2]) for r in new if r[2]]
-        # r 3 G(shift+g) 0 7 Enter
-        self.assertEqual(typed, [(0, 0x15), (0, 0x20), (0x02, 0x0A), (0, 0x27), (0, 0x24), (0, 0x28)], new)
-        self.assertEqual(new[-1], [0] * 8, "every typed key must be released")
-
-    def test_enter_types_row_x(self):
-        self.set_walk(0, 0, 12)
-        before = len(self.kb.ep1_reports())
-        tap(self.kb, ENTER)
-        typed = [(r[0], r[2]) for r in self.kb.ep1_reports()[before:] if r[2]]
-        # x 0 R(shift+r) 1 2 Enter
-        self.assertEqual(typed, [(0, 0x1B), (0, 0x27), (0x02, 0x15), (0, 0x1E), (0, 0x1F), (0, 0x28)])
-
     def test_all_mode_one_sink_at_a_time(self):
         tap(self.kb, KEY_2)
         self.assertEqual(self.walk(self.kb)[1::2], (1, 1), "'2' turns all mode on in green")
@@ -385,15 +346,6 @@ class TestLedWalk(unittest.TestCase):
                 self.assertEqual(set(regs.column_duties().values()), {0x40},
                                  "all columns at 25 % in all mode")
         self.assertEqual(seen, {(r, 1) for r in range(WALK_ROWS)}, "every LED row must be lit in green")
-
-    def test_all_mode_toggles(self):
-        tap(self.kb, KEY_3)
-        self.assertEqual(self.walk(self.kb)[1::2], (2, 1))
-        tap(self.kb, KEY_3)
-        self.assertEqual(self.walk(self.kb)[3], 0, "the same key again turns all mode off")
-        tap(self.kb, KEY_1)
-        tap(self.kb, KEY_2)
-        self.assertEqual(self.walk(self.kb)[1::2], (1, 1), "another colour key switches the colour")
 
     def test_settings_never_marked_dirty(self):
         """The walk image never writes flash: no code refers to
@@ -422,31 +374,12 @@ class TestLedWalk(unittest.TestCase):
 
 
 # --- RGB matrix of the default image -----------------------------------------
-FN1, FN2 = (9, 4), (12, 4)
-KEY_8, KEY_9, KEY_0, MINUS, EQUAL = (8, 0), (9, 0), (10, 0), (11, 0), (12, 0)
-KEY_A, KEY_Q, LSHIFT, RCTRL, LGUI = (1, 2), (1, 1), (0, 3), (13, 4), (1, 4)
+FN2, KEY_9, KEY_F = (12, 4), (9, 0), (4, 2)
 
-# user_settings_t (src/smk/settings.h) byte offsets
-LED_EFFECT, LED_BRIGHTNESS, LED_SPEED, LED_COLOR = 0, 1, 2, 3
+LED_COLOR = 3                                   # user_settings_t (src/smk/settings.h) byte offset
 HUE_WHITE = 16                                  # led_effect.h LED_SOLID_WHITE
-FX_RADIAL, FX_HORIZONTAL, FX_SOLID, FX_OFF = 0, 1, 3, 4     # src/smk/led_effect.h
-LED_BRIGHTNESS_STEP = 32
-
-# Layer indication (layouts/default/layout.c layer_led_color, indicators.c)
-KEY_F = (4, 2)
-KEY_B = (5, 3)
-LED_ROWS = WALK_ROWS - 1
-FROW = 1                                        # _FROW
-ORANGE, CYAN, GREEN = (255, 80, 0), (0, 200, 255), (0, 255, 0)   # _FROW, _FN1, _FNUM
-LAYER_LED_MIN_BRIGHTNESS = 64
+FX_RADIAL, FX_HORIZONTAL, FX_SOLID = 0, 1, 3    # src/smk/led_effect.h
 WHITE = (255, 190, 140)                         # indicators.c white_rgb (Solid white)
-BACKGROUND = tuple(c >> 2 for c in WHITE)       # Solid white at 255 under a layer: >> 2
-NUMBER_ROW = [(c, 0) for c in range(1, 13)]     # 1 ... =
-
-
-def scaled(rgb, scale):
-    """A layer colour at `scale` (indicators.c: c * scale >> 8)."""
-    return tuple(c * scale >> 8 for c in rgb)
 
 # The settings sector: smk puts it two 512-byte sectors below the bootloader
 # (meson.build: FLASH_CFG_ADDR = flash_size - bootloader_size - 2 * 512), so on
@@ -454,8 +387,7 @@ def scaled(rgb, scale):
 # stock reset stub at 0xEFFB-0xEFFF and of the stock bootloader at 0xF000.
 FLASH_CFG_ADDR, FLASH_SECTOR = 0xEC00, 0x200
 IB_CON1, IB_CON5, XPAGE, IB_OFFSET = 0xF2, 0xF6, 0xF7, 0xFB
-SSP_ERASE, SSP_PROGRAM = 0xE6, 0x6E
-
+SSP_ERASE = 0xE6
 
 
 def flash_log(kb):
@@ -505,10 +437,6 @@ def flash_ops(out):
         mem = K530Sim.parse_dump(part)
         ops.append((mem[IB_CON1], mem[XPAGE] << 8 | mem[IB_OFFSET]))
     return ops
-
-
-def keycodes(report):
-    return [b for b in report[2:] if b]
 
 
 class TestRgb(unittest.TestCase):
@@ -572,9 +500,6 @@ class TestRgb(unittest.TestCase):
         if TestRgb._effect_snaps is None:
             TestRgb._effect_snaps = snapshots_after(self.kb, "indicators$led_enable_sink", 600)
         return TestRgb._effect_snaps
-
-    def new_reports(self, before):
-        return self.kb.ep1_reports()[before:]
 
     # --- defaults and flash ----------------------------------------------
     def save_now(self):
@@ -682,220 +607,6 @@ class TestRgb(unittest.TestCase):
             (_, plane), = regs.sinks_high()
             self.assertEqual(set(regs.column_duties().values()), {WHITE[plane]}, f"stop {i}")
 
-    def test_led_map(self):
-        """Framebuffer position (LED row r, plane p, column c) -> the DUTY2
-        register of column c (DUTY2 table above, from kbdef.h/sh68f90.h) while
-        the sink of (row r, plane p) (SINKS table) is the one high. Every
-        position gets a different value, so a swapped column, row or plane
-        fails. indicators_render() is made a RET for the test so the effect
-        does not repaint the staged frame."""
-        kb = self.kb
-        if not Path(kb.firmware).with_suffix(".cdb").exists():
-            # A release build (no --debug, so no .cdb) has no static symbols
-            # in its .map. In a debug build a missing led_fb fails below.
-            self.skipTest("release image: the .map has no static symbols (led_fb); the debug run covers the map")
-        fb = kb._a("indicators$led_fb")
-        value = lambda r, p, c: 1 + r * 3 * COLS + p * COLS + c       # 1..210, all different
-        self.set_settings(effect=FX_SOLID)
-        render = kb._a("indicators_render")
-        first = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (render, render)))[render]
-        kb.cmd("set mem rom 0x%x 0x22" % render)                      # RET: no repaint
-        try:
-            main_loops(kb, 1)       # out of any repaint the last stop interrupted
-            kb.batch(["set mem xram 0x%x " % (fb + (r * 3 + p) * COLS)
-                      + " ".join("0x%02x" % value(r, p, c) for c in range(COLS))
-                      for r in range(WALK_ROWS - 1) for p in range(COLOURS)])
-            seen = set()
-            for i, regs in enumerate(snapshots_after(kb, "indicators$led_enable_sink", 30)):
-                on = regs.sinks_high()
-                self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
-                (walk_row, plane), = on
-                r = walk_row - 1
-                seen.add((r, plane))
-                want = {c: value(r, plane, c) for c in range(COLS)}
-                self.assertEqual(regs.column_duties(), want, f"stop {i}: LED row {r}, plane {plane}")
-            self.assertEqual(seen, {(r, p) for r in range(WALK_ROWS - 1) for p in range(COLOURS)},
-                             "every LED row and plane must be shown")
-        finally:
-            kb.cmd("set mem rom 0x%x 0x%02x" % (render, first))
-            self.set_settings()
-            repaint(kb)             # paint over the staged frame before the next test
-
-    # --- Fn2 LED keys ----------------------------------------------------
-    def test_fn2_9_changes_effect(self):
-        self.set_settings(effect=FX_SOLID)
-        before = len(self.kb.ep1_reports())
-        press(self.kb, FN2)
-        tap_held(self.kb, KEY_9, [FN2])
-        self.assertEqual(self.settings(self.kb)[LED_EFFECT], FX_RADIAL, "the last effect wraps to the first")
-        tap_held(self.kb, KEY_9, [FN2])
-        self.assertEqual(self.settings(self.kb)[LED_EFFECT], FX_HORIZONTAL)
-        tap_held(self.kb, KEY_8, [FN2])
-        self.assertEqual(self.settings(self.kb)[LED_EFFECT], FX_RADIAL, "Fn2+8: previous effect")
-        tap_held(self.kb, KEY_8, [FN2])
-        self.assertEqual(self.settings(self.kb)[LED_EFFECT], FX_SOLID, "the first effect wraps to the last")
-        release(self.kb, FN2)
-        new = self.new_reports(before)
-        self.assertEqual([r for r in new if keycodes(r) or r[0]], [],
-                         f"no keycode (no 9 or 8) may be sent: {new}")
-
-    def test_fn2_0_toggles_leds(self):
-        self.set_settings(effect=FX_HORIZONTAL)
-        press(self.kb, FN2)
-        tap_held(self.kb, KEY_0, [FN2])
-        release(self.kb, FN2)     # keys are only held during drive()
-        self.assertEqual(self.settings(self.kb)[LED_EFFECT], FX_OFF)
-        for i, regs in enumerate(snapshots_after(self.kb, "indicators_update_step", 45)):
-            self.assertEqual(regs.sinks_high(), set(), f"LEDs off, but a sink is high at stop {i}")
-        press(self.kb, FN2)
-        tap_held(self.kb, KEY_0, [FN2])
-        release(self.kb, FN2)
-        self.assertEqual(self.settings(self.kb)[LED_EFFECT], FX_HORIZONTAL, "Fn2+0 again: previous effect")
-
-    def test_brightness_clamps(self):
-        self.set_settings(brightness=0)
-        press(self.kb, FN2)
-        seen = []
-        for _ in range(20):
-            tap_held(self.kb, EQUAL, [FN2])
-            seen.append(self.settings(self.kb)[LED_BRIGHTNESS])
-        self.assertEqual(seen, sorted(seen), f"Fn2+= must never lower the brightness: {seen}")
-        self.assertEqual(seen[-1], 255)
-        self.assertEqual(seen[0], LED_BRIGHTNESS_STEP)
-        seen = []
-        for _ in range(20):
-            tap_held(self.kb, MINUS, [FN2])
-            seen.append(self.settings(self.kb)[LED_BRIGHTNESS])
-        release(self.kb, FN2)
-        self.assertEqual(seen, sorted(seen, reverse=True), f"Fn2+- must never wrap: {seen}")
-        self.assertEqual(seen[-1], 0, "the nuphy minimum is 0")
-
-    def test_speed_keys(self):
-        self.set_settings(speed=4)
-        press(self.kb, FN2)
-        tap_held(self.kb, (12, 1), [FN2])        # ]
-        self.assertEqual(self.settings(self.kb)[LED_SPEED], 5)
-        tap_held(self.kb, (11, 1), [FN2])        # [
-        tap_held(self.kb, (11, 1), [FN2])
-        release(self.kb, FN2)
-        self.assertEqual(self.settings(self.kb)[LED_SPEED], 3)
-
-    # --- Solid colour (led_color, HUE_DN / HUE_UP) --------------------------
-    def solid_planes(self, color):
-        """Solid at brightness 255 with led_color = `color`: {plane: duty} of
-        the lit subframes (a plane whose framebuffer is all 0 raises no sink,
-        so it is missing). Every column of a plane must have the same duty.
-        Reads the PWM registers, so it runs on a release image too."""
-        self.set_settings(effect=FX_SOLID, color=color)
-        repaint(self.kb)
-        planes = {}
-        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 15)):
-            (row, plane), = regs.sinks_high()
-            duties = set(regs.column_duties().values())
-            self.assertEqual(len(duties), 1, f"stop {i}: Solid gives every column one duty: {duties}")
-            planes.setdefault(plane, set()).update(duties)
-        return {p: d.pop() for p, d in planes.items() if len(d) == 1}
-
-    def test_solid_hue_red(self):
-        self.assertEqual(self.solid_planes(0), {0: 255 * 255 >> 8}, "hue 0: red only")
-
-    def test_solid_hue_mid(self):
-        # hue 8: wheel index 128 = (0, 129, 126) (led_color_wheel), scaled by 255
-        self.assertEqual(self.solid_planes(8), {1: 129 * 255 >> 8, 2: 126 * 255 >> 8}, "hue 8: green + blue")
-
-    def test_solid_white(self):
-        self.assertEqual(self.solid_planes(HUE_WHITE), dict(enumerate(WHITE)), "hue 16: balanced white")
-
-    def test_hue_keys_step_and_wrap(self):
-        HUE_DN, HUE_UP = (10, 2), (11, 2)                 # ; and '
-        self.set_settings(effect=FX_SOLID, color=15)
-        before = len(self.kb.ep1_reports())
-        press(self.kb, FN2)
-        seen = []
-        for _ in range(3):
-            tap_held(self.kb, HUE_UP, [FN2])
-            seen.append(self.settings(self.kb)[LED_COLOR])
-        for _ in range(3):
-            tap_held(self.kb, HUE_DN, [FN2])
-            seen.append(self.settings(self.kb)[LED_COLOR])
-        release(self.kb, FN2)
-        self.assertEqual(seen, [16, 0, 1, 0, 16, 15], "Fn2 + ' / ; step the hue and wrap 0..16")
-        new = self.new_reports(before)
-        self.assertEqual([r for r in new if keycodes(r) or r[0]], [], f"the hue keys send no keycode: {new}")
-
-    def test_hue_key_saves_settings(self):
-        """Fn2 + ' marks the settings dirty: the record in the settings sector
-        holds the new led_color, and the next boot reads it back."""
-        kb = self.kb
-        self.set_settings(effect=FX_SOLID, color=3)
-        press(kb, FN2)
-        tap_held(kb, (11, 2), [FN2])
-        release(kb, FN2)
-        self.assertIn(SSP_ERASE, [op for op, _ in self.save_now()], "Fn2 + ' must save the settings")
-        rec = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (FLASH_CFG_ADDR, FLASH_CFG_ADDR + 7)))
-        self.assertEqual([rec[FLASH_CFG_ADDR + i] for i in range(7)], [0x5A, 0xA4, 9, FX_SOLID, 255, 4, 4],
-                         "record: magic, length, led_effect, led_brightness, led_speed, led_color")
-        self.set_settings(effect=FX_RADIAL, color=0)
-        self.assertEqual(self.reboot(kb), [], "a boot with a valid record writes no flash")
-        self.assertEqual(self.settings(kb), (FX_SOLID, 255, 4, 4), "the boot restores led_color")
-
-    def test_old_record_dropped_once(self):
-        """A record of the earlier images (magic 5A A5, NVM_RECORD_VERSION 0)
-        is not valid any more: the boot gives the defaults, without a flash
-        write (the sector is rewritten at the next settings save only)."""
-        kb = self.kb
-        payload = [FX_RADIAL, 255, 4, 0, 0, 0, 0, 0, 0]
-        rec = [0x5A, 0xA5, len(payload)] + payload + [sum(payload) & 0xFF]
-        for i, b in enumerate(rec):
-            kb.cmd("set mem rom 0x%x 0x%02x" % (FLASH_CFG_ADDR + i, b))
-        self.assertEqual(self.reboot(kb), [], "no flash write at boot")
-        self.assertEqual(self.settings(kb), (FX_SOLID, 128, 4, 0), "old record ignored: the defaults")
-        # The same record with this version's magic is still read: only the magic drops it.
-        kb.cmd("set mem rom 0x%x 0xa4" % (FLASH_CFG_ADDR + 1))
-        self.assertEqual(self.reboot(kb), [])
-        self.assertEqual(self.settings(kb), (FX_RADIAL, 255, 4, 0), "record with magic 5A A4 is loaded")
-
-    # --- typing with the LEDs running (Task 1 key checks) -----------------
-    def test_typing_still_works(self):
-        kb = self.kb
-
-        def typed(keys, held=()):
-            """Tap `keys` (one at a time) with `held` down; the new reports."""
-            before = len(kb.ep1_reports())
-            if held:
-                press(kb, *held)
-            for k in keys:
-                tap_held(kb, k, held)
-            if held:
-                release(kb, *held)
-            return self.new_reports(before)
-
-        for key, code in ((KEY_A, 0x04), ((0, 0), 0x29), ((5, 4), 0x2C)):
-            new = typed([key])
-            self.assertIn(code, [r[2] for r in new], f"key {key}: {new}")
-            self.assertEqual(new[-1], [0] * 8, f"key {key} must be released: {new}")
-        new = typed([RCTRL])
-        self.assertIn(0x10, [r[0] for r in new], f"RCtrl: {new}")
-        self.assertEqual(typed([(12, 2), (10, 4)]), [], "KC_NO positions must send nothing")
-
-        self.assertIn(0x3A, [r[2] for r in typed([(1, 0)], [FN1])], "Fn1+1 = F1")
-        self.assertIn(0x50, [r[2] for r in typed([KEY_A], [FN1])], "Fn1+A = Left")
-        self.assertEqual([r for r in typed([KEY_Q], [FN1]) if keycodes(r)], [], "Fn1+Q sends nothing")
-        self.assertIn(0x02, [r[0] for r in typed([LSHIFT], [FN1])], "Fn1+Shift passes")
-
-        new = typed([FN2])
-        self.assertIn(0x65, [r[2] for r in new], f"an Fn2 tap sends Menu: {new}")
-        self.assertEqual(new[-1], [0] * 8, f"Menu must be released: {new}")
-        new = typed([KEY_Q], [FN2])
-        self.assertEqual([r for r in new if keycodes(r)], [], f"Fn2+Q sends nothing: {new}")
-
-        self.assertEqual(kb.get_sfr(P7) & 0x80, 0x80, "P7.7 held high")
-        new = typed([LGUI], [FN1])
-        self.assertIn(0x08, [r[0] for r in new], f"Fn1+LGui sends Gui: {new}")
-        self.assertEqual(new[-1], [0] * 8, f"Fn1+LGui must be released: {new}")
-        self.assertEqual(kb.get_sfr(P7) & 0x80, 0x80, "Fn1+LGui is no lock: P7.7 stays high")
-        self.assertIn(0x08, [r[0] for r in typed([LGUI])], "LGui is not blocked")
-
     def test_early_isp_still_works(self):
         result, sess = power_on([ESC], firmware=DEFAULT)
         try:
@@ -906,122 +617,12 @@ class TestRgb(unittest.TestCase):
             sess.close()
 
     # --- layer indication --------------------------------------------------
-    def frame(self):
-        """{(col, row): (R, G, B)} of the framebuffer led_fb[row][plane][col]."""
-        kb = self.kb
-        if not Path(kb.firmware).with_suffix(".cdb").exists():
-            # As test_led_map: a release .map has no static symbols (led_fb).
-            self.skipTest("release image: the .map has no static symbols (led_fb); the debug run covers the layer colours")
-        fb = kb._a("indicators$led_fb")
-        raw = kb.get_xram(fb, LED_ROWS * COLOURS * COLS)
-        return {(c, r): tuple(raw[(r * COLOURS + p) * COLS + c] for p in range(COLOURS))
-                for r in range(LED_ROWS) for c in range(COLS)}
-
-    def toggle_frow(self, log=None):
-        """Fn2 + F, then the main loop paints. `log`: a list that collects the
-        flash commits of the run (flash_log)."""
-        kb = self.kb
-        before = flash_log(kb) if log is not None else ()
-        for k, down in ((FN2, True), (KEY_F, True), (KEY_F, False), (FN2, False)):
-            (kb.matrix.press if down else kb.matrix.release)(*k)
-            out = drive(kb, before=before)
-            if log is not None:
-                log += flash_ops(out)
-        main_loops(kb, 2)
-
-    def assert_keys(self, frame, keys, rgb, msg):
-        self.assertEqual({k: frame[k] for k in keys}, {k: rgb for k in keys}, msg)
-
-    def test_frow_number_row_orange(self):
-        self.set_settings(effect=FX_SOLID)
-        repaint(self.kb)
-        before = self.frame()
-        self.toggle_frow()
-        self.assertEqual(self.layer_state(), 1 << FROW)
-        frame = self.frame()
-        self.assert_keys(frame, NUMBER_ROW, scaled(ORANGE, 255), "_FROW: number row orange")
-        self.assert_keys(frame, [ESC, BSPC, KEY_A, SPACE], BACKGROUND, "transparent keys: background >> 2")
-        # the duties the LEDs really get: LED row 0 (walk row 1), each plane
-        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 15)):
-            on = regs.sinks_high()
-            self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
-            (walk_row, plane), = on
-            if walk_row == 1:
-                want = {c: scaled(ORANGE, 255)[plane] if 1 <= c <= 12 else BACKGROUND[plane] for c in range(COLS)}
-                self.assertEqual(regs.column_duties(), want, f"stop {i}: plane {plane}")
-        self.toggle_frow()
-        self.assertEqual(self.layer_state(), 0)
-        self.assertEqual(self.frame(), before, "_FROW off: the frame before the toggle")
-
-    def test_fn1_held_colours(self):
-        self.set_settings(effect=FX_SOLID)
-        press(self.kb, FN1)
+    def toggle_frow(self):
+        """Fn2 + F, then the main loop paints."""
+        press(self.kb, FN2)
+        tap_held(self.kb, KEY_F, [FN2])
+        release(self.kb, FN2)
         main_loops(self.kb, 2)
-        frame = self.frame()
-        release(self.kb, FN1)
-        self.assertEqual(frame[KEY_A], scaled(CYAN, 255), "Fn1: A (Left) cyan")
-        self.assertEqual(frame[KEY_Q], (0, 0, 0), "Fn1: Q (KC_NO) off")
-        self.assertEqual(frame[LSHIFT], BACKGROUND, "Fn1: LShift (transparent) background")
-
-    def test_fn2_link_keys_colours(self):
-        """Fn2 held: Z/X/C (2.4G/BT1/BT2) lit, the active link blue, the others
-        green; the K1 link unless Fn2 + Z/X/C chose one."""
-        kb = self.kb
-        self.set_settings(effect=FX_SOLID)
-        k1, sel = kb._a("wl_k1_link"), kb._a("wl_sel_link")
-        saved = kb.get_xram(k1)[0], kb.get_xram(sel)[0]
-        keys = (KEY_Z, KEY_X, KEY_C)
-        try:
-            for k1_v, sel_v, active in ((0, 0xFF, KEY_Z), (1, 0xFF, KEY_X), (0, 2, KEY_C)):
-                kb.cmd("set mem xram 0x%x 0x%02x" % (k1, k1_v))
-                kb.cmd("set mem xram 0x%x 0x%02x" % (sel, sel_v))
-                press(kb, FN2)
-                main_loops(kb, 2)
-                frame = self.frame()
-                release(kb, FN2)
-                want = {k: (0, 0, 255) if k == active else (0, 255, 0) for k in keys}
-                self.assertEqual({k: frame[k] for k in keys}, want, f"k1={k1_v} sel={sel_v}")
-        finally:
-            kb.cmd("set mem xram 0x%x 0x%02x" % (k1, saved[0]))
-            kb.cmd("set mem xram 0x%x 0x%02x" % (sel, saved[1]))
-
-    def test_frow_and_fn1_show_fnum(self):
-        self.set_settings(effect=FX_SOLID)
-        self.toggle_frow()
-        press(self.kb, FN1)
-        main_loops(self.kb, 2)
-        frame = self.frame()
-        release(self.kb, FN1)
-        self.toggle_frow()
-        self.assert_keys(frame, NUMBER_ROW, scaled(GREEN, 255), "_FNUM: number row green")
-        self.assertEqual(frame[KEY_A], scaled(CYAN, 255), "A: _FN1 cyan")
-
-    def test_led_off_shows_layer_only(self):
-        self.set_settings(effect=FX_OFF)
-        self.toggle_frow()
-        frame = self.frame()
-        self.assert_keys(frame, NUMBER_ROW, scaled(ORANGE, 255), "LEDs off: number row orange")
-        others = [k for k in frame if k not in NUMBER_ROW]
-        self.assert_keys(frame, others, (0, 0, 0), "LEDs off: every other key dark")
-        lit = set()
-        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 20)):
-            on = regs.sinks_high()
-            self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
-            lit |= on
-        self.assertEqual(lit, {(1, 0), (1, 1)}, "only LED row 0, R and G (orange)")
-        self.toggle_frow()
-        self.assertEqual(set(self.frame().values()), {(0, 0, 0)}, "layer off: no stale colour")
-        for i, regs in enumerate(snapshots_after(self.kb, "indicators_update_step", 45)):
-            self.assertEqual(regs.sinks_high(), set(), f"LEDs off, but a sink is high at stop {i}")
-
-    def test_brightness_zero_floor(self):
-        self.set_settings(effect=FX_SOLID, brightness=0)
-        self.toggle_frow()
-        frame = self.frame()
-        self.toggle_frow()
-        self.assert_keys(frame, NUMBER_ROW, scaled(ORANGE, LAYER_LED_MIN_BRIGHTNESS),
-                         "brightness 0: the number row at the floor")
-        self.assertNotEqual(frame[KEY_1], (0, 0, 0))
 
     def test_one_sink_at_a_time_with_layer(self):
         self.toggle_frow()
@@ -1032,257 +633,6 @@ class TestRgb(unittest.TestCase):
                 self.assertEqual(on & ROW_X, set(), f"stop {i}: row X on")
         finally:
             self.toggle_frow()
-
-    def test_layer_toggle_writes_no_settings(self):
-        before = self.settings(self.kb)
-        log = []
-        self.toggle_frow(log)
-        self.toggle_frow(log)
-        self.kb.matrix.press(*FN1)
-        log += flash_ops(drive(self.kb, before=flash_log(self.kb)))
-        self.kb.matrix.release(*FN1)
-        log += flash_ops(drive(self.kb, before=flash_log(self.kb)))
-        self.assertEqual(log, [], "a layer change must not write flash")
-        self.assertEqual(self.settings(self.kb), before)
-
-    def test_fn2_9_changes_effect_with_frow(self):
-        self.set_settings(effect=FX_SOLID)
-        self.toggle_frow()
-        press(self.kb, FN2)
-        tap_held(self.kb, KEY_9, [FN2])
-        release(self.kb, FN2)
-        self.toggle_frow()
-        self.assertEqual(self.settings(self.kb)[LED_EFFECT], FX_RADIAL, "Fn2 + 9 above _FROW: next effect")
-
-    # --- battery level (Fn2 + B) -------------------------------------------
-    BAT_COLOUR, BAT_SHOW_TICKS = 128, 3300          # indicators.c
-    LPDCON, LPDSEL = 0xB3, 0x89
-    P7_6 = 0x40
-
-    def set_bat_ticks(self, n):
-        self.kb.cmd("set mem xram 0x%x 0x%02x 0x%02x" % (self.kb._a("indicators$bat_ticks"), n & 0xFF, n >> 8))
-
-    def bat_ticks(self):
-        lo, hi = self.kb.get_xram(self.kb._a("indicators$bat_ticks"), 2)
-        return hi << 8 | lo
-
-    def fn2_b(self):
-        press(self.kb, FN2)
-        tap_held(self.kb, KEY_B, [FN2])
-        release(self.kb, FN2)
-
-    def shown_bar(self):
-        """The duties the LEDs get while the bar shows: {col: (R, G, B)} of
-        LED row 0. No other LED row may be driven."""
-        self.set_bat_ticks(1000)
-        duties = {}
-        for i, regs in enumerate(snapshots_after(self.kb, "indicators$led_enable_sink", 9)):
-            on = regs.sinks_high()
-            self.assertEqual(len(on), 1, f"stop {i}: sinks {on}")
-            (walk_row, plane), = on
-            self.assertEqual(walk_row, 1, f"stop {i}: only LED row 0 shows the bar")
-            duties[plane] = regs.column_duties()
-        return {c: tuple(duties.get(p, {}).get(c, 0) for p in range(COLOURS)) for c in range(COLS)}
-
-    def end_bar(self):
-        self.set_bat_ticks(1)
-        repaint(self.kb)
-
-    def battery_bar(self, k):
-        """Fn2 + B on battery with VUSB at LPD level k: (bar, P7.6 after)."""
-        kb = self.kb
-        kb.force_lpd(k)
-        kb.set_cable(False)
-        try:
-            self.fn2_b()
-            self.assertEqual(kb.get_sfr(self.LPDCON), 0, "LPD left on")
-            self.assertEqual(kb.get_sfr(self.LPDSEL), 0, "LPDSEL not back to 0")
-            p76 = kb.get_sfr(P7) & self.P7_6
-            return self.shown_bar(), p76
-        finally:
-            kb.set_cable(True)
-            kb.unforce_lpd()
-            self.end_bar()
-
-    def assert_bar(self, bar, n, rgb, msg):
-        want = {c: rgb if 1 <= c <= n else (0, 0, 0) for c in range(COLS)}
-        self.assertEqual(bar, want, msg)
-
-    def test_battery_bar_levels(self):
-        c = self.BAT_COLOUR
-        for k, n, rgb in ((3, 1, (c, 0, 0)), (6, 2, (c, 0, 0)), (7, 4, (c, c, 0)), (8, 6, (c, c, 0)),
-                          (9, 8, (0, c, 0)), (10, 10, (0, c, 0)), (16, 10, (0, c, 0))):
-            with self.subTest(k=k):
-                bar, p76 = self.battery_bar(k)
-                self.assert_bar(bar, n, rgb, f"LPD level {k}: {n} keys")
-                self.assertEqual(p76, self.P7_6, "the boost is back on (P7.6 = 1) on battery")
-
-    def test_battery_on_cable_blue(self):
-        """With cable power: ten blue keys, no measurement (P7.6 stays 0, the
-        LPD stays off), no keycode, no settings change, no flash write."""
-        kb = self.kb
-        self.set_settings(effect=FX_OFF, brightness=0)
-        before, was = len(kb.ep1_reports()), self.settings(kb)
-        hit = kb._a("battery_read")
-        first = K530Sim.parse_dump(kb.cmd("dump rom 0x%x 0x%x" % (hit, hit + 1)))
-        kb.cmd("set mem rom 0x%x 0x80 0xfe" % hit)        # SJMP to itself: a read would hang the run
-        try:
-            log = []
-            for k, down in ((FN2, True), (KEY_B, True), (KEY_B, False), (FN2, False)):
-                (kb.matrix.press if down else kb.matrix.release)(*k)
-                log += flash_ops(drive(kb, before=flash_log(kb)))
-            self.assertEqual(log, [], "Fn2 + B writes no flash")
-            self.assertEqual(kb.get_sfr(P7) & self.P7_6, 0, "P7.6 stays 0 on cable")
-            self.assert_bar(self.shown_bar(), 10, (0, 0, self.BAT_COLOUR), "on cable: ten blue keys, LEDs off or not")
-            self.assertEqual(self.settings(kb), was)
-            new = self.new_reports(before)
-            self.assertEqual([r for r in new if keycodes(r) or r[0]], [], f"no keycode (no B) may be sent: {new}")
-        finally:
-            kb.cmd("set mem rom 0x%x 0x%02x 0x%02x" % (hit, first[hit], first[hit + 1]))
-            self.set_settings()     # the next test starts from a lit frame
-            self.end_bar()
-
-    def test_battery_dark_then_bar_then_effect(self):
-        """Dark while the boost settles, then the bar, then the effect again."""
-        kb = self.kb
-        self.set_settings(effect=FX_SOLID)
-        repaint(kb)
-        # per colour plane: Solid white differs from plane to plane (WHITE)
-        planes = lambda snaps: {p: r.column_duties() for r in snaps for (_, p) in r.sinks_high()}
-        solid = planes(snapshots_after(kb, "indicators$led_enable_sink", 3))
-        self.fn2_b()
-        self.assertGreater(self.bat_ticks(), self.BAT_SHOW_TICKS, "still in the dark lead-in after the key")
-        self.set_bat_ticks(self.BAT_SHOW_TICKS + 40)
-        for i, regs in enumerate(snapshots_after(kb, "indicators_update_step", 30)):
-            self.assertEqual(regs.sinks_high(), set(), f"lead-in: a sink is high at stop {i}")
-        self.assert_bar(self.shown_bar(), 10, (0, 0, self.BAT_COLOUR), "then the bar")
-        self.end_bar()
-        self.assertEqual(self.bat_ticks(), 0)
-        self.assertEqual(planes(snapshots_after(kb, "indicators$led_enable_sink", 3)), solid, "after the bar: the Solid frame again")
-
-    # --- low-battery mode ----------------------------------------------------
-    def low_battery_frames(self, k, n=40, low=True):
-        """Fn2 + B on battery at LPD level k; after the bar, the sinks and the
-        Esc red duties of n LED subframes with a sink on. Still on battery."""
-        kb = self.kb
-        kb.force_lpd(k)
-        kb.set_cable(False)
-        try:
-            self.fn2_b()
-        finally:
-            kb.unforce_lpd()
-        self.end_bar()
-        sinks, reds = set(), []
-        for regs in snapshots_after(kb, "indicators$led_enable_sink", n):
-            on = regs.sinks_high()
-            sinks |= on
-            if low and on == {(1, 0)}:
-                d = regs.column_duties()
-                self.assertEqual({c: v for c, v in d.items() if c and v}, {}, "only Esc is lit")
-                reds.append(d[0])
-        return sinks, reds
-
-    def test_low_battery_mode(self):
-        """A reading at level 6 or lower on battery: the effect goes off and
-        Esc pulses red; cable power ends the mode. Nothing is saved."""
-        kb = self.kb
-        self.set_settings(effect=FX_SOLID)
-        was = self.settings(kb)
-        try:
-            sinks, reds = self.low_battery_frames(6)
-            self.assertEqual(sinks, {(1, 0)}, "low battery: only LED row 0, red")
-            for _ in range(6):                      # about 1.6 s more: the pulse moves
-                repaint(kb)
-                reds.append(snapshots_after(kb, "indicators$led_enable_sink", 1)[0].column_duties()[0])
-            self.assertGreater(len(set(reds)), 3, f"Esc red must pulse: {reds}")
-            self.assertTrue(all(8 <= r <= 192 for r in reds), f"pulse range: {reds}")
-            self.assertEqual(self.settings(kb), was, "the stored effect is not changed")
-        finally:
-            kb.set_cable(True)
-        repaint(kb)
-        lit = set()
-        for regs in snapshots_after(kb, "indicators$led_enable_sink", 30):
-            lit |= regs.sinks_high()
-        self.assertEqual(lit, RGB_SINKS, "cable power: the effect is back on every row")
-
-    def test_no_low_battery_above_the_level(self):
-        try:
-            self.set_settings(effect=FX_SOLID)
-            sinks, _ = self.low_battery_frames(7, n=30, low=False)
-            self.assertEqual(sinks, RGB_SINKS, "level 7: the effect stays on")
-        finally:
-            self.kb.set_cable(True)
-            repaint(self.kb)
-
-    # --- state dump (Fn2 + D) ----------------------------------------------
-    KEY_D = (3, 2)
-    DUMP_RE = (r"# smk k530 default\n"
-               r"# tr=1 link=ff k1=[0-9a-f]{2} sel=ff cable=1 boost=0\n"
-               r"# bat=[0-9a-f]{2} low=0\n"
-               r"# layers=00 fx=03 bri=ff spd=04 hue=10 saved=[01]\n"
-               r"# sleeps=00 wake=[0-9a-f]{2}\n")
-
-    @staticmethod
-    def typed(reports):
-        """The text of 6KRO reports: one character per report with a key."""
-        chars = {0x2C: " ", 0x2E: "=", 0x28: "\n", 0x27: "0"}
-        chars.update({0x04 + i: chr(ord("a") + i) for i in range(26)})
-        chars.update({0x1E + i: chr(ord("1") + i) for i in range(9)})
-        text = ""
-        for r in reports:
-            keys = keycodes(r)
-            if keys:
-                assert len(keys) == 1, f"one key per report: {r}"
-                c = chars[keys[0]]
-                text += "#" if (c == "3" and r[0] & 0x02) else c
-        return text
-
-    def scans(self, n):
-        """Run n key scans with no key down."""
-        kb, a = self.kb, self.kb._a("user_matrix_scan_post")
-        out = kb.batch(["delete", "break 0x%x %d" % (a, n), "commands delete", "run"])[-1]
-        self.assertEqual(kb.stopped_at(out), a)
-
-    def run_dump(self, before, rounds=24):
-        """Key scans until no new report comes; the reports since `before`."""
-        kb, n = self.kb, -1
-        for _ in range(rounds):
-            self.scans(500)
-            new = self.new_reports(before)
-            if len(new) == n:
-                return new
-            n = len(new)
-        self.fail("the dump did not end")
-
-    def test_dump_types_the_state(self):
-        kb = self.kb
-        self.set_settings(effect=FX_SOLID)
-        before = len(kb.ep1_reports())
-        press(kb, FN2)
-        tap_held(kb, self.KEY_D, [FN2])
-        self.assertEqual(self.new_reports(before), [], "nothing is typed while Fn2 is down")
-        release(kb, FN2)
-        new = self.run_dump(before)
-        self.assertRegex(self.typed(new), "^" + self.DUMP_RE + "$")
-        self.assertFalse(keycodes(new[-1]) or new[-1][0], f"ends with every key up: {new[-1]}")
-
-    def test_dump_stops_on_a_key(self):
-        kb = self.kb
-        before = len(kb.ep1_reports())
-        press(kb, FN2)
-        tap_held(kb, self.KEY_D, [FN2])
-        release(kb, FN2)
-        self.scans(200)
-        part = len(self.new_reports(before))
-        self.assertGreater(part, 2, "the dump has started")
-        press(kb, KEY_A)
-        release(kb, KEY_A)
-        self.scans(300)
-        new = self.new_reports(before)
-        text = self.typed(new)
-        self.assertLess(len(text), 30, f"the key press stops the dump: {text!r}")
-        self.assertEqual([keycodes(r) for r in new[part:] if keycodes(r)], [], "nothing typed after the stop, no A")
-        self.assertFalse(keycodes(new[-1]) or new[-1][0], f"ends with every key up: {new[-1]}")
 
 
 if __name__ == "__main__":

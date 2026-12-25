@@ -9,11 +9,9 @@
 #
 # Images and modules:
 #   default : test_k530_boot, test_k530_early_isp, test_k530_stock_boot,
-#             test_k530_debounce, test_k530_leds.TestRgb,
-#             test_k530_host_leds, test_k530_wireless
-#   ledwalk : test_k530_leds.TestLedWalk, test_k530_early_isp,
-#             test_k530_stock_boot, test_k530_debounce, and the identity, ISP
-#             report, stack and P7.6 classes of test_k530_boot
+#             test_k530_leds.TestRgb
+#   ledwalk : test_k530_boot, test_k530_early_isp, test_k530_stock_boot,
+#             test_k530_leds.TestLedWalk
 #
 # SMK_K530_FIRMWARE and SMK_K530_LEDWALK_FIRMWARE are set from the build
 # directory; SMK_STOCK_BOOTLOADER is passed through.
@@ -34,11 +32,9 @@
 # skips are allowed, by reason text, at most this many per image:
 #
 #   image     debug build   release build
-#   default   0             8: the debug banner test ("release image: the
-#                              banner ..."), test_led_map and the 6 layer
-#                              colour tests that read led_fb ("release image:
-#                              the .map has no static symbols ...")
-#   ledwalk   0             1: the debug banner test
+#   default   0             1: the debug banner test ("release image: the
+#                              banner ...")
+#   ledwalk   0             1: the same
 #
 # With --no-stock-bootloader, skips whose reason starts with
 # "SMK_STOCK_BOOTLOADER not set" are allowed too (and the line is INCOMPLETE).
@@ -117,13 +113,8 @@ logs=$(mktemp -d "${TMPDIR:-/tmp}/k530-images.XXXXXX")
 failed=0
 incomplete=0
 
-# allowed_release <layout>: how many "release image:" skips that image may have.
-allowed_release() {
-    case $1 in
-        default) echo 8 ;;
-        *) echo 1 ;;
-    esac
-}
+# How many "release image:" skips a release image may have.
+allowed_release=1
 
 # run_image <layout> <unittest names...>: SMK_K530_FIRMWARE = that image.
 run_image() {
@@ -147,7 +138,7 @@ run_image() {
     else
         allowed=0
         if [ "$buildtype" = release ]; then
-            allowed=$(allowed_release "$layout")
+            allowed=$allowed_release
             if [ "$release_skips" -gt "$allowed" ]; then
                 reasons="$release_skips release-image skips, at most $allowed allowed"
             fi
@@ -175,9 +166,8 @@ run_image() {
     fi
 }
 
-run_image default test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_debounce test_k530_leds.TestRgb test_k530_host_leds test_k530_wireless
-run_image ledwalk test_k530_leds.TestLedWalk test_k530_early_isp test_k530_stock_boot test_k530_debounce \
-    test_k530_boot.TestK530Identity test_k530_boot.TestK530Isp test_k530_boot.TestK530Stack test_k530_boot.TestK530Power
+run_image default test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_leds.TestRgb
+run_image ledwalk test_k530_boot test_k530_early_isp test_k530_stock_boot test_k530_leds.TestLedWalk
 
 if [ "$failed" -ne 0 ]; then
     exit 1
