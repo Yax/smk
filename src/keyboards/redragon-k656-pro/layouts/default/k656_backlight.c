@@ -87,7 +87,7 @@ static const uint8_t __code solid_palette[][3] = {
     {255, 255, 0},   // yellow
     {255, 135, 0},   // orange
     {255, 235, 45},  // warm white
-    {255, 255, 100}, // white
+    {240, 255, 90},  // white: the tint of white paper in daylight
 };
 #define PALETTE_LAST (uint8_t)(sizeof(solid_palette) / 3 - 1)
 _Static_assert(sizeof(solid_palette) / 3 - 1 <= K656_HUE_WHITE, "the position has 4 bits");
