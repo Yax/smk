@@ -390,8 +390,9 @@ static void usb_reset_state(void)
     usb_device_state     = USB_DEVICE_STATE_DEFAULT;
     received_usb_addr    = 0;
     active_configuration = 0;
-    interface0_protocol  = 0;
-    interface1_protocol  = 0;
+    // HID 1.11, section 7.2.6: a device starts in report protocol.
+    interface0_protocol  = USB_PROTOCOL_REPORT;
+    interface1_protocol  = USB_PROTOCOL_REPORT;
     usb_remote_wakeup    = 0;
     usb_suspended        = 0;
     idle_time            = 0;
