@@ -24,7 +24,8 @@
 // - The factory reset of the settings (layout.c) picks slot 1 but sends no frame
 //   that clears a bond: a new pairing replaces a slot's bond.
 // - No modifier blanking after key frames (5a.8).
-// - The 6-key part of the key frame only; its bitmap stays 0 (as on the bench).
+// - Key frame as stock (5a.14): 5 key slots, then a bitmap for the keys pressed
+//   while the slots are full. A key stays where its press put it.
 // Blocking waits as stock (its d(n) is delay_ms(n)): the key scan runs meanwhile.
 
 // Times in ticks of the clock (smk/timer.h).
@@ -42,7 +43,8 @@
 
 #define K656_MODE_NONE 0xFF // sel_mode: no link key choice
 
-#define KEY_SLOTS 5 // key codes in the cmd 02 frame
+#define KEY_SLOTS  5  // key codes in the cmd 02 frame
+#define KEY_BITMAP 16 // bitmap bytes after them: usages 0x00-0x7F, bit 0 first
 
 // Data bytes of the long frames; every other one has two (k656_link_short()).
 #define KEY_DATA      28
@@ -88,7 +90,8 @@ static uint8_t bt_applied; // slot at the last link_apply()
 // Pending frames: the current state, sent at the next pass until an ACK.
 static bool             keys_pending, consumer_pending;
 static __xdata uint8_t  keys_mods;
-static __xdata uint8_t  keys_codes[KEY_SLOTS];
+static __xdata uint8_t  keys_codes[KEY_SLOTS]; // filled from 0 up, no gap
+static __xdata uint8_t  keys_bits[KEY_BITMAP];
 static __xdata uint16_t consumer_usage;
 
 static __xdata uint8_t status[4];
@@ -212,8 +215,12 @@ static bool send_keys(void)
     for (uint8_t i = 0; i < KEY_SLOTS; i++) {
         k656_link_data[1 + i] = keys_codes[i];
     }
-    for (uint8_t i = 1 + KEY_SLOTS; i < KEY_DATA; i++) {
-        k656_link_data[i] = 0; // data byte 6 always 0, bitmap and tail 0
+    k656_link_data[1 + KEY_SLOTS] = 0;
+    for (uint8_t i = 0; i < KEY_BITMAP; i++) {
+        k656_link_data[2 + KEY_SLOTS + i] = keys_bits[i];
+    }
+    for (uint8_t i = 2 + KEY_SLOTS + KEY_BITMAP; i < KEY_DATA; i++) {
+        k656_link_data[i] = 0;
     }
     return k656_link_frame(BK3632_CMD_KEYS, KEY_DATA);
 }
@@ -232,14 +239,22 @@ static bool send_consumer(void)
 // Release frames R (5a.6): an empty key frame and an empty consumer frame,
 // 30 ms around each; without ACK one recover and one more try. The pending
 // state is dropped.
+static void keys_clear(void)
+{
+    for (uint8_t i = 0; i < KEY_SLOTS; i++) {
+        keys_codes[i] = 0;
+    }
+    for (uint8_t i = 0; i < KEY_BITMAP; i++) {
+        keys_bits[i] = 0;
+    }
+}
+
 static void release_frames(void)
 {
     keys_pending     = false;
     consumer_pending = false;
     keys_mods        = 0;
-    for (uint8_t i = 0; i < KEY_SLOTS; i++) {
-        keys_codes[i] = 0;
-    }
+    keys_clear();
     consumer_usage = 0;
 
     delay_ms(30);
@@ -264,6 +279,11 @@ static bool keys_down(void)
     }
     for (uint8_t i = 0; i < KEY_SLOTS; i++) {
         if (keys_codes[i]) {
+            return true;
+        }
+    }
+    for (uint8_t i = 0; i < KEY_BITMAP; i++) {
+        if (keys_bits[i]) {
             return true;
         }
     }
@@ -469,32 +489,61 @@ uint8_t k656_wireless_host_leds(void)
     return rf_host_leds;
 }
 
+// 6-key report: only for a host in boot protocol on the cable, so not on the
+// radio while kb_nkro_link() holds. Its first five keys.
 void k656_wireless_send_report(__xdata report_keyboard_t *report)
 {
     keys_mods = report->mods;
+    keys_clear();
     for (uint8_t i = 0; i < KEY_SLOTS; i++) {
         keys_codes[i] = report->keys[i];
     }
     keys_pending = true;
 }
 
-// The first five keys of the bitmap go to the 6-key part.
+// Brings the slots and the bitmap to the keys of the report, as stock (5a.14):
+// a released key leaves its place (the slots after it move down), a new key
+// takes the first free slot, or its bitmap bit when the five are used. A held
+// key never moves. Usages from 0x80 on have no place in the frame.
 void k656_wireless_send_nkro(__xdata report_nkro_t *report)
 {
-    uint8_t n = 0;
+    uint8_t used = 0;
 
-    keys_mods = report->mods;
     for (uint8_t i = 0; i < KEY_SLOTS; i++) {
-        keys_codes[i] = 0;
+        const uint8_t code = keys_codes[i];
+        keys_codes[i]      = 0;
+        if (code && (report->bits[code >> 3] & (uint8_t)(1 << (code & 7)))) {
+            keys_codes[used++] = code;
+        }
     }
-    for (uint8_t i = 0; i < NKRO_REPORT_BITS && n < KEY_SLOTS; i++) {
-        const uint8_t bits = report->bits[i];
-        for (uint8_t b = 0; b < 8 && n < KEY_SLOTS; b++) {
-            if (bits & (1 << b)) {
-                keys_codes[n++] = (uint8_t)(i * 8 + b);
+
+    for (uint8_t i = 0; i < KEY_BITMAP; i++) {
+        keys_bits[i] &= report->bits[i];
+
+        uint8_t fresh = report->bits[i] & ~keys_bits[i];
+        for (uint8_t b = 0, mask = 1; fresh; b++, mask <<= 1) {
+            if (!(fresh & mask)) {
+                continue;
+            }
+            fresh &= ~mask;
+
+            const uint8_t code = (uint8_t)(i << 3 | b);
+            uint8_t       s    = 0;
+            while (s < used && keys_codes[s] != code) {
+                s++;
+            }
+            if (s < used) {
+                continue; // held in a slot
+            }
+            if (used < KEY_SLOTS) {
+                keys_codes[used++] = code;
+            } else {
+                keys_bits[i] |= mask;
             }
         }
     }
+
+    keys_mods    = report->mods;
     keys_pending = true;
 }
 
