@@ -5,6 +5,7 @@
 #include "led_effect.h"
 #include "settings.h"
 #include "timer.h"
+#include "usb.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -91,6 +92,78 @@ static const uint8_t __code solid_palette[][3] = {
 };
 _Static_assert(sizeof(solid_palette) / 3 == K656_PALETTE_COUNT, "one colour per position of the list");
 _Static_assert(K656_PALETTE_COUNT - 1 <= K656_COLOR_POS_MASK && K656_HUE_WHITE <= K656_COLOR_POS_MASK, "a position does not fit in led_color");
+
+#ifdef PALETTE_LAB_ENABLE
+// Palette lab (image `lab` only): the host sets LED colours, to tune the colour
+// list with a camera. A feature report with the ID of the ISP report: LAB_CMD, r,
+// g, b, column. Column 0-18 = that LED column in r, g, b; the LAB_ values below
+// are commands. While the lab is on, its colours replace the effect. Host side:
+// scripts/palette/ in the project root.
+#define LAB_CMD 0x4C
+enum {
+    LAB_LED_COLOR = 0xFC, // led_color = r as a key sets it: solid, saved, lab off
+    LAB_LEVEL,            // brightness level r, not saved
+    LAB_OFF,              // back to the settings
+    LAB_ALL,              // every column in r, g, b
+};
+static __xdata uint8_t lab_cmd[4]; // r, g, b, column: from the USB interrupt
+static volatile bool   lab_pending;
+static bool            lab_on;
+static __xdata uint8_t lab_rgb[LED_SLOTS][3];
+
+// USB interrupt: keeps the command for lab_task().
+void usb_palette_lab_report(const __xdata uint8_t *data, uint8_t len)
+{
+    if (len == 1 + sizeof(lab_cmd) && data[0] == LAB_CMD) {
+        lab_cmd[0]  = data[1];
+        lab_cmd[1]  = data[2];
+        lab_cmd[2]  = data[3];
+        lab_cmd[3]  = data[4];
+        lab_pending = true;
+    }
+}
+
+static void lab_task(void)
+{
+    uint8_t r, g, b, column;
+
+    if (!lab_pending) {
+        return;
+    }
+    lab_pending = false;
+    r           = lab_cmd[0];
+    g           = lab_cmd[1];
+    b           = lab_cmd[2];
+    column      = lab_cmd[3];
+
+    if (column == LAB_LED_COLOR) {
+        if (k656_backlight_color_valid(r)) {
+            user_settings.led_color  = r;
+            user_settings.led_effect = FX_SOLID;
+            lab_on                   = false;
+            k656_settings_changed();
+        }
+        return;
+    }
+    if (column == LAB_OFF) {
+        lab_on = false;
+    } else if (column == LAB_LEVEL) {
+        if (r <= K656_LEVEL_MAX) {
+            user_settings.led_brightness = r;
+        }
+    } else {
+        for (uint8_t c = 0; c < LED_SLOTS; c++) {
+            if (column == LAB_ALL || column == c) {
+                lab_rgb[c][0] = r;
+                lab_rgb[c][1] = g;
+                lab_rgb[c][2] = b;
+            }
+        }
+        lab_on = true;
+    }
+    repaint = true;
+}
+#endif
 
 // Each colour byte x scale / 256. Two 8 x 8 bit multiplies: a 16 x 16 one is slow.
 static void scale_rgb(const uint8_t *colour, uint16_t scale, __xdata uint16_t *out)
@@ -196,6 +269,14 @@ static void paint_one(void)
             fn_val_set(f);
             k656_led_write(paint_col, paint_row, fn_val);
         } else {
+#ifdef PALETTE_LAB_ENABLE
+            if (lab_on) {
+                rgb[0] = lab_rgb[paint_col][0];
+                rgb[1] = lab_rgb[paint_col][1];
+                rgb[2] = lab_rgb[paint_col][2];
+                scale_rgb(rgb, paint_scale, val);
+            } else
+#endif
             if (paint_animated) {
                 led_color_wheel(led_effect_index((led_effect_t)paint_fx, paint_row, paint_col, (uint8_t)(phase >> 8)), rgb);
                 scale_rgb(rgb, paint_scale, val);
@@ -211,6 +292,9 @@ static void paint_one(void)
 
 void k656_backlight_task(void)
 {
+#ifdef PALETTE_LAB_ENABLE
+    lab_task();
+#endif
     if (paint_col >= LED_SLOTS) {
         if (!repaint && (!paint_animated || timer_elapsed(frame_mark) < FRAME_TICKS)) {
             return;

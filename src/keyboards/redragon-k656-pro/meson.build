@@ -4,6 +4,39 @@ kb_dir = meson.current_source_dir()
 # bootloader stays on the chip, so there is no 'boot_src' (SMK's bootloader is
 # not built) and no 'icp_part'. No 'isp_device' either: sinowisp has no entry for
 # this board, and it has the same USB ID as the K530.
+
+# The full image (`default`): stock Windows layer, a small Fn layer, wireless by
+# the mode switch, the backlight effects (k656_backlight.c), the status LEDs
+# (k656_status_leds.c), idle sleep on battery (user_sleep.c).
+# K656_FULL_IMAGE: the board code with radio, LED tick and sleep.
+# TICK_BOARD: the tick is the PWM0 interrupt in k656_tick.c. It also reads the keys.
+# WATCHDOG_PERIOD 4: 64 ms (a hang leaves one column lit until then).
+# Sleep, as the K530: D+/D- low while USB is off (stock), key wake on both edges
+# (a key held into the sleep wakes it by its release).
+k656_default = {
+    'dir' : kb_dir / 'layouts/default',
+    'src' : files(
+        'layouts/default/layout.c',
+        'layouts/default/indicators.c',
+        'layouts/default/k656_tick.c',
+        'layouts/default/user_sleep.c',
+        'layouts/default/k656_backlight.c',
+        'layouts/default/k656_status_leds.c',
+        'layouts/default/k656_settings.c',
+        'layouts/default/k656_wireless.c',
+        'layouts/default/k656_link.c',
+    ),
+    # Only the frame format; k656_link.c drives the pins.
+    'wireless' : 'bk3632-frame',
+    'cc_args' : [
+        '-DK656_FULL_IMAGE=1',
+        '-DTICK_BOARD=1',
+        '-DWATCHDOG_PERIOD=4',
+        '-DPOWER_RELEASE_USB_PINS_LOW=1',
+        '-DEXTINT4_WAKE_TRIG=EXTINT4_TRIG_BOTH',
+    ],
+}
+
 keyboards += {
     'redragon-k656-pro' : {
         'dir' : kb_dir,
@@ -18,39 +51,10 @@ keyboards += {
             'kb.c',
         ),
         'layouts' : {
-            # The full image: stock Windows layer, a small Fn layer, wireless
-            # by the mode switch, the backlight effects (k656_backlight.c), the
-            # status LEDs (k656_status_leds.c), idle sleep on battery
-            # (user_sleep.c).
-            # K656_FULL_IMAGE: the board code with radio, LED tick and sleep.
-            # TICK_BOARD: the tick is the PWM0 interrupt in k656_tick.c. It also
-            # reads the keys.
-            # WATCHDOG_PERIOD 4: 64 ms (a hang leaves one column lit until then).
-            # Sleep, as the K530: D+/D- low while USB is off (stock), key wake on
-            # both edges (a key held into the sleep wakes it by its release).
-            'default' : {
-                'dir' : kb_dir / 'layouts/default',
-                'src' : files(
-                    'layouts/default/layout.c',
-                    'layouts/default/indicators.c',
-                    'layouts/default/k656_tick.c',
-                    'layouts/default/user_sleep.c',
-                    'layouts/default/k656_backlight.c',
-                    'layouts/default/k656_status_leds.c',
-                    'layouts/default/k656_settings.c',
-                    'layouts/default/k656_wireless.c',
-                    'layouts/default/k656_link.c',
-                ),
-                # Only the frame format; k656_link.c drives the pins.
-                'wireless' : 'bk3632-frame',
-                'cc_args' : [
-                    '-DK656_FULL_IMAGE=1',
-                    '-DTICK_BOARD=1',
-                    '-DWATCHDOG_PERIOD=4',
-                    '-DPOWER_RELEASE_USB_PINS_LOW=1',
-                    '-DEXTINT4_WAKE_TRIG=EXTINT4_TRIG_BOTH',
-                ],
-            },
+            'default' : k656_default,
+            # `default` plus the palette lab: the host sets LED colours over USB, to
+            # tune the colour list with a camera (k656_backlight.c).
+            'lab' : k656_default + {'palette_lab' : true},
             # Types over USB, all LEDs off, never writes the settings.
             'minimal' : {
                 'dir' : kb_dir / 'layouts/minimal',

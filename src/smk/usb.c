@@ -632,6 +632,11 @@ static void usb_ep0_out_irq(void)
                 if (EP0_OUT_BUF[0] == REPORT_ID_ISP && EP0_OUT_BUF[1] == ISP_CMD_ENTER) {
                     ep0_isp_pending = 1;
                 }
+#ifdef PALETTE_LAB_ENABLE
+                else if (EP0_OUT_BUF[0] == REPORT_ID_ISP) {
+                    usb_palette_lab_report(EP0_OUT_BUF + 1, (uint8_t)(ep0_out_len - 1));
+                }
+#endif
                 break;
 #endif
 

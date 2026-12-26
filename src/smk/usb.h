@@ -33,6 +33,14 @@ void usb_irq_dispatch(void);
 
 extern __bit usb_suspended;
 
+#ifdef PALETTE_LAB_ENABLE
+// Palette lab (a layout with 'palette_lab' : true in its meson.build): a feature
+// report with the ID of the ISP report that is not the ISP command goes to the
+// keyboard, which defines this function. data = the bytes after the ID. Called in
+// the USB interrupt.
+void usb_palette_lab_report(const __xdata uint8_t *data, uint8_t len);
+#endif
+
 #if DEBUG == 1
 bool usb_console_ready(void);
 void usb_console_send(const __xdata uint8_t *data, uint8_t len);

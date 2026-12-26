@@ -362,6 +362,12 @@ foreach keyboard, board : keyboards
 
         src_main += board['src'] + variant['src']
         cc_args += variant.get('cc_args', [])  # extra flags for this layout's image only
+        # 'palette_lab' : true in a layout: the host sets LED colours through a vendor
+        # report, to tune colours on the board. The keyboard implements
+        # usb_palette_lab_report() (smk/usb.h).
+        if variant.get('palette_lab', false)
+            cc_args += '-DPALETTE_LAB_ENABLE=1'
+        endif
         inc_dirs += [board['dir'], variant['dir']]
 
         prefix = '@0@_@1@_'.format(keyboard, layout)
