@@ -220,7 +220,7 @@ class TestK656DefaultSettingsSave(unittest.TestCase):
         commit, loop = self.commit_pc(), kb._a("kb_update_switches")
         out = kb.batch(["delete", "reset", "break 0x%x" % commit, "break 0x%x" % loop, "run"])[-1]
         self.assertEqual(kb.stopped_at(out), loop, "flash operation at boot")
-        self.assertEqual(kb.get_xram(kb._a("user_settings"), 4), [FX_SOLID, 4, 2, 15], "defaults")
+        self.assertEqual(kb.get_xram(kb._a("user_settings"), 4), [FX_SOLID, 4, 2, 0], "defaults")
         self.assertEqual(self.commits(kb, 50), [])
         self.advance(kb, 2 * self.SAVE_TICKS)
         self.assertEqual(self.commits(kb, 50), [])

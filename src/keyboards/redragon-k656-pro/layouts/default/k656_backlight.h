@@ -11,10 +11,12 @@
 #define K656_SPEED_MAX 4
 
 // The setting led_color, the solid colour: a position in one of two sets.
+// Position 0 is the white of its set.
 #define K656_COLOR_POS_MASK 0x0F // the position in the set
 #define K656_COLOR_PALETTE  0x10 // the set: 0 = the hue wheel, this bit = the chosen list
-#define K656_HUE_WHITE      15   // the wheel: positions 0-14 a colour, this one white
+#define K656_HUE_COUNT      16   // the wheel: position 0 white, 1-15 a colour
 #define K656_PALETTE_COUNT  12   // the chosen list: positions 0-11 (k656_backlight.c)
+#define K656_COLOR_DEFAULT  0    // the wheel's white
 
 // true: led_color is a position that its set has (a saved record is checked with it).
 bool k656_backlight_color_valid(uint8_t colour);
@@ -33,8 +35,7 @@ void k656_backlight_force_off(bool off);
 
 // LED keys (Fn + numpad, layout.c). Each one is saved to flash after 5 s.
 void k656_backlight_effect(uint8_t fx); // led_effect_t; also turns the backlight on
-// Solid, colour from the hue wheel or from the list. The position stays; one that
-// the list does not have becomes its last (white).
+// Solid with the white (position 0) of the hue wheel or of the list.
 void k656_backlight_solid(bool palette);
 void k656_backlight_toggle(void);       // off / back to the last effect
 void k656_backlight_level(bool up);     // brightness 0-4

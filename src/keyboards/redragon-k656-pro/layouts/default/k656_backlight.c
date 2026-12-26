@@ -16,8 +16,8 @@
 // led_color = the solid colour (k656_backlight.h). Defaults: solid, white, level
 // 4, speed 2 (indicators.c).
 
-#define HUE_STEP 17 // wheel index = hue x 17: 0, 85 and 170 are pure red, blue, green
-_Static_assert(K656_HUE_WHITE * HUE_STEP == 255, "the hues must split the colour wheel evenly");
+#define HUE_STEP 17 // wheel index = (position - 1) x 17: 0, 85 and 170 are pure red, blue, green
+_Static_assert((K656_HUE_COUNT - 1) * HUE_STEP == 255, "the hues must split the colour wheel evenly");
 
 // Colour byte x level to PWM counts (scale_rgb()): scale = level x 200.
 #define LEVEL_SCALE 200
@@ -72,11 +72,12 @@ static const uint8_t __code fn_palette[][3] = {
 _Static_assert(sizeof(fn_palette) / 3 == FN_LED_ORANGE - FN_LED_RED + 1, "one colour per FN_LED_ name");
 _Static_assert(MATRIX_COLS == LED_SLOTS, "LED (column, row) = key (column, row)");
 
-// The chosen solid colours (K656_COLOR_PALETTE), in the direction of the hue
-// wheel, the two whites last. Tuned on the board through a camera (2026-12-26):
+// The chosen solid colours (K656_COLOR_PALETTE): white, then in the direction of
+// the hue wheel, warm white last. Tuned on the board through a camera (2026-12-26):
 // on these LEDs green is weak and blue is strong, so an even mix is not the
 // colour of its name (255, 255, 255 is lavender, 0, 255, 255 is azure).
 static const uint8_t __code solid_palette[][3] = {
+    {240, 255, 90},  // white: the tint of white paper in daylight
     {255, 0, 0},     // red
     {255, 0, 130},   // pink
     {255, 110, 95},  // sakura
@@ -88,10 +89,9 @@ static const uint8_t __code solid_palette[][3] = {
     {255, 255, 0},   // yellow
     {255, 135, 0},   // orange
     {255, 235, 45},  // warm white
-    {240, 255, 90},  // white: the tint of white paper in daylight
 };
 _Static_assert(sizeof(solid_palette) / 3 == K656_PALETTE_COUNT, "one colour per position of the list");
-_Static_assert(K656_PALETTE_COUNT - 1 <= K656_COLOR_POS_MASK && K656_HUE_WHITE <= K656_COLOR_POS_MASK, "a position does not fit in led_color");
+_Static_assert(K656_PALETTE_COUNT - 1 <= K656_COLOR_POS_MASK && K656_HUE_COUNT - 1 <= K656_COLOR_POS_MASK, "a position does not fit in led_color");
 
 #ifdef PALETTE_LAB_ENABLE
 // Palette lab (image `lab` only): the host sets LED colours, to tune the colour
@@ -183,7 +183,7 @@ static void scale_rgb(const uint8_t *colour, uint16_t scale, __xdata uint16_t *o
 // Last position of the set of this led_color.
 static uint8_t set_last(uint8_t colour)
 {
-    return colour & K656_COLOR_PALETTE ? K656_PALETTE_COUNT - 1 : K656_HUE_WHITE;
+    return colour & K656_COLOR_PALETTE ? K656_PALETTE_COUNT - 1 : K656_HUE_COUNT - 1;
 }
 
 bool k656_backlight_color_valid(uint8_t colour)
@@ -198,10 +198,10 @@ static void solid_rgb(uint8_t colour, uint8_t *out)
 
     if (colour & K656_COLOR_PALETTE) {
         memcpy(out, solid_palette[n], 3);
-    } else if (n == K656_HUE_WHITE) {
+    } else if (n == 0) {
         out[0] = out[1] = out[2] = 255;
     } else {
-        led_color_wheel((uint8_t)(n * HUE_STEP), out);
+        led_color_wheel((uint8_t)((n - 1) * HUE_STEP), out);
     }
 }
 
@@ -320,11 +320,7 @@ void k656_backlight_effect(uint8_t fx)
 
 void k656_backlight_solid(bool palette)
 {
-    const uint8_t set  = palette ? K656_COLOR_PALETTE : 0;
-    const uint8_t last = set_last(set);
-    const uint8_t n    = user_settings.led_color & K656_COLOR_POS_MASK;
-
-    user_settings.led_color  = set | (n < last ? n : last);
+    user_settings.led_color  = palette ? K656_COLOR_PALETTE : 0;
     user_settings.led_effect = FX_SOLID;
     k656_settings_changed();
 }

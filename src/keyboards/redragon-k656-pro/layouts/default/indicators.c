@@ -31,7 +31,7 @@ void indicators_apply_defaults()
     user_settings.led_effect     = FX_SOLID;
     user_settings.led_brightness = K656_LEVEL_DEFAULT;
     user_settings.led_speed      = K656_SPEED_DEFAULT;
-    user_settings.led_color      = K656_HUE_WHITE;
+    user_settings.led_color      = K656_COLOR_DEFAULT;
     user_settings.rf_link        = K656_SLOT_DEFAULT;
 }
 
@@ -49,7 +49,7 @@ void indicators_validate_settings()
         user_settings.led_speed = K656_SPEED_MAX;
     }
     if (!k656_backlight_color_valid(user_settings.led_color)) {
-        user_settings.led_color = K656_HUE_WHITE;
+        user_settings.led_color = K656_COLOR_DEFAULT;
     }
     if (user_settings.rf_link < 1 || user_settings.rf_link > 3) {
         user_settings.rf_link = K656_SLOT_DEFAULT;
