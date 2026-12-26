@@ -32,7 +32,7 @@ def setUpModule():
 
 class TestWorstCaseStack(unittest.TestCase):
     """Drive the deepest stack path reachable in simulation -- a real key press
-    (matrix scan -> process_key_event -> EP1 report) with the deepest USB ISR
+    (matrix scan -> process_key_event -> NKRO report on EP2) with the deepest USB ISR
     (GET_DESCRIPTOR's descriptor handler) nested over it -- and verify the firmware
     reaches the end without overflowing the stack. The peak is read back from a
     sentinel the harness paints after boot; uCsim's stack tracking is the backstop.
@@ -47,8 +47,9 @@ class TestWorstCaseStack(unittest.TestCase):
             kb.boot(usb=True)
             kb.paint_stack()                  # sentinel above the live frame
             kb.mark_usb_configured()          # enumerated host: usb_send_* gates on CONFIGURED
-            kb.matrix.press(1, 2)             # KC_A: real scan -> process_key_event -> EP1
-            reps = kb.scan_for_report()
+            kb.matrix.press(1, 2)             # KC_A: real scan -> process_key_event -> EP2
+            kb.scan_for_report()
+            reps = kb.nkro_reports()
             kb.nest_usb_descriptor()          # deepest USB ISR nested over the main loop
             peak = kb.stack_highwater()
             stack_base = kb.stack_base
@@ -57,8 +58,8 @@ class TestWorstCaseStack(unittest.TestCase):
             kb.close()
         self.assertNotIn("Stack overflow", serr,
                          "firmware must not overflow its stack on the deepest path")
-        self.assertTrue(reps and reps[-1][2] == 0x04,
-                        f"the real key path (KC_A) must have run; EP1 reports: {reps}")
+        self.assertTrue(reps and reps[-1][2] == 1 << 0x04,
+                        f"the real key path (KC_A) must have run; NKRO reports: {reps}")
         self.assertIn("EP0 IN", serr, "the deep USB ISR must have run to completion")
         cap = Air60Sim.STACK_TOP - stack_base   # usable stack bytes for this build
         self.assertGreater(peak, 0, "stack high-water should be measurable")

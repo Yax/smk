@@ -168,6 +168,7 @@ class TestKeyboardReport(unittest.TestCase):
         try:
             kb.boot(usb=True)
             kb.mark_usb_configured()
+            kb.mark_boot_protocol()
             reps = kb.send_report_direct([0x04, 0x05, 0x06])
         finally:
             kb.close()
@@ -192,6 +193,7 @@ class TestKeyEvent(unittest.TestCase):
         try:
             kb.boot(usb=True)
             kb.mark_usb_configured()
+            kb.mark_boot_protocol()
             kb.matrix.press(1, 2)
             reps = kb.scan_for_report()
         finally:

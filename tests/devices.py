@@ -378,6 +378,12 @@ class Air60Sim(UcsimSession):
         usb_send_* gates on CONFIGURED, report-path tests must mark it first."""
         self.cmd("set mem xram 0x%x 0x02" % self._a("usb_device_state"))
 
+    def mark_boot_protocol(self):
+        """Force boot protocol on interface 0, as a host does with SET_PROTOCOL(0):
+        the firmware starts in report protocol and then sends keys as the NKRO
+        report on EP2. Tests of the 6-key report on EP1 mark this first."""
+        self.cmd("set mem xram 0x%x 0x00" % self._a("interface0_protocol"))
+
     def boot(self, usb=True):
         """Boot from reset to the main loop. Only the real-time delays are
         skipped (they are calibrated busy-loops that would otherwise spin for
@@ -397,15 +403,16 @@ class Air60Sim(UcsimSession):
 
     def scan_for_report(self, max_hits=200):
         """Run the matrix scan, servicing every row read from the test-side
-        KeyMatrix, until the firmware emits a new EP1 keyboard report (or
-        max_hits row reads elapse). Returns all EP1 reports seen so far."""
+        KeyMatrix, until the firmware emits a new keyboard report (6-key on EP1
+        or NKRO on EP2; or max_hits row reads elapse). Returns all EP1 reports
+        seen so far; the NKRO ones are in nkro_reports()."""
         rr = self._a("user_matrix_read_rows")
         self.brk(rr)
-        before = len(self.ep1_reports())
+        before = len(self.ep1_reports()) + len(self.nkro_reports())
         for _ in range(max_hits):
             self.run()
             self.matrix.inject(self)
-            if len(self.ep1_reports()) > before:
+            if len(self.ep1_reports()) + len(self.nkro_reports()) > before:
                 break
         self.cmd("delete")
         return self.ep1_reports()
@@ -435,6 +442,14 @@ class Air60Sim(UcsimSession):
         return [[int(x, 16) for x in m.split()]
                 for m in re.findall(r"\[SIE\] EP1 IN \d+ bytes:((?: [0-9a-f]{2})*)",
                                     self.stderr_text())]
+
+    def nkro_reports(self):
+        """Every NKRO report (EP2, report ID 6) the SIE has logged, as byte
+        lists: ID, modifiers, then one bit per usage, bit 0 first."""
+        reps = [[int(x, 16) for x in m.split()]
+                for m in re.findall(r"\[SIE\] EP2 IN \d+ bytes:((?: [0-9a-f]{2})*)",
+                                    self.stderr_text())]
+        return [r for r in reps if r and r[0] == 6]
 
     def console_text(self):
         """Decode the console ring buffer to text. dprint_str() (the boot banner,

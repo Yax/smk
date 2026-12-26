@@ -129,7 +129,8 @@ class TestK530Stack(unittest.TestCase):
             kb.mark_usb_configured()
             effect0 = kb.get_xram(kb._a("user_settings"), 1)[0] if led_keys else None
             kb.matrix.press(*KEY_A)
-            reps = kb.scan_for_report()
+            kb.scan_for_report()
+            reps = kb.nkro_reports()  # report protocol: the key goes out on EP2
             kb.matrix.release(*KEY_A)
             kb.scan_for_report()
             # Fn2 + 9: LED_FX_NEXT; settings_task() writes the flash after the wait below
@@ -156,7 +157,7 @@ class TestK530Stack(unittest.TestCase):
         finally:
             kb.close()
         self.assertNotIn("Stack overflow", serr)
-        self.assertTrue(reps and reps[-1][2] == 0x04, f"the key path must have run: {reps}")
+        self.assertTrue(reps and reps[-1][2] == 1 << 0x04, f"the key path must have run: {reps}")
         if led_keys:
             # default effect FX_SOLID (3, the last): LED_FX_NEXT wraps to FX_RADIAL (0)
             self.assertEqual(effect, (effect0 + 1) % 4, f"Fn2+9 must have run (led_effect {effect0} -> next)")
