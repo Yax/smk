@@ -23,17 +23,18 @@ enum {
     K656_LINK_24G,
     K656_LINK_USB,
     // Fn + numpad: LED keys (k656_backlight.h).
-    LED_SOLID,  // 1
-    LED_HORIZ,  // 2
-    LED_VERT,   // 3
-    LED_RADIAL, // 4
-    LED_TOGGLE, // 0: off / back on
-    LED_BRI_DN, // -
-    LED_BRI_UP, // +
-    LED_HUE_DN, // /
-    LED_HUE_UP, // *
-    LED_SPD_DN, // .
-    LED_SPD_UP, // Enter
+    LED_SOLID,   // 1: solid, colour from the hue wheel
+    LED_HORIZ,   // 2
+    LED_VERT,    // 3
+    LED_RADIAL,  // 4
+    LED_PALETTE, // 5: solid, colour from the chosen list
+    LED_TOGGLE,  // 0: off / back on
+    LED_BRI_DN,  // -
+    LED_BRI_UP,  // +
+    LED_HUE_DN,  // /
+    LED_HUE_UP,  // *
+    LED_SPD_DN,  // .
+    LED_SPD_UP,  // Enter
 };
 
 #define FN MO(1)
@@ -48,7 +49,7 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         K656_LINK_USB, K656_LINK_BT1, K656_LINK_BT2, K656_LINK_BT3, K656_LINK_24G, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_CALC, LED_HUE_DN, LED_HUE_UP, LED_BRI_DN,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          KC_NO,   KC_NO,   KC_NO,   LED_BRI_UP,
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          LED_RADIAL, KC_NO, KC_NO,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,          LED_RADIAL, LED_PALETTE, KC_NO,
         _______, _______, _______, _______, _______, _______, _______, KC_MUTE, _______, _______, _______,                   _______, KC_VOLU, LED_SOLID, LED_HORIZ, LED_VERT, LED_SPD_UP,
         _______, _______, _______,                   KC_MPLY,                   _______, _______, _______,                   KC_MPRV, KC_VOLD, KC_MNXT, LED_TOGGLE, LED_SPD_DN
     ),
@@ -101,6 +102,7 @@ uint8_t k656_fn_key_color(uint8_t col, uint8_t row)
         case LED_HORIZ:
         case LED_VERT:
         case LED_RADIAL:
+        case LED_PALETTE:
             return FN_LED_CYAN;
         case LED_BRI_DN:
         case LED_BRI_UP:
@@ -145,7 +147,8 @@ static void led_key(uint16_t keycode)
 {
     switch (keycode) {
         case LED_SOLID:
-            k656_backlight_effect(FX_SOLID);
+        case LED_PALETTE:
+            k656_backlight_solid(keycode == LED_PALETTE);
             break;
         case LED_HORIZ:
             k656_backlight_effect(FX_HORIZONTAL);
@@ -204,6 +207,7 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
         case LED_HORIZ:
         case LED_VERT:
         case LED_RADIAL:
+        case LED_PALETTE:
         case LED_TOGGLE:
         case LED_BRI_DN:
         case LED_BRI_UP:

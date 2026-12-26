@@ -12,8 +12,8 @@
 // Backlight: smk's effects (radial, horizontal, vertical, solid) and off, painted
 // into the frame of k656_tick.c a few keys per main loop pass. The settings are
 // in user_settings: led_effect (FX_OFF = off), led_brightness 0-4, led_speed 0-4,
-// led_color 0-14 = hue, 15 = white. Defaults: solid, white, level 4, speed 2
-// (indicators.c).
+// led_color = the solid colour (k656_backlight.h). Defaults: solid, white, level
+// 4, speed 2 (indicators.c).
 
 #define HUE_STEP 17 // wheel index = hue x 17: 0, 85 and 170 are pure red, blue, green
 _Static_assert(K656_HUE_WHITE * HUE_STEP == 255, "the hues must split the colour wheel evenly");
@@ -71,6 +71,30 @@ static const uint8_t __code fn_palette[][3] = {
 _Static_assert(sizeof(fn_palette) / 3 == FN_LED_ORANGE - FN_LED_RED + 1, "one colour per FN_LED_ name");
 _Static_assert(MATRIX_COLS == LED_SLOTS, "LED (column, row) = key (column, row)");
 
+// The chosen solid colours (K656_COLOR_PALETTE), in the order of the hue wheel,
+// so a position shows about the same colour in both sets. The wheel mixes two
+// channels that add up to 255; these also use the third channel (pastels) and
+// uneven mixes. Chosen by eye on the board: change them freely.
+static const uint8_t __code solid_palette[][3] = {
+    {255, 0, 24},    // ruby
+    {255, 0, 110},   // hot pink
+    {255, 80, 150},  // sakura
+    {220, 0, 255},   // orchid
+    {150, 90, 255},  // lavender
+    {100, 0, 255},   // electric violet
+    {20, 40, 255},   // royal blue
+    {110, 190, 255}, // ice blue
+    {0, 235, 200},   // turquoise
+    {70, 255, 150},  // mint
+    {0, 255, 60},    // emerald
+    {150, 255, 0},   // lime
+    {255, 190, 0},   // gold
+    {255, 100, 0},   // sunset
+    {255, 70, 50},   // coral
+    {255, 170, 80},  // warm white
+};
+_Static_assert(sizeof(solid_palette) / 3 == K656_HUE_WHITE + 1, "one colour per position");
+
 // Each colour byte x scale / 256. Two 8 x 8 bit multiplies: a 16 x 16 one is slow.
 static void scale_rgb(const uint8_t *colour, uint16_t scale, __xdata uint16_t *out)
 {
@@ -86,26 +110,34 @@ static void scale_rgb(const uint8_t *colour, uint16_t scale, __xdata uint16_t *o
     }
 }
 
-static void hue_rgb(uint8_t hue, uint8_t *out)
+// led_color to R, G, B.
+static void solid_rgb(uint8_t colour, uint8_t *out)
 {
-    if (hue >= K656_HUE_WHITE) {
+    const uint8_t n = colour & K656_HUE_WHITE;
+
+    if (colour & K656_COLOR_PALETTE) {
+        memcpy(out, solid_palette[n], 3);
+    } else if (n == K656_HUE_WHITE) {
         out[0] = out[1] = out[2] = 255;
     } else {
-        led_color_wheel((uint8_t)(hue * HUE_STEP), out);
+        led_color_wheel((uint8_t)(n * HUE_STEP), out);
     }
+}
+
+// led_color one position up or down in its set, wrapping.
+static uint8_t solid_step(uint8_t colour, bool up)
+{
+    return (colour & K656_COLOR_PALETTE) | ((uint8_t)(colour + (up ? 1 : K656_HUE_WHITE)) & K656_HUE_WHITE);
 }
 
 static void fn_val_set(uint8_t f)
 {
-    const uint8_t hue = user_settings.led_color;
-    uint8_t       fn_rgb[3];
+    uint8_t fn_rgb[3];
 
     if (f == FN_LED_DARK) {
         fn_rgb[0] = fn_rgb[1] = fn_rgb[2] = 0;
-    } else if (f == FN_LED_HUE_UP) {
-        hue_rgb(hue >= K656_HUE_WHITE ? 0 : (uint8_t)(hue + 1), fn_rgb);
-    } else if (f == FN_LED_HUE_DN) {
-        hue_rgb(hue ? (uint8_t)(hue - 1) : K656_HUE_WHITE, fn_rgb);
+    } else if (f == FN_LED_HUE_UP || f == FN_LED_HUE_DN) {
+        solid_rgb(solid_step(user_settings.led_color, f == FN_LED_HUE_UP), fn_rgb);
     } else {
         memcpy(fn_rgb, fn_palette[f - FN_LED_RED], 3);
     }
@@ -132,7 +164,7 @@ static void paint_start(void)
         if (paint_fx == FX_OFF) {
             rgb[0] = rgb[1] = rgb[2] = 0;
         } else {
-            hue_rgb(user_settings.led_color, rgb);
+            solid_rgb(user_settings.led_color, rgb);
         }
         scale_rgb(rgb, paint_scale, val);
     }
@@ -185,6 +217,13 @@ void k656_backlight_effect(uint8_t fx)
     k656_settings_changed();
 }
 
+void k656_backlight_solid(bool palette)
+{
+    user_settings.led_color  = (user_settings.led_color & K656_HUE_WHITE) | (palette ? K656_COLOR_PALETTE : 0);
+    user_settings.led_effect = FX_SOLID;
+    k656_settings_changed();
+}
+
 void k656_backlight_toggle(void)
 {
     if (user_settings.led_effect < FX_OFF) {
@@ -210,11 +249,7 @@ void k656_backlight_level(bool up)
 
 void k656_backlight_hue(bool up)
 {
-    if (up) {
-        user_settings.led_color = user_settings.led_color >= K656_HUE_WHITE ? 0 : user_settings.led_color + 1;
-    } else {
-        user_settings.led_color = user_settings.led_color ? user_settings.led_color - 1 : K656_HUE_WHITE;
-    }
+    user_settings.led_color = solid_step(user_settings.led_color, up);
     k656_settings_changed();
 }
 
