@@ -83,7 +83,7 @@ static const uint8_t __code solid_palette[][3] = {
     {255, 110, 95},  // sakura
     {130, 0, 255},   // violet
     {0, 50, 255},    // blue
-    {20, 40, 160},   // Octant blue (the user's value, not tuned by camera)
+    {32, 64, 255},   // Octant blue: the user's 20, 40, 160 scaled to blue 255
     {0, 255, 200},   // sky
     {0, 255, 80},    // aqua
     {0, 255, 0},     // green
