@@ -57,9 +57,13 @@ const uint16_t keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
 // clang-format on
 
-// Fn tapped alone: Menu, pressed here and released by layout_task() once the
-// press has gone out (wireless: its key frame got an ACK or was dropped).
-static bool fn_alone, menu_down;
+// Fn tapped alone, shorter than the tap term: Menu, pressed here and released
+// by layout_task() once the press has gone out (wireless: its key frame got an
+// ACK or was dropped). A longer hold or any other key: Fn is only the layer key.
+#define TICKS_FN_TAP TIMER_TICKS(200)
+
+static bool     fn_alone, menu_down;
+static uint16_t fn_mark; // timer at the Fn press
 
 // Fn + Esc held this long: the saved settings go back to the defaults.
 #define TICKS_RESET_HOLD TIMER_TICKS(10000)
@@ -183,6 +187,7 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
         k656_backlight_fn(key_pressed);
         if (key_pressed) {
             fn_alone = true;
+            fn_mark  = timer_read();
         } else if (fn_alone) {
             fn_alone = false;
             add_key(KC_APP);
@@ -226,6 +231,9 @@ bool layout_process_record(uint16_t keycode, bool key_pressed)
 
 void layout_task(void)
 {
+    if (fn_alone && timer_elapsed(fn_mark) >= TICKS_FN_TAP) {
+        fn_alone = false; // the tap term is over
+    }
     if (menu_down && !k656_wireless_keys_pending()) {
         menu_down = false;
         del_key(KC_APP);
