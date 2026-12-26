@@ -225,6 +225,22 @@ class TestK656DefaultSettingsSave(unittest.TestCase):
         self.advance(kb, 2 * self.SAVE_TICKS)
         self.assertEqual(self.commits(kb, 50), [])
 
+    def test_no_write_at_boot_with_a_record(self):
+        """A saved record, and one with a wrong sum: no flash operation from reset
+        on, nor 10 s later. (The loaded values are checked on the board.)"""
+        kb = boot_default(self)
+        commit, loop = self.commit_pc(), kb._a("kb_update_switches")
+        payload = [1, 2, 0, 7] + [0] * 5   # sizeof(user_settings_t) = 9
+        for bad_sum in (0, 1):
+            with self.subTest(bad_sum=bad_sum):
+                rec = [0x5A, 0xA4, len(payload)] + payload + [sum(payload) + bad_sum & 0xFF]
+                kb.cmd("set mem rom 0x%x %s" % (self.SECTOR.start, " ".join("0x%02x" % b for b in rec)))
+                out = kb.batch(["delete", "reset", "break 0x%x" % commit, "break 0x%x" % loop, "run"])[-1]
+                self.assertEqual(kb.stopped_at(out), loop, "flash operation at boot")
+                self.assertEqual(self.commits(kb, 50), [])
+                self.advance(kb, 2 * self.SAVE_TICKS)
+                self.assertEqual(self.commits(kb, 50), [])
+
     def test_save_after_led_key(self):
         kb = boot_default(self)
         call(kb, "k656_backlight_hue", 1)

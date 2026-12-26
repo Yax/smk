@@ -4,6 +4,7 @@
 sleep after SLEEP_IDLE_S (kbdef.h) in the wireless transport, never in
 USB. Only the sleep and wake safety: when it may power down, the parked pins,
 and that it runs again after a wake. What it sends is checked on the board.
+Also here, awake: the radio inputs MISO and ACK are never outputs.
 
 Run from tests/ (inside `nix develop`, after building firmware):
 
@@ -195,6 +196,51 @@ class DefaultCase(unittest.TestCase):
                 return
             self.assertTrue(self.mot_low(), "MOT not held low before the first frame")
         self.fail("no frame after the wake")
+
+
+class TestDefaultLinkInputs(unittest.TestCase):
+    """Awake, on each link: the module's lines MISO (P0.6) and ACK (P4.2) are
+    never outputs, at the main loop and at every byte of the frames of a key
+    going down and up. (The module drives them; the parked state is in
+    TestDefaultSleepState.)"""
+
+    STOPS = 40   # frame bytes watched per key change
+    LINKS = {"2.4G": ((1, 1), False), "BT1": ((1, 0), False), "BT2": ((0, 1), False), "cable": ((1, 1), True)}
+
+    def assert_inputs(self, kb, where):
+        cr = kb.regs([CR[port] for port in LINK_IN])
+        for port, mask in LINK_IN.items():
+            self.assertEqual(cr[CR[port]] & mask, 0, "%s: %s MISO/ACK is an output" % (where, port))
+
+    def watch(self, k1, cable):
+        """Boot, then Q down and up; the number of frame bytes seen."""
+        kb = K530SleepSim(firmware=DEFAULT)
+        self.addCleanup(kb.close)
+        kb.matrix.clear()
+        kb.set_usb_sof(cable)
+        kb.set_cable(cable)
+        kb.set_k1(*k1)
+        kb.boot()
+        kb.set_k1(*k1)
+        self.assert_inputs(kb, "boot")
+        tx = kb.static("k530_link", "k530_link_tx_byte")
+        stops = 0
+        for change in (kb.matrix.press, kb.matrix.release):
+            change(*Q)
+            for _ in range(self.STOPS):
+                run_scans(kb, K530Sim.SETTLE_SCANS, stop=tx)
+                self.assert_inputs(kb, "%s, stop %d" % (change.__name__, stops))
+                if kb.last_stop is None:
+                    break
+                stops += 1
+        return stops
+
+    def test_miso_and_ack_stay_inputs(self):
+        for name, (k1, cable) in self.LINKS.items():
+            with self.subTest(link=name):
+                stops = self.watch(k1, cable)
+                if not cable:
+                    self.assertGreater(stops, 0, "the link code did not run")
 
 
 class TestDefaultImage(DefaultCase):

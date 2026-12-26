@@ -540,6 +540,21 @@ class TestRgb(unittest.TestCase):
         self.assertEqual(self.boot_settings, (FX_SOLID, 128, 4, 0), "defaults: Solid, brightness 128, speed 4, red")
         self.assertEqual(self.boot_flash_ops, [], "no flash write may happen at boot")
 
+    def test_record_boots_without_write(self):
+        """A saved record, and one with a wrong sum: no flash write at the boot,
+        nor when the save wait is over. (The loaded values are checked on the
+        board.)"""
+        kb = self.kb
+        payload = [FX_RADIAL, 255, 4, 0] + [0] * 5   # sizeof(user_settings_t) = 9
+        for bad_sum in (0, 1):
+            with self.subTest(bad_sum=bad_sum):
+                rec = [0x5A, 0xA4, len(payload)] + payload + [sum(payload) + bad_sum & 0xFF]
+                kb.cmd("set mem rom 0x%x %s" % (FLASH_CFG_ADDR, " ".join("0x%02x" % b for b in rec)))
+                self.assertEqual(self.reboot(kb), [], "flash write at boot")
+                self.assertEqual(self.save_now(), [], "flash write after the save wait")
+        kb.cmd("set mem rom 0x%x 0xff 0xff" % FLASH_CFG_ADDR)   # no record again
+        self.assertEqual(self.reboot(kb), [])
+
     def test_save_writes_only_settings_sector(self):
         kb = self.kb
         rom_out = lambda lo, hi: kb.cmd("dump rom 0x%x 0x%x" % (lo, hi))
