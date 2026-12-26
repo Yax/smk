@@ -7,9 +7,10 @@
 #include <stdbool.h>
 
 // Ranges of the settings (user_settings, from 0): led_brightness, led_speed and
-// led_color. led_color is the solid colour: bits 0-3 the position (0-14 a colour,
-// K656_HUE_WHITE = white), bit 4 the set: 0 = hue wheel, K656_COLOR_PALETTE = the
-// chosen list (k656_backlight.c).
+// led_color. led_color is the solid colour: bits 0-3 the position, bit 4 the set.
+// Set 0 = the hue wheel: 0-14 a colour, K656_HUE_WHITE = white. Set
+// K656_COLOR_PALETTE = the chosen list (k656_backlight.c): it is shorter, and a
+// position past its end shows its last colour (white).
 #define K656_LEVEL_MAX     4
 #define K656_SPEED_MAX     4
 #define K656_HUE_WHITE     15
@@ -33,7 +34,7 @@ void k656_backlight_effect(uint8_t fx); // led_effect_t; also turns the backligh
 void k656_backlight_solid(bool palette); // solid, colour from the hue wheel or from the list
 void k656_backlight_toggle(void);       // off / back to the last effect
 void k656_backlight_level(bool up);     // brightness 0-4
-void k656_backlight_hue(bool up);       // solid colour: 16 positions of its set, wrapping
+void k656_backlight_hue(bool up);       // solid colour: one position in its set, wrapping
 void k656_backlight_speed(bool up);     // animation speed 0-4
 
 // Fn held (layout.c): the keys with an Fn function show a fixed colour, the

@@ -71,29 +71,26 @@ static const uint8_t __code fn_palette[][3] = {
 _Static_assert(sizeof(fn_palette) / 3 == FN_LED_ORANGE - FN_LED_RED + 1, "one colour per FN_LED_ name");
 _Static_assert(MATRIX_COLS == LED_SLOTS, "LED (column, row) = key (column, row)");
 
-// The chosen solid colours (K656_COLOR_PALETTE), in the order of the hue wheel,
-// so a position shows about the same colour in both sets. The wheel mixes two
-// channels that add up to 255; these also use the third channel (pastels) and
-// uneven mixes. Chosen by eye on the board: change them freely.
+// The chosen solid colours (K656_COLOR_PALETTE), in the direction of the hue
+// wheel, the two whites last. Tuned on the board through a camera (2026-12-26):
+// on these LEDs green is weak and blue is strong, so an even mix is not the
+// colour of its name (255, 255, 255 is lavender, 0, 255, 255 is azure).
 static const uint8_t __code solid_palette[][3] = {
-    {255, 0, 24},    // ruby
-    {255, 0, 110},   // hot pink
-    {255, 80, 150},  // sakura
-    {220, 0, 255},   // orchid
-    {150, 90, 255},  // lavender
-    {100, 0, 255},   // electric violet
-    {20, 40, 255},   // royal blue
-    {110, 190, 255}, // ice blue
-    {0, 235, 200},   // turquoise
-    {70, 255, 150},  // mint
-    {0, 255, 60},    // emerald
-    {150, 255, 0},   // lime
-    {255, 190, 0},   // gold
-    {255, 100, 0},   // sunset
-    {255, 70, 50},   // coral
-    {255, 170, 80},  // warm white
+    {255, 0, 0},     // red
+    {255, 0, 130},   // pink
+    {255, 110, 95},  // sakura
+    {130, 0, 255},   // violet
+    {0, 50, 255},    // blue
+    {0, 255, 200},   // sky
+    {0, 255, 80},    // aqua
+    {0, 255, 0},     // green
+    {255, 255, 0},   // yellow
+    {255, 135, 0},   // orange
+    {255, 235, 45},  // warm white
+    {255, 255, 100}, // white
 };
-_Static_assert(sizeof(solid_palette) / 3 == K656_HUE_WHITE + 1, "one colour per position");
+#define PALETTE_LAST (uint8_t)(sizeof(solid_palette) / 3 - 1)
+_Static_assert(sizeof(solid_palette) / 3 - 1 <= K656_HUE_WHITE, "the position has 4 bits");
 
 // Each colour byte x scale / 256. Two 8 x 8 bit multiplies: a 16 x 16 one is slow.
 static void scale_rgb(const uint8_t *colour, uint16_t scale, __xdata uint16_t *out)
@@ -116,7 +113,7 @@ static void solid_rgb(uint8_t colour, uint8_t *out)
     const uint8_t n = colour & K656_HUE_WHITE;
 
     if (colour & K656_COLOR_PALETTE) {
-        memcpy(out, solid_palette[n], 3);
+        memcpy(out, solid_palette[n < PALETTE_LAST ? n : PALETTE_LAST], 3); // past the list: its white
     } else if (n == K656_HUE_WHITE) {
         out[0] = out[1] = out[2] = 255;
     } else {
@@ -127,7 +124,19 @@ static void solid_rgb(uint8_t colour, uint8_t *out)
 // led_color one position up or down in its set, wrapping.
 static uint8_t solid_step(uint8_t colour, bool up)
 {
-    return (colour & K656_COLOR_PALETTE) | ((uint8_t)(colour + (up ? 1 : K656_HUE_WHITE)) & K656_HUE_WHITE);
+    const uint8_t set  = colour & K656_COLOR_PALETTE;
+    const uint8_t last = set ? PALETTE_LAST : K656_HUE_WHITE;
+    uint8_t       n    = colour & K656_HUE_WHITE;
+
+    if (n > last) {
+        n = last;
+    }
+    if (up) {
+        n = n < last ? (uint8_t)(n + 1) : 0;
+    } else {
+        n = n ? (uint8_t)(n - 1) : last;
+    }
+    return set | n;
 }
 
 static void fn_val_set(uint8_t f)
