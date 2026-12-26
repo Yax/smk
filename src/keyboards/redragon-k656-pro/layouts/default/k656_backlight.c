@@ -89,8 +89,8 @@ static const uint8_t __code solid_palette[][3] = {
     {255, 235, 45},  // warm white
     {240, 255, 90},  // white: the tint of white paper in daylight
 };
-#define PALETTE_LAST (uint8_t)(sizeof(solid_palette) / 3 - 1)
-_Static_assert(sizeof(solid_palette) / 3 - 1 <= K656_HUE_WHITE, "the position has 4 bits");
+_Static_assert(sizeof(solid_palette) / 3 == K656_PALETTE_COUNT, "one colour per position of the list");
+_Static_assert(K656_PALETTE_COUNT - 1 <= K656_COLOR_POS_MASK && K656_HUE_WHITE <= K656_COLOR_POS_MASK, "a position does not fit in led_color");
 
 // Each colour byte x scale / 256. Two 8 x 8 bit multiplies: a 16 x 16 one is slow.
 static void scale_rgb(const uint8_t *colour, uint16_t scale, __xdata uint16_t *out)
@@ -107,13 +107,24 @@ static void scale_rgb(const uint8_t *colour, uint16_t scale, __xdata uint16_t *o
     }
 }
 
+// Last position of the set of this led_color.
+static uint8_t set_last(uint8_t colour)
+{
+    return colour & K656_COLOR_PALETTE ? K656_PALETTE_COUNT - 1 : K656_HUE_WHITE;
+}
+
+bool k656_backlight_color_valid(uint8_t colour)
+{
+    return colour <= (K656_COLOR_PALETTE | K656_COLOR_POS_MASK) && (colour & K656_COLOR_POS_MASK) <= set_last(colour);
+}
+
 // led_color to R, G, B.
 static void solid_rgb(uint8_t colour, uint8_t *out)
 {
-    const uint8_t n = colour & K656_HUE_WHITE;
+    const uint8_t n = colour & K656_COLOR_POS_MASK;
 
     if (colour & K656_COLOR_PALETTE) {
-        memcpy(out, solid_palette[n < PALETTE_LAST ? n : PALETTE_LAST], 3); // past the list: its white
+        memcpy(out, solid_palette[n], 3);
     } else if (n == K656_HUE_WHITE) {
         out[0] = out[1] = out[2] = 255;
     } else {
@@ -125,12 +136,9 @@ static void solid_rgb(uint8_t colour, uint8_t *out)
 static uint8_t solid_step(uint8_t colour, bool up)
 {
     const uint8_t set  = colour & K656_COLOR_PALETTE;
-    const uint8_t last = set ? PALETTE_LAST : K656_HUE_WHITE;
-    uint8_t       n    = colour & K656_HUE_WHITE;
+    const uint8_t last = set_last(colour);
+    uint8_t       n    = colour & K656_COLOR_POS_MASK;
 
-    if (n > last) {
-        n = last;
-    }
     if (up) {
         n = n < last ? (uint8_t)(n + 1) : 0;
     } else {
@@ -228,7 +236,11 @@ void k656_backlight_effect(uint8_t fx)
 
 void k656_backlight_solid(bool palette)
 {
-    user_settings.led_color  = (user_settings.led_color & K656_HUE_WHITE) | (palette ? K656_COLOR_PALETTE : 0);
+    const uint8_t set  = palette ? K656_COLOR_PALETTE : 0;
+    const uint8_t last = set_last(set);
+    const uint8_t n    = user_settings.led_color & K656_COLOR_POS_MASK;
+
+    user_settings.led_color  = set | (n < last ? n : last);
     user_settings.led_effect = FX_SOLID;
     k656_settings_changed();
 }

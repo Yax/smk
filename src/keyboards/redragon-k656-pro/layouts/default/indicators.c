@@ -48,7 +48,7 @@ void indicators_validate_settings()
     if (user_settings.led_speed > K656_SPEED_MAX) {
         user_settings.led_speed = K656_SPEED_MAX;
     }
-    if (user_settings.led_color > K656_COLOR_MAX) {
+    if (!k656_backlight_color_valid(user_settings.led_color)) {
         user_settings.led_color = K656_HUE_WHITE;
     }
     if (user_settings.rf_link < 1 || user_settings.rf_link > 3) {
