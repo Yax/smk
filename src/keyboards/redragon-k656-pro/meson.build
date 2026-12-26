@@ -9,6 +9,7 @@ kb_dir = meson.current_source_dir()
 # the mode switch, the backlight effects (k656_backlight.c), the status LEDs
 # (k656_status_leds.c), idle sleep on battery (user_sleep.c).
 # K656_FULL_IMAGE: the board code with radio, LED tick and sleep.
+# KB_NKRO_LINK_HOOK: the radio takes the NKRO report (kb_nkro_link() in kb.c).
 # TICK_BOARD: the tick is the PWM0 interrupt in k656_tick.c. It also reads the keys.
 # WATCHDOG_PERIOD 4: 64 ms (a hang leaves one column lit until then).
 # Sleep, as the K530: D+/D- low while USB is off (stock), key wake on both edges
@@ -30,6 +31,7 @@ k656_default = {
     'wireless' : 'bk3632-frame',
     'cc_args' : [
         '-DK656_FULL_IMAGE=1',
+        '-DKB_NKRO_LINK_HOOK=1',
         '-DTICK_BOARD=1',
         '-DWATCHDOG_PERIOD=4',
         '-DPOWER_RELEASE_USB_PINS_LOW=1',

@@ -10,7 +10,15 @@ static report_extra_t extra_report;
 
 bool host_nkro_active(void)
 {
-    return usb_device_state_get_protocol() == USB_PROTOCOL_REPORT && keymap_config.nkro;
+    if (!keymap_config.nkro) {
+        return false;
+    }
+#ifdef KB_NKRO_LINK_HOOK
+    if (kb_nkro_link()) {
+        return true;
+    }
+#endif
+    return usb_device_state_get_protocol() == USB_PROTOCOL_REPORT;
 }
 
 void host_keyboard_send(__xdata report_keyboard_t *report)

@@ -32,6 +32,14 @@ void kb_send_nkro(__xdata report_nkro_t *report)
     usb_send_nkro(report);
 }
 
+#ifdef K656_FULL_IMAGE
+// The radio key frame has a bitmap (k656_wireless.c): NKRO on every link.
+bool kb_nkro_link(void)
+{
+    return k656_wireless_active();
+}
+#endif
+
 void kb_send_extra(__xdata report_extra_t *report)
 {
 #ifdef K656_FULL_IMAGE
