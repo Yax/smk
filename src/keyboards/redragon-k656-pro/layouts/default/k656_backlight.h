@@ -15,7 +15,7 @@
 #define K656_COLOR_POS_MASK 0x0F // the position in the set
 #define K656_COLOR_PALETTE  0x10 // the set: 0 = the hue wheel, this bit = the chosen list
 #define K656_HUE_COUNT      16   // the wheel: position 0 white, 1-15 a colour
-#define K656_PALETTE_COUNT  12   // the chosen list: positions 0-11 (k656_backlight.c)
+#define K656_PALETTE_COUNT  13   // the chosen list: positions 0-12 (k656_backlight.c)
 #define K656_COLOR_DEFAULT  0    // the wheel's white
 
 // true: led_color is a position that its set has (a saved record is checked with it).
